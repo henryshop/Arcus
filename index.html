@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#17102b">
-<script>window.ARCUS_VERSAO = "2026-12-15 13:25";</script>
+<script>window.ARCUS_VERSAO = "2026-12-15 13:55";</script>
 <script>
 /* ===== boot seguro: independe do app; nunca fica em carregando/preto ===== */
 (function(){
@@ -109,7 +109,7 @@ h2:first-child{margin-top:2px}
 .capa small{position:relative;font-size:11px;opacity:.92}
 .selo{position:absolute;bottom:7px;left:6px;z-index:2;background:rgba(18,10,38,.68);color:#fff;font-size:8.5px;font-weight:800;padding:2.5px 6px;border-radius:999px;line-height:1.2;pointer-events:none}
 .selo-mini{position:absolute;bottom:4px;left:4px;z-index:2;background:rgba(18,10,38,.68);color:#fff;font-size:7px;font-weight:800;padding:2px 4px;border-radius:999px;line-height:1.15;pointer-events:none}
-.livro .titulo{font-weight:800;font-size:13.5px;margin-top:9px;line-height:1.3;min-height:35px}
+.livro .titulo{font-weight:800;font-size:13.5px;margin-top:9px;line-height:1.3}
 .livro .autora{color:var(--muted);font-size:12px;margin-top:3px;line-height:1.35;overflow-wrap:break-word}
 .livro .genero-livro{color:var(--muted);font-size:12px;line-height:1.35}
 .estrelas{color:#fbbf24;font-size:12.5px;font-weight:800;margin-top:5px;white-space:nowrap}
@@ -664,19 +664,14 @@ function meuAvatar(tamanho){
   return avatarPadrao(tamanho, meuNome);
 }
 function trocarFotoPerfil(input){
-  const arq = input.files && input.files[0]; if(!arq) return;
-  const img = new Image();
-  img.onload = () => {
-    const lado = Math.min(img.width, img.height), cv = document.createElement("canvas");
-    cv.width = cv.height = 256;
-    cv.getContext("2d").drawImage(img, (img.width-lado)/2, (img.height-lado)/2, lado, lado, 0, 0, 256, 256);
-    minhaFoto = cv.toDataURL("image/jpeg", 0.82);
-    if(usuarioAtual) db.collection("usuarios").doc(usuarioAtual.uid).set({foto:minhaFoto},{merge:true})
-      .then(()=>toast("Foto de perfil atualizada")).catch(()=>toast("Foto aplicada, mas não salvou na nuvem"));
-    telaEditarPerfil();
-  };
-  img.onerror = () => toast("Não consegui abrir essa imagem");
-  img.src = URL.createObjectURL(arq);
+  const arq = input.files && input.files[0]; input.value = ""; if(!arq) return;
+  editarImagemArquivo(arq, {titulo:"Encaixar foto de perfil", largura:256, altura:256, redondo:true,
+    aoSalvar: url => {
+      minhaFoto = url;
+      if(usuarioAtual) db.collection("usuarios").doc(usuarioAtual.uid).set({foto:minhaFoto},{merge:true})
+        .then(()=>toast("Foto de perfil atualizada")).catch(()=>toast("Foto aplicada, mas não salvou na nuvem"));
+      telaEditarPerfil();
+    }});
 }
 function avatarDe(foto, tamanho, nome){
   const f = foto || (nome && nome.replace("@","")===meuUsuario ? minhaFoto : "");
@@ -2406,15 +2401,17 @@ function redimensionarImagem(arq, largura, altura, pronto){
   img.src = URL.createObjectURL(arq);
 }
 async function enviarArteObra(input, campo){
-  const arq = input.files && input.files[0]; if(!arq) return;
-  const id = obraAtual;
-  redimensionarImagem(arq, campo==="capa" ? 512 : 160, campo==="capa" ? 800 : 600, async url => {
-    try{ await obraRef(id).update({[campo]:url});
-      try{ localStorage.setItem("arcus_"+campo+"_"+id, url); }catch(e){}
-      const oo=OBRAS.find(x=>String(x.id)===String(id)); if(oo) oo[campo]=url;
-      toast(campo==="capa" ? "Capa atualizada" : "Lombada atualizada"); await carregarObras(); telaObra(id); }
-    catch(e){ falhou(); }
-  });
+  const arq = input.files && input.files[0]; input.value = ""; if(!arq) return;
+  const id = obraAtual, capa = campo==="capa";
+  editarImagemArquivo(arq, {titulo: capa ? "Encaixar capa" : "Encaixar lombada",
+    largura: capa ? 512 : 160, altura: capa ? 800 : 600,
+    aoSalvar: async url => {
+      try{ await obraRef(id).update({[campo]:url});
+        try{ localStorage.setItem("arcus_"+campo+"_"+id, url); }catch(e){}
+        const oo=OBRAS.find(x=>String(x.id)===String(id)); if(oo) oo[campo]=url;
+        toast(capa ? "Capa atualizada" : "Lombada atualizada"); await carregarObras(); telaObra(id); }
+      catch(e){ falhou(); }
+    }});
 }
 function inserirImagemPagina(input){
   const arq = input.files && input.files[0]; if(!arq) return;
@@ -2449,7 +2446,12 @@ telaObra = async id => {
   await Promise.all(Array.from({length:o.capitulos},(_,i)=>capRef(id,i+1).get().then(c=>{ if(c.exists) paginasCaps[i+1]=c.data().paginas||1; }).catch(()=>{})));
   mostrar(`<button class="voltar" onclick="irPara('estudio')">← Minhas obras</button>
     <h2 style="margin-top:0">${o.titulo}</h2>
-    <p class="muted">${o.genero} · ${o.area==="paga"?"Área paga":"Área grátis"} · ${({publicado:"Publicado",analise:"Em análise",bloqueado:"Tirado do ar"})[o.real]||"Rascunho"}</p>
+    <p class="muted">${o.genero} · ${o.area==="paga"?"Área Premium":"Área grátis"} · ${({publicado:"Publicado",analise:"Em análise",bloqueado:"Tirado do ar"})[o.real]||"Rascunho"}</p>
+    <div class="card" style="margin-bottom:14px">
+      <div class="campo"><label>Gênero</label><select id="ob-genero">${[...new Set([o.genero,...GENEROS.filter(g=>g!=="Todos")])].map(g=>`<option ${g===o.genero?"selected":""}>${g}</option>`).join("")}</select></div>
+      <div class="campo"><label>Área</label><select id="ob-area"><option value="gratis" ${o.area!=="paga"?"selected":""}>Grátis</option><option value="paga" ${o.area==="paga"?"selected":""}>Premium</option></select></div>
+      <button class="btn sec" style="width:100%" onclick="salvarGeneroAreaObra('${id}')">Salvar gênero e área</button>
+    </div>
     <div class="lista">
       ${balaoObra("Sinopse", obraAbertaDados.sinopse, "telaSecaoObra('sinopse')")}
       ${balaoObra("Personagens", obraAbertaDados.personagens.length ? obraAbertaDados.personagens.map(p=>p.nome).join(", ") : "", "telaPersonagensObra()")}
@@ -2495,6 +2497,28 @@ async function salvarSecaoObra(chave){
        ideias:obraAbertaDados.ideias||"", linha:obraAbertaDados.linha||""},{merge:true});
     toast("Salvo"); telaObra(obraAtual);
   }catch(e){ falhou(); }
+}
+async function salvarGeneroAreaObra(id){
+  const o = OBRAS.find(x=>String(x.id)===String(id)); if(!o) return;
+  const genero = document.getElementById("ob-genero").value;
+  const area = document.getElementById("ob-area").value==="paga" ? "paga" : "gratis";
+  /* trocar pra gratis respeita o limite 5 capitulos x 5 paginas */
+  if(area==="gratis" && o.area!=="gratis"){
+    const caps = Number(o.capitulos)||0, aviso = "Obra grátis: no máximo 5 capítulos, 5 páginas cada. Obra paga/Premium: sem limite.";
+    if(caps>5){ toast("Não dá pra deixar grátis: são "+caps+" capítulos. "+aviso); return; }
+    if(!db){ toast("Não consegui conferir o limite da obra grátis. Confira a internet e tenta de novo."); return; }
+    const docs = await Promise.all(Array.from({length:caps},(_,i)=>capRef(id,i+1).get().catch(()=>null)));
+    if(docs.some(c=>!c||!c.exists)){ toast("Não consegui conferir todos os capítulos. Confira a internet e tenta de novo."); return; }
+    const pags = docs.map(c=>{ const d=c.data()||{}; return Number(d.paginas)||Math.max(1,Math.ceil(String(d.texto||"").length/1100)); });
+    const maior = pags.findIndex(p=>p>5), total = pags.reduce((a,b)=>a+b,0);
+    if(maior>=0){ toast("Não dá pra deixar grátis: o capítulo "+(maior+1)+" passou de 5 páginas. "+aviso); return; }
+    if(total>25){ toast("Não dá pra deixar grátis: passou do limite. "+aviso); return; }
+  }
+  try{ await obraRef(id).update({genero, area}); }
+  catch(e){ falhou(); return; }
+  o.genero = genero; o.area = area;
+  await carregarObras(); await telaObra(id);
+  toast(area==="gratis" ? "Obra grátis salva" : "Obra Premium salva");
 }
 function fotoPersonagem(p, tamanho){
   if(p.foto) return `<img src="${p.foto}" style="width:${tamanho}px;height:${tamanho}px;border-radius:50%;object-fit:cover;box-shadow:0 8px 18px rgba(0,0,0,.25)">`;
@@ -3033,14 +3057,20 @@ telaObra = async id => {
       db.collection("visualizacoes").doc(String(id)).get(),
       db.collection("estatisticas").doc(String(id)).get(),
       usuarioAtual ? db.collection("visualizacoes").doc(String(id)).collection("pessoas").doc(usuarioAtual.uid).get().catch(()=>null) : null]);
-    /* Dados da obra sao da autora: clique dela mesma nao conta */
+    /* Dados da obra sao da autora: clique dela mesma nao conta.
+       Idempotente: resultado atrasado de outra tela/obra e descartado e
+       bloco existente (inclusive restaurado sem id) e substituido, nunca somado. */
+    if(String(obraAtual)!==String(id)) return;
+    app.querySelectorAll("#dados-obra-estudio").forEach(el=>el.remove());
+    [...app.querySelectorAll("h2")].filter(h=>h.textContent.trim()==="Dados da obra")
+      .forEach(h=>{ if(h.nextElementSibling) h.nextElementSibling.remove(); h.remove(); });
     const views=Math.max(0,((v.data()||{}).total||0)-((eu&&eu.exists)?1:0)), est=e.data()||{};
     app.insertAdjacentHTML("beforeend",
-      `<h2>Dados da obra</h2><div class="card" style="display:flex;justify-content:space-around;text-align:center">
+      `<div id="dados-obra-estudio"><h2>Dados da obra</h2><div class="card" style="display:flex;justify-content:space-around;text-align:center">
         <div><b style="font-size:20px;display:inline-flex;align-items:center;gap:6px"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-4px"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg> ${formatarK(views)}</b><div class="muted" style="font-size:12px">cliques</div></div>
         <div><b style="font-size:20px">${(typeof est.leitoresTotal==="number"?est.leitoresTotal:(est.leitores||[]).length).toLocaleString("pt-BR")}</b><div class="muted" style="font-size:12px">leitores</div></div>
         <div><b style="font-size:20px">${(est.paginas||0).toLocaleString("pt-BR")}</b><div class="muted" style="font-size:12px">páginas lidas</div></div>
-      </div>`);
+      </div></div>`);
   }catch(err){}
 };
 </script>
@@ -3055,106 +3085,124 @@ function bannerHTML(banner, altura){
     <div style="position:absolute;width:220px;height:80px;border-radius:50%;background:rgba(255,255,255,.2);filter:blur(8px);bottom:6px;right:-50px"></div>`}
   </div>`;
 }
-/* editor de encaixe do banner: arrastar + zoom, sem corte automatico */
-let editorBanner = null;
-function trocarBannerPerfil(input){
-  const arq = input.files && input.files[0]; input.value = ""; if(!arq) return;
+/* editor de encaixe de imagem (banner, capa, lombada, foto de perfil e
+   oficial): arrastar + zoom/pinca, recorte na proporcao, confirmar ou
+   cancelar antes de salvar. Codigo unico refeito a partir do editor do
+   banner, sem camada por cima. */
+let editorImagem = null;
+function editarImagemArquivo(arq, opcoes){
+  if(!arq) return;
   const img = new Image();
-  img.onload = () => abrirEditorBanner(img);
+  img.onload = () => abrirEditorImagem(img, opcoes);
   img.onerror = () => toast("Não consegui abrir essa imagem");
   img.src = URL.createObjectURL(arq);
 }
-function abrirEditorBanner(img){
-  const molduraW = Math.min(window.innerWidth - 32, 560), molduraH = molduraW * 300 / 800;
+window.editarImagemArquivoArcus = editarImagemArquivo;
+function abrirEditorImagem(img, opcoes){
+  const largura = opcoes.largura, altura = opcoes.altura;
+  const maxW = Math.min(window.innerWidth - 32, 560);
+  const maxH = Math.max(180, window.innerHeight * 0.56);
+  let molduraW = Math.min(maxW, maxH * largura / altura);
+  let molduraH = molduraW * altura / largura;
   const escalaMin = Math.max(molduraW/img.width, molduraH/img.height);
-  editorBanner = {img, molduraW, molduraH, escalaMin, escala: escalaMin,
+  editorImagem = {img, largura, altura, aoSalvar: opcoes.aoSalvar,
+    molduraW, molduraH, escalaMin, escala: escalaMin,
     x: (molduraW - img.width*escalaMin)/2, y: (molduraH - img.height*escalaMin)/2,
     arrastando: null, pinca: null};
   const fundo = document.createElement("div");
-  fundo.id = "editor-banner";
+  fundo.id = "editor-imagem";
   fundo.style.cssText = "position:fixed;inset:0;z-index:999;background:rgba(10,5,24,.94);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:16px";
   fundo.innerHTML = `
-    <h3 style="margin:0;color:#fff">Encaixar banner</h3>
-    <p style="margin:0;color:#cbb8f5;font-size:13px;text-align:center">Arraste a imagem e use o zoom pra encaixar do seu jeito</p>
-    <div id="moldura-banner" style="position:relative;width:${molduraW}px;height:${molduraH}px;border-radius:20px;overflow:hidden;touch-action:none;background:#241047;box-shadow:0 0 0 2px rgba(255,255,255,.35)">
-      <img id="img-banner" alt="" draggable="false" style="position:absolute;max-width:none;user-select:none;-webkit-user-drag:none">
+    <h3 style="margin:0;color:#fff">${opcoes.titulo||"Encaixar imagem"}</h3>
+    <p style="margin:0;color:#cbb8f5;font-size:13px;text-align:center">Arraste a imagem e use o zoom pra encaixar do seu jeito (${largura} × ${altura})</p>
+    <div id="moldura-imagem" style="position:relative;width:${molduraW}px;height:${molduraH}px;border-radius:${opcoes.redondo?"50%":"20px"};overflow:hidden;touch-action:none;background:#241047;box-shadow:0 0 0 2px rgba(255,255,255,.35)">
+      <img id="img-editor" alt="" draggable="false" style="position:absolute;max-width:none;user-select:none;-webkit-user-drag:none">
     </div>
     <label style="color:#fff;font-size:13px;display:flex;align-items:center;gap:10px">Zoom
-      <input id="zoom-banner" type="range" min="100" max="300" value="100" style="width:200px" oninput="zoomEditorBanner(this.value)">
+      <input id="zoom-imagem" type="range" min="100" max="300" value="100" style="width:200px" oninput="zoomEditorImagem(this.value)">
     </label>
     <div style="display:flex;gap:12px">
-      <button class="btn sec" style="padding:12px 28px" onclick="fecharEditorBanner()">Cancelar</button>
-      <button class="btn" style="padding:12px 28px" onclick="salvarEditorBanner()">Salvar</button>
+      <button class="btn sec" style="padding:12px 28px" onclick="fecharEditorImagem()">Cancelar</button>
+      <button class="btn" style="padding:12px 28px" onclick="salvarEditorImagem()">Salvar</button>
     </div>`;
   document.body.appendChild(fundo);
-  const el = document.getElementById("img-banner"); el.src = img.src;
-  const moldura = document.getElementById("moldura-banner");
+  const el = document.getElementById("img-editor"); el.src = img.src;
+  const moldura = document.getElementById("moldura-imagem");
   const ponteiros = new Map();
   moldura.addEventListener("pointerdown", e => {
     moldura.setPointerCapture(e.pointerId);
     ponteiros.set(e.pointerId, {x:e.clientX, y:e.clientY});
-    if(ponteiros.size === 1) editorBanner.arrastando = {x:e.clientX, y:e.clientY};
+    if(ponteiros.size === 1) editorImagem.arrastando = {x:e.clientX, y:e.clientY};
     if(ponteiros.size === 2){
       const [a,b] = [...ponteiros.values()];
-      editorBanner.pinca = {dist: Math.hypot(a.x-b.x, a.y-b.y), escala: editorBanner.escala};
-      editorBanner.arrastando = null;
+      editorImagem.pinca = {dist: Math.hypot(a.x-b.x, a.y-b.y), escala: editorImagem.escala};
+      editorImagem.arrastando = null;
     }
   });
   moldura.addEventListener("pointermove", e => {
     if(!ponteiros.has(e.pointerId)) return;
     ponteiros.set(e.pointerId, {x:e.clientX, y:e.clientY});
-    if(ponteiros.size === 2 && editorBanner.pinca){
+    if(ponteiros.size === 2 && editorImagem.pinca){
       const [a,b] = [...ponteiros.values()];
       const dist = Math.hypot(a.x-b.x, a.y-b.y);
-      definirZoomBanner(editorBanner.pinca.escala * dist / editorBanner.pinca.dist);
-    } else if(editorBanner.arrastando){
-      editorBanner.x += e.clientX - editorBanner.arrastando.x;
-      editorBanner.y += e.clientY - editorBanner.arrastando.y;
-      editorBanner.arrastando = {x:e.clientX, y:e.clientY};
-      desenharEditorBanner();
+      definirZoomImagem(editorImagem.pinca.escala * dist / editorImagem.pinca.dist);
+    } else if(editorImagem.arrastando){
+      editorImagem.x += e.clientX - editorImagem.arrastando.x;
+      editorImagem.y += e.clientY - editorImagem.arrastando.y;
+      editorImagem.arrastando = {x:e.clientX, y:e.clientY};
+      desenharEditorImagem();
     }
   });
-  const soltar = e => { ponteiros.delete(e.pointerId); if(ponteiros.size < 2) editorBanner.pinca = null;
-    if(ponteiros.size === 0) editorBanner.arrastando = null; };
+  const soltar = e => { ponteiros.delete(e.pointerId); if(ponteiros.size < 2) editorImagem.pinca = null;
+    if(ponteiros.size === 0) editorImagem.arrastando = null; };
   moldura.addEventListener("pointerup", soltar);
   moldura.addEventListener("pointercancel", soltar);
-  desenharEditorBanner();
+  desenharEditorImagem();
 }
-function desenharEditorBanner(){
-  const e = editorBanner; if(!e) return;
+function desenharEditorImagem(){
+  const e = editorImagem; if(!e) return;
   const w = e.img.width * e.escala, h = e.img.height * e.escala;
   e.x = Math.min(0, Math.max(e.molduraW - w, e.x));
   e.y = Math.min(0, Math.max(e.molduraH - h, e.y));
-  const el = document.getElementById("img-banner"); if(!el) return;
+  const el = document.getElementById("img-editor"); if(!el) return;
   el.style.width = w + "px"; el.style.height = h + "px";
   el.style.left = e.x + "px"; el.style.top = e.y + "px";
 }
-function definirZoomBanner(escala){
-  const e = editorBanner; if(!e) return;
+function definirZoomImagem(escala){
+  const e = editorImagem; if(!e) return;
   const nova = Math.min(e.escalaMin * 3, Math.max(e.escalaMin, escala));
   const cx = e.molduraW/2, cy = e.molduraH/2, k = nova / e.escala;
   e.x = cx - (cx - e.x) * k; e.y = cy - (cy - e.y) * k; e.escala = nova;
-  const slider = document.getElementById("zoom-banner");
+  const slider = document.getElementById("zoom-imagem");
   if(slider) slider.value = Math.round(nova / e.escalaMin * 100);
-  desenharEditorBanner();
+  desenharEditorImagem();
 }
-function zoomEditorBanner(valor){ if(editorBanner) definirZoomBanner(editorBanner.escalaMin * valor / 100); }
-function fecharEditorBanner(){
-  const fundo = document.getElementById("editor-banner"); if(fundo) fundo.remove();
-  editorBanner = null;
+function zoomEditorImagem(valor){ if(editorImagem) definirZoomImagem(editorImagem.escalaMin * valor / 100); }
+function fecharEditorImagem(){
+  const fundo = document.getElementById("editor-imagem"); if(fundo) fundo.remove();
+  editorImagem = null;
 }
-function salvarEditorBanner(){
-  const e = editorBanner; if(!e) return;
-  const cv = document.createElement("canvas"); cv.width = 800; cv.height = 300;
-  const k = 800 / e.molduraW;
+function salvarEditorImagem(){
+  const e = editorImagem; if(!e) return;
+  const cv = document.createElement("canvas"); cv.width = e.largura; cv.height = e.altura;
+  const k = e.largura / e.molduraW;
   cv.getContext("2d").drawImage(e.img, e.x*k, e.y*k, e.img.width*e.escala*k, e.img.height*e.escala*k);
-  meuBanner = cv.toDataURL("image/jpeg", 0.8);
-  try{ if(usuarioAtual){ const c=JSON.parse(localStorage.getItem("arcus_perfil_"+usuarioAtual.uid)||"{}"); c.banner=meuBanner; c.foto=minhaFoto; localStorage.setItem("arcus_perfil_"+usuarioAtual.uid, JSON.stringify(c)); } }catch(e){}
-  fecharEditorBanner();
-  if(usuarioAtual && db) db.collection("usuarios").doc(usuarioAtual.uid).set({banner:meuBanner},{merge:true})
-    .then(()=>{ publicarPerfilPublico(); toast("Banner atualizado"); })
-    .catch(()=>toast("Banner aplicado, mas não salvou na nuvem"));
-  telaEditarPerfil();
+  const url = cv.toDataURL("image/jpeg", 0.82), aoSalvar = e.aoSalvar;
+  fecharEditorImagem();
+  if(aoSalvar) aoSalvar(url);
+}
+/* banner do perfil usa o mesmo editor (800x300) */
+function trocarBannerPerfil(input){
+  const arq = input.files && input.files[0]; input.value = ""; if(!arq) return;
+  editarImagemArquivo(arq, {titulo:"Encaixar banner", largura:800, altura:300,
+    aoSalvar: url => {
+      meuBanner = url;
+      try{ if(usuarioAtual){ const c=JSON.parse(localStorage.getItem("arcus_perfil_"+usuarioAtual.uid)||"{}"); c.banner=meuBanner; c.foto=minhaFoto; localStorage.setItem("arcus_perfil_"+usuarioAtual.uid, JSON.stringify(c)); } }catch(e){}
+      if(usuarioAtual && db) db.collection("usuarios").doc(usuarioAtual.uid).set({banner:meuBanner},{merge:true})
+        .then(()=>{ publicarPerfilPublico(); toast("Banner atualizado"); })
+        .catch(()=>toast("Banner aplicado, mas não salvou na nuvem"));
+      telaEditarPerfil();
+    }});
 }
 const publicarBaseBanner = publicarPerfilPublico;
 publicarPerfilPublico = async () => {
@@ -5571,10 +5619,10 @@ telaPerfilAutora = async nick => {
     +"#versao-arcus{margin-top:4px;font-size:12px;color:var(--muted);font-weight:700}";
   document.head.appendChild(st);
 
-  /* overlay orfao nunca cobre a tela fora do editor de banner em uso */
+  /* overlay orfao nunca cobre a tela fora do editor de imagem em uso */
   function limparOverlayOrfao(){
-    const ed=document.getElementById("editor-banner");
-    if(ed && !ed.querySelector("#moldura-banner")) ed.remove();
+    const ed=document.getElementById("editor-imagem");
+    if(ed && !ed.querySelector("#moldura-imagem")) ed.remove();
   }
   limparOverlayOrfao();
 
@@ -11338,15 +11386,13 @@ function arcusPodePersistirContagem(leituraCompleta){
   }
   window.trocarFotoArcus=function(input){
     var arq=input.files&&input.files[0]; input.value=""; if(!arq) return;
-    redimensionarImagem(arq,256,256,function(foto){
-      oficialCache.foto=foto; salvarOficial().then(telaPerfilArcusGestao);
-    });
+    window.editarImagemArquivoArcus(arq,{titulo:"Encaixar foto do Arcus",largura:256,altura:256,redondo:true,
+      aoSalvar:function(foto){ oficialCache.foto=foto; salvarOficial().then(telaPerfilArcusGestao); }});
   };
   window.trocarBannerArcus=function(input){
     var arq=input.files&&input.files[0]; input.value=""; if(!arq) return;
-    redimensionarImagem(arq,800,300,function(banner){
-      oficialCache.banner=banner; salvarOficial().then(telaPerfilArcusGestao);
-    });
+    window.editarImagemArquivoArcus(arq,{titulo:"Encaixar banner do Arcus",largura:800,altura:300,
+      aoSalvar:function(banner){ oficialCache.banner=banner; salvarOficial().then(telaPerfilArcusGestao); }});
   };
   async function salvarOficial(novoNick){
     var nickAntigo=oficialNick;
