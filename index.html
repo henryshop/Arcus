@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#17102b">
-<script>window.ARCUS_VERSAO = "2026-12-15 16:40";</script>
+<script>window.ARCUS_VERSAO = "2026-12-15 17:05";</script>
 <script>
 /* ===== boot seguro: independe do app; nunca fica em carregando/preto ===== */
 (function(){
@@ -159,9 +159,12 @@ body.claro .tag{color:#6d28d9}
 .opcao small{color:var(--muted);line-height:1.35;display:block}
 .opcao.sel{border-color:var(--roxo);background:var(--card2)}
 .avatar{border-radius:50%;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:900;box-shadow:0 8px 18px rgba(0,0,0,.25)}
-.detalhe-topo{display:flex;gap:16px}
+.detalhe-topo{display:flex;gap:14px;align-items:flex-start}
+.detalhe-artes{display:flex;gap:8px;align-items:flex-start;flex:0 0 auto}
 .detalhe-topo .capa{width:118px;flex:0 0 auto}
-.detalhe-topo h3{margin:2px 0 4px;font-size:22px;line-height:1.15}
+.detalhe-lombada{width:49px;aspect-ratio:160/600;object-fit:cover;object-position:center top;border-radius:5px;display:block;flex:0 0 auto;box-shadow:0 10px 22px rgba(0,0,0,.28)}
+.detalhe-info{flex:1;min-width:0}
+.detalhe-topo h3{margin:2px 0 4px;font-size:22px;line-height:1.15;overflow-wrap:break-word}
 .sinopse{color:var(--muted);line-height:1.55;font-size:14.5px}
 .comentario{display:flex;gap:10px;padding:12px 0;border-top:1px solid var(--line)}
 .comentario b{font-size:13.5px}
@@ -708,8 +711,11 @@ function telaLivro(id){
   mostrar(`
     <button class="voltar" onclick="irPara(aba)">← Voltar</button>
     <div class="detalhe-topo">
-      <div class="capa" style="background:${l.cor}">${l.capa ? `<img src="${l.capa}" alt="">` : `<b>${l.titulo}</b><small>${l.autora}</small>`}<span class="selo">${seloObra(l.area)}</span></div>
-      <div>
+      <div class="detalhe-artes">
+        <div class="capa" style="background:${l.cor}">${l.capa ? `<img src="${l.capa}" alt="">` : `<b>${l.titulo}</b><small>${l.autora}</small>`}<span class="selo">${seloObra(l.area)}</span></div>
+        ${l.lombada ? `<img class="detalhe-lombada" src="${l.lombada}" alt="">` : ""}
+      </div>
+      <div class="detalhe-info">
         <h3>${l.titulo}</h3>
         <p class="muted" style="margin:0">por <b style="cursor:pointer;text-decoration:underline" onclick="telaPerfilAutora('${l.autora}')">@${l.autora}</b></p>
         <div class="estrelas" style="font-size:15px">${estrelas(l.nota)}</div>
