@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#17102b">
-<script>window.ARCUS_VERSAO = "2026-12-15 12:20";</script>
+<script>window.ARCUS_VERSAO = "2026-12-15 13:15";</script>
 <script>
 /* ===== boot seguro: independe do app; nunca fica em carregando/preto ===== */
 (function(){
@@ -1965,12 +1965,22 @@ salvarCapitulo = async (id,n) => {
   catch(e){ falhou(); return; }
   await carregarObras(); await telaObra(id); toast("Capítulo salvo");
 };
-publicarRascunho = async id => {
+publicarRascunho = async (id, areaEscolhida) => {
   const o = OBRAS.find(x=>x.id===id);
   if(!o.capitulos){ toast("Salve pelo menos um capítulo antes"); return; }
-  try{ await obraRef(id).update({status:ehAdmin?"publicado":"analise", autora:meuUsuario}); }catch(e){ falhou(); return; }
-  await carregarObras(); areaObras=o.area; statusObras=ehAdmin?"publicado":"rascunho"; irPara("estudio"); toast(ehAdmin?"Publicado!":"Enviado para aprovação");
+  const area = areaEscolhida==="gratis" ? "gratis" : "paga";
+  try{ await obraRef(id).update({status:ehAdmin?"publicado":"analise", area, autora:meuUsuario}); }catch(e){ falhou(); return; }
+  o.area = area;
+  await carregarObras(); areaObras=area; statusObras=ehAdmin?"publicado":"rascunho"; irPara("estudio"); toast(ehAdmin?"Publicado!":"Enviado para aprovação");
 };
+async function voltarParaRascunho(id){
+  const o = OBRAS.find(x=>x.id===id);
+  if(!o || o.status!=="publicado") return;
+  if(!confirm("Voltar “"+o.titulo+"” para rascunho? Ela sai do ar e só você vê, até publicar de novo.")) return;
+  try{ await obraRef(id).update({status:"rascunho"}); }catch(e){ falhou(); return; }
+  o.status = "rascunho"; o.real = "rascunho";
+  await carregarObras(); await telaObra(id); toast("Obra voltou para rascunho");
+}
 async function apagarObra(id){
   if(!confirm("Excluir esta obra? Não dá para desfazer.")) return;
   try{ const o = OBRAS.find(x=>x.id===id);
@@ -2459,7 +2469,8 @@ telaObra = async id => {
     <h2>Capítulos</h2><div class="lista">${caps.map(n=>`<button class="item" style="width:100%;text-align:left" onclick="telaEditorCapitulo('${id}',${n})"><div style="flex:1"><h4>${n>o.capitulos?"+ Novo capítulo "+n:"Capítulo "+n+" · "+(paginasCaps[n]||1)+((paginasCaps[n]||1)===1?" página":" páginas")}</h4></div></button>`).join("")}</div>
     ${o.real==="analise"||o.real==="bloqueado" ? "" : o.status!=="publicado" ? `<button class="btn" style="width:100%;margin-top:18px" onclick="publicarRascunho('${id}')">Publicar este livro</button>`
       : `<div class="campo" style="margin-top:18px"><label>Link da obra</label><input id="link-obra" readonly value="${location.origin+location.pathname}#obra=${id}"></div>
-         <button class="btn" style="width:100%" onclick="copiarLinkObra()">Copiar link</button>`}
+         <button class="btn" style="width:100%" onclick="copiarLinkObra()">Copiar link</button>
+         <button class="btn sec" style="width:100%;margin-top:10px" onclick="voltarParaRascunho('${id}')">Voltar para rascunho</button>`}
     <button class="btn sec" style="width:100%;margin-top:10px;color:#fca5a5" onclick="apagarObra('${id}')">Excluir obra</button>`);
 };
 const SECOES_OBRA = { sinopse:["Sinopse","O que as leitoras veem na página do livro."],
@@ -2911,21 +2922,38 @@ telaPerfilAutora = async nick => {
   }catch(e){}
 };
 
-/* 3: visualizacoes unicas + 4: contagem real */
+/* 3: visualizacoes unicas + 4: contagem real.
+   Autora clicando/lendo a propria obra nao conta: nem clique nem leitura
+   da propria conta entram no olhinho. */
 async function registrarVisualizacao(id){
   const el = document.getElementById("views-obra");
+  const livro = (typeof LIVROS!=="undefined"?LIVROS:[]).find(x=>String(x.id)===String(id));
+  const minhaObra = !!(usuarioAtual
+    && (((typeof OBRAS!=="undefined"?OBRAS:[]).some(x=>String(x.id)===String(id)))
+        || (livro && !livro.catalogo
+            && ((livro.autorUid && livro.autorUid===usuarioAtual.uid)
+                || (!livro.autorUid && livro.autora && typeof meuUsuario!=="undefined" && livro.autora===meuUsuario)))));
   try{
     const ref = db.collection("visualizacoes").doc(String(id));
-    const pessoa = ref.collection("pessoas").doc(usuarioAtual.uid);
-    const ja = await pessoa.get();
-    if(!ja.exists){
-      const lote = db.batch();
-      lote.set(pessoa,{quando:firebase.firestore.FieldValue.serverTimestamp()});
-      lote.set(ref,{total:firebase.firestore.FieldValue.increment(1)},{merge:true});
-      await lote.commit();
+    if(!minhaObra){
+      const pessoa = ref.collection("pessoas").doc(usuarioAtual.uid);
+      const ja = await pessoa.get();
+      if(!ja.exists){
+        const lote = db.batch();
+        lote.set(pessoa,{quando:firebase.firestore.FieldValue.serverTimestamp()});
+        lote.set(ref,{total:firebase.firestore.FieldValue.increment(1)},{merge:true});
+        await lote.commit();
+      }
     }
     const d = (await ref.get()).data()||{};
-    if(el && livroAberto===id) el.textContent = formatarK(d.total||0);
+    let total = d.total||0;
+    /* clique proprio antigo, ja gravado antes desta correcao, nao entra
+       no numero que a autora ve */
+    if(minhaObra){
+      const ja = await ref.collection("pessoas").doc(usuarioAtual.uid).get().catch(()=>null);
+      if(ja && ja.exists) total = Math.max(0,total-1);
+    }
+    if(el && livroAberto===id) el.textContent = formatarK(total);
   }catch(e){ if(el) el.textContent = "0"; }
 }
 const livroBase9 = telaLivro;
@@ -3001,13 +3029,15 @@ telaObra = async id => {
   await obraBase9(id);
   if(!db) return;
   try{
-    const [v, e] = await Promise.all([
+    const [v, e, eu] = await Promise.all([
       db.collection("visualizacoes").doc(String(id)).get(),
-      db.collection("estatisticas").doc(String(id)).get()]);
-    const views=(v.data()||{}).total||0, est=e.data()||{};
+      db.collection("estatisticas").doc(String(id)).get(),
+      usuarioAtual ? db.collection("visualizacoes").doc(String(id)).collection("pessoas").doc(usuarioAtual.uid).get().catch(()=>null) : null]);
+    /* Dados da obra sao da autora: clique dela mesma nao conta */
+    const views=Math.max(0,((v.data()||{}).total||0)-((eu&&eu.exists)?1:0)), est=e.data()||{};
     app.insertAdjacentHTML("beforeend",
       `<h2>Dados da obra</h2><div class="card" style="display:flex;justify-content:space-around;text-align:center">
-        <div><b style="font-size:20px;display:inline-flex;align-items:center;gap:6px"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-4px"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg> ${formatarK(views)}</b><div class="muted" style="font-size:12px">&nbsp;</div></div>
+        <div><b style="font-size:20px;display:inline-flex;align-items:center;gap:6px"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-4px"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg> ${formatarK(views)}</b><div class="muted" style="font-size:12px">cliques</div></div>
         <div><b style="font-size:20px">${(typeof est.leitoresTotal==="number"?est.leitoresTotal:(est.leitores||[]).length).toLocaleString("pt-BR")}</b><div class="muted" style="font-size:12px">leitores</div></div>
         <div><b style="font-size:20px">${(est.paginas||0).toLocaleString("pt-BR")}</b><div class="muted" style="font-size:12px">páginas lidas</div></div>
       </div>`);
@@ -8755,38 +8785,82 @@ telaPerfilAutora = async nick => {
   }
   if(typeof publicarRascunho==="function"){
     var publicarAntes=publicarRascunho;
-    publicarRascunho=async function(id){
-      try{
-        var o=(typeof OBRAS!=="undefined"?OBRAS:[]).find(function(x){ return x.id===id; });
-        if(o&&o.area==="gratis"){
-          var caps=Number(o.capitulos)||0;
-          if(caps>5){
-            if(typeof toast==="function")
-              toast("Não dá pra publicar grátis: são "+caps+" capítulos. "+AVISO_LIMITE);
-            return;
-          }
-          var pags=[];
-          if(typeof db!=="undefined"&&db&&typeof capRef==="function"){
+    /* publicar nao publica direto: abre a escolha Gratis ou Premium e so
+       publica depois da confirmacao. Gratis passa pela checagem automatica
+       do limite (5 capitulos x 5 paginas); fora do limite, bloqueia com
+       explicacao e fica na escolha, pra poder trocar pra Premium.
+       Premium publica sem limite. */
+    publicarRascunho=function(id){
+      var o=(typeof OBRAS!=="undefined"?OBRAS:[]).find(function(x){ return String(x.id)===String(id); });
+      if(!o) return;
+      if(!(Number(o.capitulos)||0)){
+        if(typeof toast==="function") toast("Salve pelo menos um capítulo antes");
+        return;
+      }
+      var area=o.area==="gratis"?"gratis":"paga";
+      mostrar('<button class="voltar" id="pub-voltar">\u2190 Voltar \u00e0 obra</button>'
+        +'<h2 style="margin-top:0">Publicar obra</h2>'
+        +'<p class="muted" style="line-height:1.55">\u201c'+esc(o.titulo||"")+'\u201d vai ser gr\u00e1tis ou Premium?</p>'
+        +'<div class="opcoes">'
+        +'<button class="opcao" id="pub-gratis"><b>Gr\u00e1tis</b><small>Todo mundo l\u00ea. M\u00e1ximo 5 cap\u00edtulos, 5 p\u00e1ginas cada.</small></button>'
+        +'<button class="opcao" id="pub-paga"><b>Premium</b><small>S\u00f3 assinantes leem tudo (cap\u00edtulo 1 gr\u00e1tis). Sem limite de cap\u00edtulos e p\u00e1ginas.</small></button>'
+        +'</div>'
+        +'<button class="btn" id="pub-confirmar" style="width:100%;margin-top:18px"></button>'
+        +'<button class="btn sec" id="pub-cancelar" style="width:100%;margin-top:10px">Agora n\u00e3o</button>');
+      var btnGratis=document.getElementById("pub-gratis");
+      var btnPaga=document.getElementById("pub-paga");
+      var btnConfirmar=document.getElementById("pub-confirmar");
+      function pintarEscolha(){
+        btnGratis.classList.toggle("sel",area==="gratis");
+        btnPaga.classList.toggle("sel",area==="paga");
+        btnConfirmar.textContent=area==="gratis"?"Publicar gr\u00e1tis":"Publicar Premium";
+      }
+      btnGratis.addEventListener("click",function(){ area="gratis"; pintarEscolha(); });
+      btnPaga.addEventListener("click",function(){ area="paga"; pintarEscolha(); });
+      document.getElementById("pub-voltar").addEventListener("click",function(){ telaObra(id); });
+      document.getElementById("pub-cancelar").addEventListener("click",function(){ telaObra(id); });
+      pintarEscolha();
+      btnConfirmar.addEventListener("click",async function(){
+        btnConfirmar.disabled=true;
+        btnConfirmar.textContent="Publicando\u2026";
+        function liberar(){ if(document.contains(btnConfirmar)){ btnConfirmar.disabled=false; pintarEscolha(); } }
+        try{
+          if(area==="gratis"){
+            var caps=Number(o.capitulos)||0;
+            if(caps>5){
+              toast("N\u00e3o d\u00e1 pra publicar gr\u00e1tis: s\u00e3o "+caps+" cap\u00edtulos. "+AVISO_LIMITE);
+              liberar(); return;
+            }
+            if(typeof db==="undefined"||!db||typeof capRef!=="function"){
+              toast("N\u00e3o consegui conferir o limite da obra gr\u00e1tis. Confira a internet e tenta de novo.");
+              liberar(); return;
+            }
             var docs=await Promise.all(Array.from({length:caps},function(_,i){
               return capRef(id,i+1).get().catch(function(){ return null; });
             }));
-            pags=docs.map(function(c){
-              if(!c||!c.exists) return 0;
+            if(docs.some(function(c){ return !c||!c.exists; })){
+              toast("N\u00e3o consegui conferir todos os cap\u00edtulos. Confira a internet e tenta de novo.");
+              liberar(); return;
+            }
+            var pags=docs.map(function(c){
               var d=c.data()||{};
               return Number(d.paginas)||Math.max(1,Math.ceil(String(d.texto||"").length/1100));
             });
-          }
-          var v=validarLimiteGratis(caps,pags);
-          if(!v.ok){
-            if(typeof toast==="function")
+            var v=validarLimiteGratis(caps,pags);
+            if(!v.ok){
               toast(v.motivo==="paginas"
-                ? "Não dá pra publicar grátis: o capítulo "+v.capitulo+" passou de 5 páginas. "+AVISO_LIMITE
-                : "Não dá pra publicar grátis: passou do limite. "+AVISO_LIMITE);
-            return;
+                ? "N\u00e3o d\u00e1 pra publicar gr\u00e1tis: o cap\u00edtulo "+v.capitulo+" passou de 5 p\u00e1ginas. "+AVISO_LIMITE
+                : "N\u00e3o d\u00e1 pra publicar gr\u00e1tis: passou do limite. "+AVISO_LIMITE);
+              liberar(); return;
+            }
           }
+          await publicarAntes(id,area);
+        }catch(e){
+          toast("N\u00e3o consegui publicar. Confira a internet e tenta de novo.");
+        }finally{
+          liberar();
         }
-      }catch(e){ /* erro na checagem nao trava a publicacao paga */ }
-      return publicarAntes(id);
+      });
     };
   }
 
