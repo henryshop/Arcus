@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#17102b">
-<script>window.ARCUS_VERSAO = "2026-12-15 13:55";</script>
+<script>window.ARCUS_VERSAO = "2026-12-15 14:30";</script>
 <script>
 /* ===== boot seguro: independe do app; nunca fica em carregando/preto ===== */
 (function(){
@@ -1860,7 +1860,8 @@ async function carregarObras(){
       LIVROS.push({id, nuvem:true, atualizadoEm:x.atualizadoEm||0, autorUid:x.catalogo?"":x.autorUid, catalogo:!!x.catalogo, titulo:limpo(x.titulo), autora:x.catalogo?"arcus":limpo(x.autora), capa:/^(data:image\/|https:)[^'"<>\s]+$/.test(x.capa||"")?x.capa:"", genero:limpo(x.genero), area:x.area==="gratis"?"gratis":"paga",
         sinopse:esc(x.sinopse), lombada:x.lombada||"", total:Number(x.capitulos)||1, paginas:(Number(x.capitulos)||1)*5, nota:0, likes:0, completo:!!x.completo,
         cor:/^[#\w\s(),.%-]+$/.test(x.cor||"")?x.cor:COR, data:new Date(Number(x.criadoEm)||Date.now()).toISOString(), lidas:salvo[id]||0, textos:{}}); });
-  }catch(e){ toast("Não consegui carregar as obras. Publique as regras novas"); }
+    return true;
+  }catch(e){ toast("Não consegui carregar as obras. Publique as regras novas"); return false; }
 }
 const perfilBase = carregarPerfil;
 carregarPerfil = async u => {
@@ -4571,15 +4572,30 @@ telaPerfilAutora = async nick => {
     if(uid !== mapaUid){ mapa = {}; mapaUid = uid; nuvemMesclada = false; ultimoEnvio = ""; }
     return uid;
   }
-  /* uniao pelo maior valor: leitura vazia/incompleta nunca encolhe o progresso */
+  /* catalogo confirmado = LIVROS carregado do banco (flag da fonte unica);
+     obra apagada sai do mapa, senao o total nunca encolhe e briga com a
+     fonte unica em loop (congelava o Perfil apos apagar pasta) */
+  function catalogoPronto(){
+    return LIVROS.length>0 || window.__arcusCatalogoPronto===true;
+  }
+  function idValido(id){
+    return !catalogoPronto() || LIVROS.some(l=>String(l.id)===String(id));
+  }
+  function podarMapa(){
+    if(!catalogoPronto()) return;
+    for(const id in mapa) if(!idValido(id)) delete mapa[id];
+  }
+  /* uniao pelo maior valor entre obras que existem */
   function mesclar(fonte){
     if(!fonte || typeof fonte !== "object") return;
     for(const id in fonte){
+      if(!idValido(id)) continue;
       const n = Number(fonte[id]) || 0;
       if(n > (mapa[id] || 0)) mapa[id] = n;
     }
   }
   function aplicarNosLivros(){
+    podarMapa();
     LIVROS.forEach(l=>{
       const n = mapa[l.id] || mapa[String(l.id)] || 0;
       if(n > (l.lidas || 0)) l.lidas = n;
@@ -4593,9 +4609,12 @@ telaPerfilAutora = async nick => {
     aplicarNosLivros();
     let n = LIVROS.filter(l=>l.paginas && (l.lidas || 0) >= l.paginas).length;
     if(usuarioAtual){
-      const cache = Number(localStorage.getItem("arcus_livros_lidos_" + usuarioAtual.uid) || 0);
-      if(cache > n) n = cache; /* catalogo ainda nao carregou: nao zera */
-      else if(n > cache){ try{ localStorage.setItem("arcus_livros_lidos_" + usuarioAtual.uid, String(n)); }catch(e){} }
+      if(!catalogoPronto()){
+        const cache = Number(localStorage.getItem("arcus_livros_lidos_" + usuarioAtual.uid) || 0);
+        if(cache > n) n = cache; /* catalogo ainda nao carregou: nao zera */
+      } else {
+        try{ localStorage.setItem("arcus_livros_lidos_" + usuarioAtual.uid, String(n)); }catch(e){}
+      }
     }
     return n;
   }
@@ -4646,7 +4665,7 @@ telaPerfilAutora = async nick => {
 
   /* catalogo (re)montado com lidas do cache legado: aplica o mapa por cima, sem encolher */
   const carregarObrasPag = carregarObras;
-  carregarObras = async () => { await carregarObrasPag(); carregarMapaLocal(); };
+  carregarObras = async () => { const r = await carregarObrasPag(); carregarMapaLocal(); return r; };
 
   /* nuvem entra na uniao (progresso antigo + estado.lidas) e a uniao volta pra nuvem */
   const carregarPerfilPag = carregarPerfil;
@@ -4694,29 +4713,34 @@ telaPerfilAutora = async nick => {
       if(!rotulo || !valor) return;
       const alvo = alvos[rotulo.textContent.trim()];
       if(alvo === undefined) return;
-      const atual = Number(valor.textContent.replace(/\D/g,"")) || 0;
-      if(alvo > atual) valor.textContent = alvo; /* nunca escreve menor por cima */
+      if(valor.textContent !== String(alvo)) valor.textContent = alvo; /* exato: dono unico */
     });
   }
   if(window.MutationObserver){
-    let pintandoStats=false;
+    let pintandoStats=false, timerStats=null, disparosStats=0, janelaStats=0;
     const obsStats=new MutationObserver(()=>{
       if(pintandoStats) return;
-      const pag = window.__paginasLidasCacheN || 0, liv = window.__livrosLidosCacheN || 0;
-      if(!pag && !liv) return;
-      pintandoStats=true; obsStats.disconnect();
-      app.querySelectorAll(".stat").forEach(st=>{
-        const caixaStats = st.closest ? st.closest(".stats") : null;
-        if(caixaStats && /ganhos do mês/.test(caixaStats.textContent)) return;
-        const rotulo = st.querySelector("small"), valor = st.querySelector("b");
-        if(!rotulo || !valor) return;
-        const alvo = rotulo.textContent.trim() === "páginas lidas" ? pag
-                   : rotulo.textContent.trim() === "livros lidos" ? liv : 0;
-        if(alvo > 0 && (Number(valor.textContent.replace(/\D/g,"")) || 0) < alvo)
-          valor.textContent = alvo;
-      });
-      pintandoStats=false;
-      obsStats.observe(app, {subtree:true, childList:true, characterData:true});
+      clearTimeout(timerStats);
+      timerStats=setTimeout(()=>{ /* coalescencia + teto: nunca loop */
+        const agora=Date.now();
+        if(agora-janelaStats>2000){ janelaStats=agora; disparosStats=0; }
+        if(++disparosStats>30) return;
+        const pag = window.__paginasLidasCacheN || 0, liv = window.__livrosLidosCacheN || 0;
+        pintandoStats=true; obsStats.disconnect();
+        app.querySelectorAll(".stat").forEach(st=>{
+          const caixaStats = st.closest ? st.closest(".stats") : null;
+          if(caixaStats && /ganhos do mês/.test(caixaStats.textContent)) return;
+          const rotulo = st.querySelector("small"), valor = st.querySelector("b");
+          if(!rotulo || !valor) return;
+          const rot = rotulo.textContent.trim();
+          const alvo = rot === "páginas lidas" ? pag
+                     : rot === "livros lidos" ? liv : null;
+          if(alvo!==null && valor.textContent !== String(alvo))
+            valor.textContent = alvo; /* exato, sobe e desce igual a fonte unica */
+        });
+        pintandoStats=false;
+        obsStats.observe(app, {subtree:true, childList:true, characterData:true});
+      },60);
     });
     obsStats.observe(app, {subtree:true, childList:true, characterData:true});
   }
@@ -5151,9 +5175,14 @@ telaPerfilAutora = async nick => {
   /* ---------- 5,8,13: contagens exatas (numero = lista; paginas = soma por livro) ---------- */
   function totalPaginasExato(){
     const mapa=usuarioAtual?lerJ("arcus_lidas_"+usuarioAtual.uid,{}):{};
-    const somaMapa=Object.values(mapa||{}).reduce((s,n)=>s+(Number(n)||0),0);
-    const somaLivros=(LIVROS||[]).reduce((s,l)=>s+(Number(l.lidas)||0),0);
-    return Math.max(somaMapa,somaLivros);
+    /* exato e podado: obra apagada nao entra; sem catalogo confirmado,
+       soma local (ainda nao da pra saber o que morreu) */
+    if((LIVROS||[]).length||window.__arcusCatalogoPronto===true){
+      const validos=new Set((LIVROS||[]).map(l=>String(l.id)));
+      return Object.keys(mapa||{}).reduce((s,id)=>
+        s+(validos.has(String(id))?(Number(mapa[id])||0):0),0);
+    }
+    return Object.values(mapa||{}).reduce((s,n)=>s+(Number(n)||0),0);
   }
   function pintarContagensExatas(){
     if(aba!=="perfil") return;
@@ -5171,10 +5200,18 @@ telaPerfilAutora = async nick => {
         val.textContent=total;
     });
   }
-  if(window.MutationObserver){ let pintando=false;
-    const obsExato=new MutationObserver(()=>{ if(pintando) return; pintando=true;
-      obsExato.disconnect(); try{ pintarContagensExatas(); }catch(e){}
-      obsExato.observe(app,{subtree:true,childList:true,characterData:true}); pintando=false; });
+  if(window.MutationObserver){ let pintando=false,timerExato=null,disparosExato=0,janelaExato=0;
+    const obsExato=new MutationObserver(()=>{ if(pintando) return;
+      clearTimeout(timerExato);
+      timerExato=setTimeout(()=>{ /* coalescencia + teto: nunca loop */
+        const agora=Date.now();
+        if(agora-janelaExato>2000){ janelaExato=agora; disparosExato=0; }
+        if(++disparosExato>30) return;
+        pintando=true; obsExato.disconnect();
+        try{ pintarContagensExatas(); }catch(e){}
+        obsExato.observe(app,{subtree:true,childList:true,characterData:true});
+        pintando=false;
+      },60); });
     obsExato.observe(app,{subtree:true,childList:true,characterData:true}); }
 
   /* 13: migracao unica local (a da nuvem fica na camada de paginas) */
@@ -6603,9 +6640,26 @@ telaPerfilAutora = async nick => {
      canonica: uniao pelo maior valor (cache + livros + nuvem), gravada no
      cache na hora e na nuvem sem nunca encolher. */
   let mapaLidas14={}, posicoes14={}, timerNuvem14=null, uidProgresso14=null;
+  function catalogoPronto14(){
+    return (typeof LIVROS!=="undefined"&&LIVROS.length>0)
+      || window.__arcusCatalogoPronto===true;
+  }
+  function idValido14(id){
+    return !catalogoPronto14()
+      || LIVROS.some(l=>String(l.id)===String(id));
+  }
+  function podarProgresso14(){
+    if(!catalogoPronto14()) return;
+    for(const id in mapaLidas14) if(!idValido14(id)) delete mapaLidas14[id];
+    for(const id in posicoes14)
+      if(id!=="_ultimo"&&!idValido14(id)) delete posicoes14[id];
+    if(posicoes14._ultimo!=null&&!idValido14(posicoes14._ultimo))
+      delete posicoes14._ultimo;
+  }
   function mesclarLidas14(fonte){
     if(!fonte||typeof fonte!=="object") return;
     for(const id in fonte){
+      if(!idValido14(id)) continue;
       const n=Number(fonte[id])||0;
       if(n>(mapaLidas14[id]||0)) mapaLidas14[id]=n;
     }
@@ -6613,7 +6667,8 @@ telaPerfilAutora = async nick => {
   function mesclarPosicoes14(fonte){
     if(!fonte||typeof fonte!=="object") return;
     for(const id in fonte){
-      if(id==="_ultimo"){ if(fonte[id]) posicoes14._ultimo=fonte[id]; continue; }
+      if(id==="_ultimo"){ if(fonte[id]&&idValido14(fonte[id])) posicoes14._ultimo=fonte[id]; continue; }
+      if(!idValido14(id)) continue;
       const p=fonte[id];
       if(Array.isArray(p)&&p.length>=2){
         const atual=posicoes14[id];
@@ -6622,6 +6677,7 @@ telaPerfilAutora = async nick => {
     }
   }
   function recolherProgresso14(){
+    podarProgresso14();
     if(typeof LIVROS!=="undefined") LIVROS.forEach(l=>{
       if((l.lidas||0)>(mapaLidas14[l.id]||0)) mapaLidas14[l.id]=l.lidas;
     });
@@ -6635,8 +6691,9 @@ telaPerfilAutora = async nick => {
     if(typeof progresso!=="undefined"){
       for(const id in posicoes14) progresso[id]=posicoes14[id];
     }
+    podarProgresso14();
     const total=Object.values(mapaLidas14).reduce((s,n)=>s+(Number(n)||0),0);
-    if(total>(window.__paginasLidasCacheN||0)) window.__paginasLidasCacheN=total;
+    window.__paginasLidasCacheN=total; /* exato: obra apagada sai do total */
     return total;
   }
   function guardarProgressoLocal14(){
@@ -6647,7 +6704,8 @@ telaPerfilAutora = async nick => {
       localStorage.setItem("arcus_posicoes_"+usuarioAtual.uid,JSON.stringify(posicoes14));
       const d=lerJ13("arcus_"+usuarioAtual.uid,{})||{};
       const legado=d.lidas||{};
-      for(const id in mapaLidas14) legado[id]=Math.max(legado[id]||0,mapaLidas14[id]);
+      for(const id in legado) if(!(id in mapaLidas14)) delete legado[id];
+      for(const id in mapaLidas14) legado[id]=mapaLidas14[id];
       d.lidas=legado;
       localStorage.setItem("arcus_"+usuarioAtual.uid,JSON.stringify(d));
     }catch(e){}
@@ -6695,7 +6753,7 @@ telaPerfilAutora = async nick => {
     }
   };
   const carregarObras14=carregarObras;
-  carregarObras=async()=>{ await carregarObras14(); carregarProgressoLocal14(); };
+  carregarObras=async()=>{ const r=await carregarObras14(); carregarProgressoLocal14(); return r; };
   const carregarPerfil14=carregarPerfil;
   carregarPerfil=async u=>{
     const uidAntes=usuarioAtual?usuarioAtual.uid:null;
@@ -6746,22 +6804,27 @@ telaPerfilAutora = async nick => {
   });
   window.addEventListener("pagehide",()=>enviarProgressoNuvem14(true));
   if(window.MutationObserver){
-    let pintando14=false;
+    let pintando14=false, timer14=null, disparos14=0, janela14=0;
     const obsProg14=new MutationObserver(()=>{
       if(pintando14) return;
       if(!app.querySelector(".stat")) return;
-      const total=aplicarProgresso14();
-      if(!total) return;
-      pintando14=true; obsProg14.disconnect();
-      app.querySelectorAll(".stat").forEach(st=>{
-        const caixaStats=st.closest?st.closest(".stats"):null;
-        if(caixaStats&&/ganhos do mês/.test(caixaStats.textContent)) return;
-        const rot=st.querySelector("small"),val=st.querySelector("b");
-        if(rot&&val&&rot.textContent.trim()==="páginas lidas"
-          &&(Number(val.textContent.replace(/\D/g,""))||0)<total) val.textContent=total;
-      });
-      pintando14=false;
-      obsProg14.observe(app,{subtree:true,childList:true,characterData:true});
+      clearTimeout(timer14);
+      timer14=setTimeout(()=>{ /* coalescencia + teto: nunca loop */
+        const agora=Date.now();
+        if(agora-janela14>2000){ janela14=agora; disparos14=0; }
+        if(++disparos14>30) return;
+        const total=aplicarProgresso14();
+        pintando14=true; obsProg14.disconnect();
+        app.querySelectorAll(".stat").forEach(st=>{
+          const caixaStats=st.closest?st.closest(".stats"):null;
+          if(caixaStats&&/ganhos do mês/.test(caixaStats.textContent)) return;
+          const rot=st.querySelector("small"),val=st.querySelector("b");
+          if(rot&&val&&rot.textContent.trim()==="páginas lidas"
+            &&val.textContent!==String(total)) val.textContent=total;
+        });
+        pintando14=false;
+        obsProg14.observe(app,{subtree:true,childList:true,characterData:true});
+      },60);
     });
     obsProg14.observe(app,{subtree:true,childList:true,characterData:true});
   }
@@ -8213,11 +8276,10 @@ telaPerfilAutora = async nick => {
     var mapa=lerJ("arcus_lidas_"+uid,{});
     var paginas=posicoesVazias(uid)&&limpezaAtivaUid===uid?0
       :Object.values(mapa||{}).reduce(function(s,n){return s+(Number(n)||0);},0);
-    /* dono unico do numero: canonico = maior entre soma local e cache que
-       os observadores antigos usam; assim ninguem escreve menor e o outro
-       sobe de volta em loop (congelava Estudio/Perfil) */
+    /* dono unico = fonte unica: numero exato da soma local ja podada;
+       Math.max aqui fazia o total nunca encolher apos apagar obra e
+       brigava com a fonte unica em loop (congelava o Perfil) */
     if(!(posicoesVazias(uid)&&limpezaAtivaUid===uid)){
-      paginas=Math.max(paginas,window.__paginasLidasCacheN||0);
       window.__paginasLidasCacheN=paginas;
     }
     var ids=(typeof estanteIds!=="undefined"?estanteIds:[])||[];
@@ -8381,11 +8443,18 @@ telaPerfilAutora = async nick => {
     }
   });
   if(window.MutationObserver&&appEl){
-    var corrigindo=false;
+    var corrigindo=false, timerCorrigir=null, disparosCorrigir=0, janelaCorrigir=0;
     new MutationObserver(function(){
-      if(corrigindo) return; corrigindo=true;
-      try{ corrigirBotoesLista(); pintarNumerosConta(); }catch(e){}
-      corrigindo=false;
+      if(corrigindo) return;
+      clearTimeout(timerCorrigir);
+      timerCorrigir=setTimeout(function(){ /* coalescencia + teto */
+        var agora=Date.now();
+        if(agora-janelaCorrigir>2000){ janelaCorrigir=agora; disparosCorrigir=0; }
+        if(++disparosCorrigir>30) return;
+        corrigindo=true;
+        try{ corrigirBotoesLista(); pintarNumerosConta(); }catch(e){}
+        corrigindo=false;
+      },60);
     }).observe(appEl,{childList:true,subtree:true});
   }
 
@@ -9513,7 +9582,9 @@ window.__arcusLimitePuro=(function(){
      camada do perfil (valor canonico); aqui fica a guarda final: escreve
      so se mudar, fora dos stats do Estudio, com teto de escritas. */
   function valorCanonicoPaginas(soma,cache){
-    return Math.max(Number(soma)||0, Number(cache)||0);
+    /* exato: a soma local ja vem podada pela fonte unica; maior-que
+       impedia o total de encolher apos apagar obra (loop no Perfil) */
+    return Number(soma)||0;
   }
   function ehStatsEstudio(textoCaixa){
     return /ganhos do mês/.test(String(textoCaixa||""));
@@ -9729,6 +9800,14 @@ window.__arcusLimitePuro=(function(){
       if(Number(l.lidas)>0)
         mapa[l.id]=Math.max(Number(mapa[l.id])||0,Number(l.lidas)||0);
     });
+    /* obra apagada sai do mapa: total encolhe igual a fonte unica */
+    if((typeof LIVROS!=="undefined"&&LIVROS.length)
+       ||window.__arcusCatalogoPronto===true){
+      var validos=new Set((typeof LIVROS!=="undefined"?LIVROS:[])
+        .map(function(l){ return String(l.id); }));
+      Object.keys(mapa).forEach(function(id){
+        if(!validos.has(String(id))) delete mapa[id]; });
+    }
     return mapa;
   }
   function reconciliarEstante(){
@@ -9761,7 +9840,9 @@ window.__arcusLimitePuro=(function(){
       /* numeros do perfil da mesma fonte: soma do mapa, estante reconciliada */
       var paginas=Object.keys(mapa).reduce(function(s,id){
         return s+(Number(mapa[id])||0); },0);
-      window.__paginasLidasCacheN=Math.max(window.__paginasLidasCacheN||0,paginas);
+      window.__paginasLidasCacheN=paginas; /* exato, sem Math.max */
+      /* mapa podado persiste mesmo se a estante nao mudou */
+      gravarJ("arcus_lidas_"+uid,mapa);
       if(appEl) appEl.querySelectorAll(".stat").forEach(function(st){
         var caixa=st.closest?st.closest(".stats"):null;
         if(caixa&&/ganhos do mês/.test(caixa.textContent)) return;
@@ -9986,6 +10067,22 @@ window.__arcusLimitePuro=(function(){
      as pastas (apagar so uma, as outras intactas). */
   function escCat(s){ return String(s==null?"":s).replace(/[&<>\"']/g,function(c){
     return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]; }); }
+  /* retorno visual na hora: carregando ao confirmar/escolher arquivo,
+     some quando a tela atualizada pinta (mostrar) ou no fim da operacao */
+  function carregandoCatalogo(mensagem){
+    try{
+      if(mensagem){
+        if(typeof telaCarregandoArcus==="function") telaCarregandoArcus();
+        var rot=document.querySelector("#arcus-loading-final p");
+        if(rot) rot.textContent=mensagem;
+      }else{
+        var rot2=document.querySelector("#arcus-loading-final p");
+        if(rot2) rot2.textContent="Carregando...";
+        var t=window.__arcusRodada0835Teste;
+        if(t&&t.esconderLoadingFinal) t.esconderLoadingFinal();
+      }
+    }catch(e){}
+  }
   function loteDaObra(x){ return (x&&x.lote)||""; }
   function dataLote(ms){
     ms=Number(ms)||0; if(!ms) return "sem data registrada";
@@ -10098,13 +10195,14 @@ window.__arcusLimitePuro=(function(){
   window.adicionarCatalogoArcus=async function(input){
     var arquivo=input&&input.files&&input.files[0];
     if(!arquivo) return;
+    carregandoCatalogo("Lançando "+arquivo.name+"...");
     try{
       await importarCatalogo(await arquivo.text(),arquivo.name,false);
       if(typeof telaGestao==="function") telaGestao();
     }catch(e){
       if(typeof toast==="function"&&!/Nada foi importado/.test(String(e&&e.message)))
         toast("Não consegui importar: confere o arquivo JSON");
-    }
+    }finally{ carregandoCatalogo(null); }
     input.value="";
   };
   window.trocarCatalogoArcus=async function(input){
@@ -10113,13 +10211,14 @@ window.__arcusLimitePuro=(function(){
     if(!confirm("Lançar apagando os atuais? Todas as pastas do catálogo (@arcus) são apagadas e o novo arquivo entra no lugar.")){
       input.value=""; return;
     }
+    carregandoCatalogo("Apagando os atuais e lançando "+arquivo.name+"...");
     try{
       await importarCatalogo(await arquivo.text(),arquivo.name,true);
       if(typeof telaGestao==="function") telaGestao();
     }catch(e){
       if(typeof toast==="function"&&!/Nada foi importado/.test(String(e&&e.message)))
         toast("Não consegui lançar: confere o arquivo JSON");
-    }
+    }finally{ carregandoCatalogo(null); }
     input.value="";
   };
   /* ---------- gerenciar arquivos lancados ---------- */
@@ -10130,6 +10229,7 @@ window.__arcusLimitePuro=(function(){
     return pastasCatalogo;
   }
   window.gerenciarCatalogoArcus=async function(){
+    carregandoCatalogo("Carregando arquivos lançados...");
     try{
       var pastas=await lerPastasCatalogo();
       var html='<button class="voltar" onclick="telaGestao()">← Gestão</button>'
@@ -10145,6 +10245,7 @@ window.__arcusLimitePuro=(function(){
       }).join("")+'</div>';
       mostrar(html);
     }catch(e){ if(typeof toast==="function") toast("Não consegui abrir os lançamentos"); }
+    finally{ carregandoCatalogo(null); }
   };
   window.abrirPastaCatalogoArcus=function(i){
     var p=pastasCatalogo[i]; if(!p) return;
@@ -10174,12 +10275,14 @@ window.__arcusLimitePuro=(function(){
     if(!confirm('Apagar a pasta "'+p.nome+'" ('+p.obras.length+
       ' obra(s))? Elas saem do ar e da estante de quem tinha. As outras pastas não são tocadas.'))
       return;
+    carregandoCatalogo('Apagando a pasta "'+p.nome+'"...');
     try{
       var n=await apagarCatalogo1040(p.lote);
       if(typeof carregarObras==="function") await carregarObras();
+      await gerenciarCatalogoArcus(); /* lista ja sem a pasta, na hora */
       if(typeof toast==="function") toast("Pasta apagada: "+n+" obra(s)");
-      gerenciarCatalogoArcus();
     }catch(e){ if(typeof toast==="function") toast("Não consegui apagar a pasta"); }
+    finally{ carregandoCatalogo(null); }
   };
   /* tres opcoes na Gestao, no lugar do importador antigo */
   if(typeof telaGestao==="function"){
@@ -10302,12 +10405,12 @@ window.__arcusLimitePuro=(function(){
    tres telas leem dela. Livro tirado da estante de proposito (lista de
    removidos) nao volta; o registro de leitura dele continua salvo. */
 /*FONTE-UNICA-PURO-INICIO*/
-function arcusFonteUnica(fontes, livros, removidos){
+function arcusFonteUnica(fontes, livros, removidos, catalogoPronto){
   fontes = fontes || {};
   var rem = new Set((removidos||[]).map(String));
   var tipoId = {}; /* String(id) -> id no tipo real do catalogo */
   (livros||[]).forEach(function(l){ if(l&&l.id!=null) tipoId[String(l.id)] = l.id; });
-  var temCatalogo = Object.keys(tipoId).length > 0;
+  var temCatalogo = Object.keys(tipoId).length > 0 || catalogoPronto===true;
   function valido(id){ return !temCatalogo || Object.prototype.hasOwnProperty.call(tipoId,String(id)); }
   function idReal(id){ return Object.prototype.hasOwnProperty.call(tipoId,String(id)) ? tipoId[String(id)] : (isNaN(Number(id))?id:Number(id)); }
 
@@ -10419,7 +10522,8 @@ function arcusFonteUnica(fontes, livros, removidos){
     if(uid!==uidFonte){ uidFonte=uid; canonico=null; assinatura=""; incluirGlobais=false; }
     var removidos=lerJ("arcus_estante_removidos_"+uid,[])||[];
     var c=arcusFonteUnica(fontesLocais(uid,incluirGlobais!==false),
-      (typeof LIVROS!=="undefined"?LIVROS:[]), removidos);
+      (typeof LIVROS!=="undefined"?LIVROS:[]), removidos,
+      window.__arcusCatalogoPronto===true);
     var sig=JSON.stringify(c);
     aplicar(c);
     if(sig!==assinatura){ assinatura=sig; persistir(uid,c); }
@@ -10532,6 +10636,7 @@ function arcusFonteUnica(fontes, livros, removidos){
     var carregarObrasFU=carregarObras;
     carregarObras=async function(){
       var r=await carregarObrasFU();
+      if(r===true) window.__arcusCatalogoPronto=true;
       reconciliar(true); redesenharSePreciso();
       return r;
     };
@@ -10545,13 +10650,19 @@ function arcusFonteUnica(fontes, livros, removidos){
     };
   }
   if(window.MutationObserver&&appEl){
-    var aplicando=false;
+    var aplicando=false, timerFU=null, disparosFU=0, janelaFU=0;
     var obsFU=new MutationObserver(function(){
       if(aplicando) return;
-      aplicando=true; obsFU.disconnect();
-      try{ if(uidAtual()){ reconciliar(true); redesenharSePreciso(); } }catch(e){}
-      obsFU.observe(appEl,{childList:true,subtree:true});
-      aplicando=false;
+      clearTimeout(timerFU);
+      timerFU=setTimeout(function(){ /* coalescencia + teto: nunca loop */
+        var agora=Date.now();
+        if(agora-janelaFU>2000){ janelaFU=agora; disparosFU=0; }
+        if(++disparosFU>30) return;
+        aplicando=true; obsFU.disconnect();
+        try{ if(uidAtual()){ reconciliar(true); redesenharSePreciso(); } }catch(e){}
+        obsFU.observe(appEl,{childList:true,subtree:true});
+        aplicando=false;
+      },60);
     });
     obsFU.observe(appEl,{childList:true,subtree:true});
   }
