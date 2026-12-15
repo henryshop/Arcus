@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#17102b">
-<script>window.ARCUS_VERSAO = "2026-12-15 15:20";</script>
+<script>window.ARCUS_VERSAO = "2026-12-15 15:30";</script>
 <script>
 /* ===== boot seguro: independe do app; nunca fica em carregando/preto ===== */
 (function(){
@@ -103,7 +103,7 @@ h2:first-child{margin-top:2px}
 .grade{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;align-items:start}
 .livro{text-align:left;padding:0;margin:0;min-width:0;width:100%;align-self:start;display:block;height:auto;vertical-align:top}
 .capa img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center top;display:block}
-.grade .capa img{transform:scale(1.29);transform-origin:center top}
+.capa img,.mini img{transform:scale(1.29);transform-origin:center top}
 .capa{position:relative;overflow:hidden;width:100%;aspect-ratio:512/800;border-radius:12px;padding:12px;margin:0;flex:none;display:flex;flex-direction:column;justify-content:space-between;color:#fff;box-shadow:0 10px 22px rgba(0,0,0,.28)}
 .capa:before{content:"";position:absolute;inset:0;background:radial-gradient(circle at 80% 8%,rgba(255,255,255,.4),transparent 42%)}
 .capa b{position:relative;font-size:16px;line-height:1.18;text-shadow:0 2px 10px rgba(0,0,0,.35)}
@@ -429,6 +429,8 @@ async function carregarPerfil(u){
       }
     }
     localStorage.setItem("arcus_perfil_"+u.uid, JSON.stringify({nome:meuNome, usuario:meuUsuario, plano, premiumAte, foto:minhaFoto, banner:(typeof meuBanner!=="undefined"?meuBanner:"")}));
+    /* documento completo: sem isto a Gestao mostrava "Sem nome" sem email */
+    db.collection("usuarios").doc(u.uid).set({nome:meuNome, usuario:meuUsuario, email:u.email||""},{merge:true}).catch(()=>{});
   }catch(e){}
 }
 let nuvemTimer = null;
@@ -1595,8 +1597,11 @@ async function carregarDenuncias(){
 async function carregarGestao(){
   carregarDenuncias(); if(window.carregarPagamentos) carregarPagamentos();
   try{
-    const [cs, us] = await Promise.all([db.collection("codigos").get(), db.collection("usuarios").get()]);
+    const [cs, us, ps] = await Promise.all([db.collection("codigos").get(), db.collection("usuarios").get(),
+      db.collection("perfis").get().catch(()=>({forEach:()=>{}}))]);
     const contas = {}; us.forEach(d=>contas[d.id]=d.data());
+    const perfilPorUid = {};
+    ps.forEach(d=>{ const p=d.data()||{}; if(p.uid && p.atual!==false) perfilPorUid[p.uid]=p; });
     const linha = (titulo, texto, tag, acao) => `<div class="item"><div style="flex:1;min-width:0;overflow-wrap:anywhere"><h4>${titulo}</h4><p>${texto}</p><span class="tag">${tag}</span></div>${acao}</div>`;
     const botao = (fn, rotulo) => `<button class="btn sec" style="padding:9px 14px;color:#fca5a5" onclick="${fn}">${rotulo}</button>`;
     const cod = document.getElementById("g-codigos"), con = document.getElementById("g-contas");
@@ -1608,8 +1613,16 @@ async function carregarGestao(){
       return linha(esc(c.nome || "Código avulso"), d.id + (c.contato ? " · "+esc(c.contato) : "") + (quem ? "<br>Usado por "+esc(quem.email) : ""), st, botao("excluirCodigo('"+d.id+"')","Excluir"));
     }).join("") || '<p class="muted">Nenhum código ainda.</p>';
     con.innerHTML = us.docs.map(d=>{
-      const c = d.data();
-      return linha(esc(c.nome || "Sem nome"), esc(c.email), c.plano==="premium" ? "Premium fixo" : "Conta", c.plano==="premium" ? botao("tirarPremium('"+d.id+"')","Tirar Premium") : "");
+      const c = d.data(), pf = perfilPorUid[d.id] || {};
+      const souEu = usuarioAtual && d.id===usuarioAtual.uid;
+      /* documento de admin nascia sem nome/email (login admin nao cria
+         usuarios/{uid} completo e gravacoes parciais criavam o resto):
+         nome vem do perfil e, na propria conta, nome/email da sessao */
+      const nome = c.nome || pf.nome || (souEu ? meuNome : "") || "Sem nome";
+      const email = c.email || (souEu ? usuarioAtual.email : "");
+      const usuario = c.usuario || pf.usuario || (souEu ? meuUsuario : "");
+      const detalhe = [email, usuario ? "@"+usuario : ""].filter(Boolean).join(" · ");
+      return linha(esc(nome), esc(detalhe), c.plano==="premium" ? "Premium fixo" : "Conta", c.plano==="premium" ? botao("tirarPremium('"+d.id+"')","Tirar Premium") : "");
     }).join("") || '<p class="muted">Nenhuma conta ainda.</p>';
   }catch(e){ const el = document.getElementById("g-codigos"); if(el) el.innerHTML = '<p class="muted">Não consegui carregar. Entre com a conta de admin.</p>'; }
 }
@@ -4216,10 +4229,12 @@ telaPerfilAutora = async nick => {
       || html.includes("detalhe-topo") || html.includes("carregando-perfil")) ? "none" : "";
     /* altura reservada durante a troca: conteudo nao colapsa, rolagem nao salta */
     const y = window.scrollY, altura = app.offsetHeight;
+    const mesmaTela = ["Gestão do Arcus","Configurações","Estúdio da autora"].some(m=>
+      html.includes(m) && app.innerHTML.includes(m));
     if(altura) app.style.minHeight = altura + "px";
     mostrarV2(html);
-    if(!usuarioMexeu && y && window.scrollY !== y) window.scrollTo(0, y);
-    requestAnimationFrame(()=>{ app.style.minHeight = ""; });
+    if(y && (mesmaTela || !usuarioMexeu) && window.scrollY !== y) window.scrollTo(0, y);
+    setTimeout(()=>{ app.style.minHeight = ""; }, 800);
   };
 
   /* troca manual de aba vai pro topo 1x; re-render/restauracao preserva posicao */
@@ -4889,8 +4904,8 @@ telaPerfilAutora = async nick => {
     if(topo) topo.style.display=(ehInicio&&dentroDoApp)?"":(ehSub?"none":topo.style.display);
     if(nav && dentroDoApp && !html.includes("leitor-tela") && !html.includes("detalhe-topo")
        && !html.includes("carregando-perfil")) nav.style.display="";
-    /* 1,5: sem altura reservada herdada da tela anterior (fantasma/sobreposicao) */
-    app.style.minHeight="";
+    /* altura reservada fica ate o conteudo assentar: apagar na hora
+       colapsava a tela e a rolagem era puxada pra cima no Perfil/Gestao */
     pintarNumerosPerfil();
   };
 
@@ -4970,9 +4985,9 @@ telaPerfilAutora = async nick => {
   telaGestao=()=>{
     telaGestao12();
     limparGestao();
-    if(telaAtual){ telaAtual.y=0; try{ salvarTela(); }catch(e){} }
-    window.scrollTo(0,0);
-    requestAnimationFrame(()=>{ limparGestao(); window.scrollTo(0,0); });
+    /* sem scrollTo(0,0): re-render/carregamento nao puxa pro topo;
+       quem abre a Gestao vindo do Perfil ja chega no topo pela navegacao */
+    requestAnimationFrame(()=>{ limparGestao(); });
     setTimeout(()=>{ limparGestao(); fimSpinnersGestao(); },6000);
   };
 
@@ -5048,7 +5063,8 @@ telaPerfilAutora = async nick => {
     const y=window.scrollY;
     try{ await Promise.allSettled([carregarObras(), pessoasSeguindo(true),
       (typeof atualizarBadgeNotificacoes==="function"?atualizarBadgeNotificacoes():Promise.resolve())]); }catch(e){}
-    if(window.scrollY!==y && !document.querySelector(".leitor-tela")) window.scrollTo(0,y);
+    /* sem restaurar y antigo: se a pessoa rolou enquanto carregava,
+       voltar pro y de antes era a puxada pra cima */
     pintarContagensExatas();
   }
   document.addEventListener("visibilitychange",()=>{ if(!document.hidden) atualizarDadosSilencioso(false); });
@@ -7693,7 +7709,7 @@ telaPerfilAutora = async nick => {
     /* mesma folha no rascunho e na leitura minimizada */
     ":root{--arcus-pagina-h:calc(100dvh - 235px)}",
     "#leitor-tela:not(.cheia) .pagina-livro{height:var(--arcus-pagina-h);min-height:380px;padding:30px 28px 44px}",
-    "#pagina-editor{height:var(--arcus-pagina-h) !important;min-height:380px !important;font-size:15px !important;line-height:1.65 !important;padding:30px 28px !important;text-align:justify !important;width:calc(100% + 32px) !important;margin-left:-16px}",
+    "#pagina-editor{height:var(--arcus-pagina-h) !important;min-height:380px !important;font-size:15px !important;line-height:1.65 !important;padding:30px 28px !important;text-align:justify !important;width:100% !important;margin-left:0}",
     ".pagina-livro p{line-height:1.65}",
     /* tela cheia de verdade: so a pagina, cobrindo a tela */
     "#leitor-tela.cheia{position:fixed !important;inset:0 !important;z-index:95 !important;padding:0 !important;overflow:hidden !important;background:transparent !important;min-height:100dvh}",
@@ -7810,15 +7826,20 @@ telaPerfilAutora = async nick => {
     if(resto.length) pags.push(resto);
     return pags.length?pags:[[]];
   }
-  function limiteReal(primeira){
-    /* altura da folha - margens (30+44) - titulo do capitulo - meia linha */
-    return alturaPagina()-74-(primeira?54:0)-13;
+  function limiteReal(primeira,comTitulo){
+    /* leitura: margens 30+44 + titulo na 1a pagina. Editor: folha sem
+       titulo dentro e padding 30+30, entao a pagina enche de verdade
+       (antes reservava titulo+folga que nao existem no editor e sobrava
+       branco embaixo, pulando pra pagina 2). */
+    if(comTitulo===false) return alturaPagina()-60-4;
+    return alturaPagina()-74-(primeira?54:0)-4;
   }
   var cachePags={};
-  function paginarTexto(texto){
-    var chave=larguraTexto()+"x"+alturaPagina()+"|"+String(texto||"").length+"|"+String(texto||"").slice(0,60);
+  function paginarTexto(texto,comTitulo){
+    var chave=(comTitulo===false?"ed|":"")+"|"+larguraTexto()+"x"+alturaPagina()+"|"+String(texto||"").length+"|"+String(texto||"").slice(0,60);
     if(cachePags[chave]) return cachePags[chave];
-    var pags=paginarMedido(texto,medir,limiteReal);
+    var pags=paginarMedido(texto,medir,function(primeira){
+      return limiteReal(primeira,comTitulo); });
     if(Object.keys(cachePags).length>40) cachePags={};
     cachePags[chave]=pags;
     return pags;
@@ -7838,7 +7859,7 @@ telaPerfilAutora = async nick => {
   if(typeof dividirEmPaginas==="function"){
     dividirEmPaginas=function(texto){
       var r=parseImgsSeguro(texto);
-      var pags=paginarTexto(r.limpo);
+      var pags=paginarTexto(r.limpo,false);
       return pags.map(function(pars,i){
         var base=pars.join("\n\n");
         var marcas=r.imagens.filter(function(img){
@@ -11183,7 +11204,11 @@ function arcusPodePersistirContagem(leituraCompleta){
      clicar, busca em paralelo e revela a lista completa. */
   var origemLista1105=null;
   window.voltarLista1105=function(){
-    var origem=origemLista1105; origemLista1105=null;
+    /* voltar consome o historico/pilha: snapshot dessincronizava e o
+       proximo voltar caia numa tela antiga sozinho */
+    origemLista1105=null;
+    try{ history.back(); return; }catch(e){}
+    var origem=null;
     navegar(); /* cancela abertura pendente e limpa o carregamento */
     if(!origem||!origem.html){
       if(typeof irPara==="function") irPara("perfil");
@@ -11209,7 +11234,7 @@ function arcusPodePersistirContagem(leituraCompleta){
     (seguidoresMeus||[]).forEach(function(p){ meSegue[p.usuario]=1; });
     var titulo=tipo==="seguindo"?"Seguindo":"Seguidores";
     var vazio=tipo==="seguindo"?"Você ainda não segue ninguém.":"Ninguém te segue ainda.";
-    mostrar('<button class="voltar-lista1105" onclick="voltarLista1105()" '
+    mostrar('<button class="voltar" onclick="history.back()" '
       +'style="display:inline-flex;align-items:center;gap:6px;padding:9px 15px;'
       +'border-radius:999px;background:var(--card2);border:1px solid var(--line);'
       +'font-weight:800;font-size:13.5px;margin-bottom:16px;cursor:pointer;'
@@ -12235,29 +12260,15 @@ function arcusPodePersistirContagem(leituraCompleta){
       &&t.indexOf("obras")>=0&&!!appEl.querySelector("h2");
   }
   function converterBotaoVoltar(){
-    if(!pilhaOrigem1133.length||!ehPerfilPublico()) return;
-    appEl.querySelectorAll("button.voltar").forEach(function(btn){
-      if(btn.textContent.trim()!=="← Voltar") return;
-      btn.className="voltar-arcus1133";
-      btn.setAttribute("onclick","arcusVoltarPerfil1133()");
-    });
+    /* apagado: converter o voltar pra restaurar snapshot nao consumia a
+       entrada da pilha de navegacao; a pilha ficava com o perfil da
+       pessoa no topo e o proximo voltar caia nela de novo, sozinho.
+       O botao .voltar original ja faz history.back() e o popstate
+       renderiza a tela anterior real da pilha. */
   }
   window.arcusVoltarPerfil1133=function(){
-    var origem=pilhaOrigem1133.pop();
-    if(!origem){ try{ history.back(); }catch(e){} return; }
-    try{ if(typeof aba!=="undefined"&&origem.aba) aba=origem.aba; }catch(e){}
-    window.__arcusPermitirFallback=true; /* snapshot nao e abertura velha */
-    mostrar(origem.html);
-    var topo=document.getElementById("topo");
-    if(topo&&origem.topo!=null) topo.style.display=origem.topo;
-    var nav=document.getElementById("nav");
-    if(nav&&origem.nav!=null) nav.style.display=origem.nav;
-    try{ if(typeof marcarAba==="function"&&origem.aba) marcarAba(origem.aba); }
-    catch(e){}
-    setTimeout(function(){ try{ window.scrollTo(0,origem.y||0); }catch(e){} },0);
-    var teste=window.__arcusRodada1105Teste;
-    if(teste&&teste.decorarSelo) teste.decorarSelo();
-    pintarSeguindoCanonico();
+    pilhaOrigem1133.length=0;
+    try{ history.back(); }catch(e){}
   };
   if(typeof telaPerfilAutora==="function"){
     var telaAutoraAntes1133=telaPerfilAutora;
