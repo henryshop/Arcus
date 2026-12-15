@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#17102b">
-<script>window.ARCUS_VERSAO = "2026-12-15 01:37";</script>
+<script>window.ARCUS_VERSAO = "2026-12-15 01:50";</script>
 <script>
 /* ===== boot seguro: independe do app; nunca fica em carregando/preto ===== */
 (function(){
@@ -128,8 +128,8 @@ body.claro .tag{color:#6d28d9}
 .estante{background:linear-gradient(180deg,var(--card2),var(--card));border:1px solid var(--line);border-radius:22px;padding:20px 14px 0;overflow:hidden}
 .prateleira{display:flex;align-items:flex-end;gap:7px;min-height:196px;padding:0 6px}
 .lombada{overflow:hidden;width:42px;height:178px;border-radius:7px 7px 3px 3px;color:#fff;position:relative;box-shadow:inset -5px 0 8px rgba(0,0,0,.28),inset 4px 0 6px rgba(255,255,255,.18),0 8px 14px rgba(0,0,0,.25);display:flex;align-items:center;justify-content:center}
-.lombada span{writing-mode:vertical-rl;transform:rotate(180deg);font-weight:800;font-size:12px;max-height:150px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.lombada .tirar{position:absolute;top:-9px;right:-7px;width:20px;height:20px;border-radius:50%;background:#ef4444;color:#fff;font-size:12px;font-weight:900;display:none;align-items:center;justify-content:center;z-index:2}
+.lombada span{pointer-events:none;writing-mode:vertical-rl;transform:rotate(180deg);font-weight:800;font-size:12px;max-height:150px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.lombada .tirar{position:absolute;top:5px;right:5px;width:26px;height:26px;padding:0;border:2px solid rgba(255,255,255,.92);border-radius:50%;background:#ef4444;color:#fff;font-size:17px;line-height:1;font-weight:900;display:none;align-items:center;justify-content:center;z-index:5;cursor:pointer;box-shadow:0 3px 9px rgba(0,0,0,.4)}
 .estante.editando .tirar{display:flex}
 .madeira{height:16px;margin:0 -14px;background:linear-gradient(180deg,#8b5a2b,#5f3c17)}
 .linha{display:flex;justify-content:space-between;align-items:center;gap:12px}
@@ -4128,9 +4128,14 @@ telaPerfilAutora = async nick => {
     /* guarda: nenhuma camada intermediaria escreve 0 por cima do cache (antes da pintura) */
     let obs=null;
     if(cacheN>0 && window.MutationObserver){
+      let escritasObs=0;
       obs = new MutationObserver(()=>{
+        if(escritasObs>10) return;
         const el=app.querySelector('[onclick="telaListaSeguidores()"] b');
-        if(el && el.textContent.trim()==="0") el.textContent=cacheN;
+        if(el && el.textContent.trim()==="0" && el.textContent.trim()!==String(cacheN)){
+          escritasObs++; obs.disconnect(); el.textContent=cacheN;
+          obs.observe(app,{subtree:true,childList:true,characterData:true});
+        }
       });
       obs.observe(app,{subtree:true,childList:true,characterData:true});
     }
@@ -4193,13 +4198,19 @@ telaPerfilAutora = async nick => {
   }
   /* guarda permanente: qualquer camada que escreva 0 por cima do cache e revertida antes da pintura */
   if(window.MutationObserver){
-    new MutationObserver(()=>{
+    let escritasEst=0;
+    const obsEst=new MutationObserver(()=>{
+      if(escritasEst>20) return;
       const el=document.getElementById("qtd-estante");
       if(!el) return;
       const cache=cacheEstQtd();
-      if(cache>0 && el.textContent.trim()==="0") el.textContent=cache;
+      if(cache>0 && el.textContent.trim()==="0"){
+        escritasEst++; obsEst.disconnect(); el.textContent=cache;
+        obsEst.observe(app,{subtree:true,childList:true,characterData:true});
+      }
       else if(Number(el.textContent)>0) guardarEstQtd(Number(el.textContent));
-    }).observe(app,{subtree:true,childList:true,characterData:true});
+    });
+    obsEst.observe(app,{subtree:true,childList:true,characterData:true});
   }
   const telaPerfilEst=telaPerfil;
   telaPerfil=async()=>{
@@ -4441,9 +4452,12 @@ telaPerfilAutora = async nick => {
     });
   }
   if(window.MutationObserver){
-    new MutationObserver(()=>{
+    let pintandoStats=false;
+    const obsStats=new MutationObserver(()=>{
+      if(pintandoStats) return;
       const pag = window.__paginasLidasCacheN || 0, liv = window.__livrosLidosCacheN || 0;
       if(!pag && !liv) return;
+      pintandoStats=true; obsStats.disconnect();
       app.querySelectorAll(".stat").forEach(st=>{
         const rotulo = st.querySelector("small"), valor = st.querySelector("b");
         if(!rotulo || !valor) return;
@@ -4452,7 +4466,10 @@ telaPerfilAutora = async nick => {
         if(alvo > 0 && (Number(valor.textContent.replace(/\D/g,"")) || 0) < alvo)
           valor.textContent = alvo;
       });
-    }).observe(app, {subtree:true, childList:true, characterData:true});
+      pintandoStats=false;
+      obsStats.observe(app, {subtree:true, childList:true, characterData:true});
+    });
+    obsStats.observe(app, {subtree:true, childList:true, characterData:true});
   }
   const telaPerfilPag = telaPerfil;
   telaPerfil = async () => { carregarMapaLocal(); await telaPerfilPag(); pintarStatsPerfil(); };
@@ -4544,9 +4561,11 @@ telaPerfilAutora = async nick => {
   /* guarda permanente: nenhuma camada escreve 0 por cima de valor valido em cache */
   if(window.MutationObserver){
     let __escritasGuarda=0;
-    new MutationObserver(()=>{
+    const obsGuarda=new MutationObserver(()=>{
       if(__escritasGuarda>30) return; /* anti-loop: guarda desiste, nunca congela */
       if(aba!=="perfil"||!usuarioAtual) return;
+      obsGuarda.disconnect();
+      try{
       const elSeguindo=app.querySelector('[onclick="telaListaSeguindo()"] b');
       if(elSeguindo && elSeguindo.textContent.trim()==="0"){
         const n=cacheSeguindoN(); if(n>0){ __escritasGuarda++; elSeguindo.textContent=n; }
@@ -4557,9 +4576,11 @@ telaPerfilAutora = async nick => {
       const elEstante=document.getElementById("qtd-estante");
       if(elEstante && elEstante.textContent.trim()==="0"){
         const n=lerN("arcus_estante_qtd_"+usuarioAtual.uid);
-        if(n>0) elEstante.textContent=n;
+        if(n>0){ __escritasGuarda++; elEstante.textContent=n; }
       }
-    }).observe(app,{subtree:true,childList:true,characterData:true});
+      }finally{ obsGuarda.observe(app,{subtree:true,childList:true,characterData:true}); }
+    });
+    obsGuarda.observe(app,{subtree:true,childList:true,characterData:true});
   }
 
   /* ---------- 1,5,8: mostrar() unico: topo certo pela tela que entra, sem fantasma ---------- */
@@ -5490,12 +5511,16 @@ telaPerfilAutora = async nick => {
   }
   window.__garantirAtualizarArcus=garantirAtualizar;
   if(window.MutationObserver && typeof app!=="undefined" && app){
-    let garantindo=false;
-    new MutationObserver(()=>{
-      if(garantindo) return; garantindo=true;
+    let garantindo=false, garantias=0;
+    const obsGarantir=new MutationObserver(()=>{
+      if(garantindo||garantias>60) return;
+      if(typeof aba!=="undefined"&&aba!=="perfil") return;
+      garantindo=true; garantias++; obsGarantir.disconnect();
       try{ garantirAtualizar(); }catch(e){}
       garantindo=false;
-    }).observe(app,{childList:true,subtree:true});
+      obsGarantir.observe(app,{childList:true,subtree:true});
+    });
+    obsGarantir.observe(app,{childList:true,subtree:true});
   }
   if(typeof telaPerfil==="function"){
     const telaPerfilIcones=telaPerfil;
@@ -5658,30 +5683,33 @@ telaPerfilAutora = async nick => {
   function pintarNumeros13(nSeguidores,nSeguindo){
     const elSeg=app.querySelector('[onclick="telaListaSeguidores()"] b');
     const elSeguindo=app.querySelector('[onclick="telaListaSeguindo()"] b');
-    if(elSeg&&nSeguidores!=null) elSeg.textContent=nSeguidores;
-    if(elSeguindo&&nSeguindo!=null) elSeguindo.textContent=nSeguindo;
+    if(elSeg&&nSeguidores!=null&&elSeg.textContent!==String(nSeguidores)) elSeg.textContent=nSeguidores;
+    if(elSeguindo&&nSeguindo!=null&&elSeguindo.textContent!==String(nSeguindo)) elSeguindo.textContent=nSeguindo;
   }
   function guardaNumeros13(nSeguidores,nSeguindo){
     if(!window.MutationObserver) return ()=>{};
     let pintando=false;
     const obs=new MutationObserver(()=>{
       if(pintando) return; pintando=true;
+      obs.disconnect();
       try{ pintarNumeros13(nSeguidores,nSeguindo); }catch(e){}
       pintando=false;
     });
     obs.observe(app,{subtree:true,childList:true,characterData:true});
-    return ()=>obs.disconnect();
+    const teto=setTimeout(()=>obs.disconnect(),6000);
+    return ()=>{ clearTimeout(teto); obs.disconnect(); };
   }
   const telaPerfil13=telaPerfil;
   telaPerfil=async()=>{
-    let contagens=null, parar=null;
-    if(db&&usuarioAtual){
-      try{ contagens=await contagensMinhas13(); }catch(e){}
-      if(contagens) parar=guardaNumeros13(contagens.seguidores.length,contagens.seguindoPessoas.length);
+    /* abre primeiro; contagens chegam depois, com teto: perfil nunca trava */
+    await telaPerfil13();
+    if(db&&usuarioAtual&&aba==="perfil"){
+      const teto=new Promise(r=>setTimeout(()=>r(null),4000));
+      Promise.race([contagensMinhas13().catch(()=>null),teto]).then(contagens=>{
+        if(contagens&&aba==="perfil")
+          pintarNumeros13(contagens.seguidores.length,contagens.seguindoPessoas.length);
+      }).catch(()=>{});
     }
-    try{ await telaPerfil13(); }finally{ if(parar) parar(); }
-    if(contagens&&aba==="perfil")
-      pintarNumeros13(contagens.seguidores.length,contagens.seguindoPessoas.length);
   };
   const telaPerfilAutora13=telaPerfilAutora;
   telaPerfilAutora=async nick=>{
@@ -5701,25 +5729,29 @@ telaPerfilAutora = async nick => {
     if(nSeguidores!=null&&window.MutationObserver){
       let pintando=false;
       const obs=new MutationObserver(()=>{
-        if(pintando) return; pintando=true;
+        if(pintando) return; pintando=true; obs.disconnect();
         try{
           [...app.querySelectorAll("div div")].forEach(e=>{
             const t=e.textContent.trim();
-            if((t==="seguidores"||t==="seguindo")&&e.previousElementSibling)
-              e.previousElementSibling.textContent=t==="seguidores"?nSeguidores:nSeguindo;
+            const alvo=e.previousElementSibling, valor=String(t==="seguidores"?nSeguidores:nSeguindo);
+            if((t==="seguidores"||t==="seguindo")&&alvo&&alvo.textContent!==valor)
+              alvo.textContent=valor;
           });
         }catch(err){}
         pintando=false;
+        obs.observe(app,{subtree:true,childList:true,characterData:true});
       });
       obs.observe(app,{subtree:true,childList:true,characterData:true});
-      parar=()=>obs.disconnect();
+      const tetoObs=setTimeout(()=>obs.disconnect(),6000);
+      parar=()=>{ clearTimeout(tetoObs); obs.disconnect(); };
     }
     try{ await telaPerfilAutora13(nick); }finally{ if(parar) parar(); }
     if(nSeguidores!=null){
       [...app.querySelectorAll("div div")].forEach(e=>{
         const t=e.textContent.trim();
-        if((t==="seguidores"||t==="seguindo")&&e.previousElementSibling)
-          e.previousElementSibling.textContent=t==="seguidores"?nSeguidores:nSeguindo;
+        const alvo=e.previousElementSibling, valor=String(t==="seguidores"?nSeguidores:nSeguindo);
+        if((t==="seguidores"||t==="seguindo")&&alvo&&alvo.textContent!==valor)
+          alvo.textContent=valor;
       });
     }
   };
@@ -6455,18 +6487,21 @@ telaPerfilAutora = async nick => {
   window.addEventListener("pagehide",()=>enviarProgressoNuvem14(true));
   if(window.MutationObserver){
     let pintando14=false;
-    new MutationObserver(()=>{
+    const obsProg14=new MutationObserver(()=>{
       if(pintando14) return;
+      if(!app.querySelector(".stat")) return;
       const total=aplicarProgresso14();
       if(!total) return;
-      pintando14=true;
+      pintando14=true; obsProg14.disconnect();
       app.querySelectorAll(".stat").forEach(st=>{
         const rot=st.querySelector("small"),val=st.querySelector("b");
         if(rot&&val&&rot.textContent.trim()==="páginas lidas"
           &&(Number(val.textContent.replace(/\D/g,""))||0)<total) val.textContent=total;
       });
       pintando14=false;
-    }).observe(app,{subtree:true,childList:true,characterData:true});
+      obsProg14.observe(app,{subtree:true,childList:true,characterData:true});
+    });
+    obsProg14.observe(app,{subtree:true,childList:true,characterData:true});
   }
 
   /* ================= 16: pesquisa reseta ao sair =================
@@ -6489,6 +6524,155 @@ telaPerfilAutora = async nick => {
     telaBusca16();
   };
 
+})();
+</script>
+
+<script>
+/* ===== estante: X com confirmacao + abertura com teto (anti-congelamento) 2026-12-15 ===== */
+(function(){
+  "use strict";
+
+  /* ---------- 1/2: tirar da estante com confirmacao, na hora, cache+nuvem ---------- */
+  function chaveRemovidos(){ return usuarioAtual ? "arcus_estante_removidos_"+usuarioAtual.uid : ""; }
+  function removidosEstante(){
+    if(!usuarioAtual) return new Set();
+    try{
+      const v=JSON.parse(localStorage.getItem(chaveRemovidos())||"[]");
+      return new Set(Array.isArray(v)?v.map(String):[]);
+    }catch(e){ return new Set(); }
+  }
+  function gravarRemovidosEstante(set){
+    if(!usuarioAtual) return;
+    try{ localStorage.setItem(chaveRemovidos(), JSON.stringify([...set])); }catch(e){}
+  }
+  /* livro removido nao ressuscita por uniao cache/nuvem de camada antiga */
+  function filtrarRemovidosEstante(){
+    if(!usuarioAtual || typeof estanteIds==="undefined") return false;
+    const rem=removidosEstante();
+    if(!rem.size) return false;
+    const antes=(estanteIds||[]).length;
+    estanteIds=(estanteIds||[]).filter(id=>!rem.has(String(id)));
+    /* cache da estante tambem sem os removidos, senao a uniao traz de volta */
+    try{
+      const cache=JSON.parse(localStorage.getItem("arcus_estante_"+usuarioAtual.uid)||"[]");
+      if(Array.isArray(cache))
+        localStorage.setItem("arcus_estante_"+usuarioAtual.uid,
+          JSON.stringify(cache.filter(id=>!rem.has(String(id)))));
+    }catch(e){}
+    return estanteIds.length!==antes;
+  }
+  function persistirEstanteAgora(){
+    if(!usuarioAtual || typeof estanteIds==="undefined") return;
+    filtrarRemovidosEstante();
+    estanteIds=[...new Set((estanteIds||[]).map(Number).filter(Boolean))];
+    const ids=estanteIds.slice();
+    try{
+      localStorage.setItem("arcus_estante_"+usuarioAtual.uid, JSON.stringify(ids));
+      window.__estanteCacheN=ids.length;
+      if(ids.length) localStorage.setItem("arcus_estante_qtd_"+usuarioAtual.uid, String(ids.length));
+      else localStorage.removeItem("arcus_estante_qtd_"+usuarioAtual.uid);
+      const legado=JSON.parse(localStorage.getItem("arcus_"+usuarioAtual.uid)||"{}")||{};
+      legado.estanteIds=ids;
+      localStorage.setItem("arcus_"+usuarioAtual.uid, JSON.stringify(legado));
+    }catch(e){}
+    try{ if(typeof salvarLocal==="function") salvarLocal(); }catch(e){}
+    if(typeof db!=="undefined" && db){
+      const lidas={};
+      try{ (typeof LIVROS!=="undefined"?LIVROS:[]).forEach(l=>{ if(l.lidas) lidas[l.id]=l.lidas; }); }catch(e){}
+      db.collection("usuarios").doc(usuarioAtual.uid).set({
+        estante:ids,
+        estado:{
+          estanteIds:ids,
+          fonteApp:(typeof fonteApp!=="undefined"&&fonteApp)||"Nunito",
+          claro:document.body.classList.contains("claro"),
+          progresso:(typeof progresso!=="undefined"&&progresso)||{},
+          lidas
+        }
+      },{merge:true}).catch(()=>{});
+    }
+  }
+
+  tirarDaEstante=id=>{
+    const livro=(typeof LIVROS!=="undefined"?LIVROS:[]).find(l=>String(l.id)===String(id));
+    const titulo=livro?livro.titulo:"este livro";
+    if(!confirm('Tirar "'+titulo+'" da estante?')) return;
+    const rem=removidosEstante();
+    rem.add(String(id));
+    gravarRemovidosEstante(rem);
+    estanteIds=(estanteIds||[]).filter(x=>String(x)!==String(id));
+    persistirEstanteAgora();
+    telaEstante(); /* sai na hora, sem precisar atualizar */
+    toast("Livro tirado da estante (o registro de leitura continua salvo)");
+  };
+
+  const telaEstanteAntesX=telaEstante;
+  telaEstante=()=>{ filtrarRemovidosEstante(); telaEstanteAntesX(); filtrarRemovidosEstante(); };
+
+  const carregarPerfilAntesX=carregarPerfil;
+  carregarPerfil=async u=>{
+    const r=await carregarPerfilAntesX(u);
+    if(filtrarRemovidosEstante()) persistirEstanteAgora();
+    return r;
+  };
+
+  /* voltar a ler o livro devolve ele pra estante (limpa a remocao) */
+  const telaLeitorAntesX=telaLeitor;
+  telaLeitor=(...args)=>{
+    const rem=removidosEstante();
+    if(rem.delete(String(args[0]))) gravarRemovidosEstante(rem);
+    return telaLeitorAntesX(...args);
+  };
+
+  /* ---------- 3: abrir obra/perfil/livro nunca congela ----------
+     telaObra/telaPerfilAutora esperam varias leituras do banco ANTES de
+     pintar; se uma demora, a tela anterior fica parada parecendo travada.
+     Aqui: carregamento aparece em 250ms se ainda nao pintou e, em 4,5s sem
+     pintar, cai numa tela com Tentar de novo/Voltar (a abertura original
+     continua por tras e pinta quando o banco responder). */
+  const esperaMs=ms=>new Promise(r=>setTimeout(r,ms));
+  async function abrirComTeto(antes,args,voltarHtml,retryOnclick){
+    const htmlAntes=(typeof app!=="undefined"&&app)?app.innerHTML:"";
+    let terminou=false;
+    const abertura=Promise.resolve()
+      .then(()=>antes(...args))
+      .catch(()=>{})
+      .finally(()=>{ terminou=true; });
+    await Promise.race([abertura, esperaMs(250)]);
+    if(terminou) return abertura;
+    if(typeof app!=="undefined"&&app&&app.innerHTML===htmlAntes
+       &&typeof telaCarregandoArcus==="function"){
+      try{ telaCarregandoArcus(); }catch(e){}
+    }
+    const pintou=await Promise.race([
+      abertura.then(()=>true),
+      esperaMs(4500).then(()=>false)
+    ]);
+    if(!pintou&&typeof app!=="undefined"&&app
+       &&app.querySelector(".carregando-perfil")){
+      mostrar(voltarHtml
+        +'<div class="card" style="text-align:center;padding:30px 22px;margin-top:24px">'
+        +'<h3 style="margin:0 0 8px">Demorou pra abrir</h3>'
+        +'<p class="muted" style="line-height:1.55;margin:0 0 16px">A conexao demorou mais que o normal. Tenta de novo que abre.</p>'
+        +'<button class="btn" style="width:100%" onclick="'+retryOnclick+'">Tentar de novo</button></div>');
+    }
+    return abertura;
+  }
+  const escAttr=v=>String(v).replace(/\\/g,"\\\\").replace(/'/g,"\\'");
+
+  const telaObraAntesX=telaObra;
+  telaObra=id=>abrirComTeto(telaObraAntesX,[id],
+    '<button class="voltar" onclick="irPara(\'estudio\')">← Minhas obras</button>',
+    "telaObra('"+escAttr(id)+"')");
+
+  const telaLivroAntesX=telaLivro;
+  telaLivro=id=>abrirComTeto(telaLivroAntesX,[id],
+    '<button class="voltar" onclick="irPara(aba)">← Voltar</button>',
+    "telaLivro("+Number(id)+")");
+
+  const telaPerfilAutoraAntesX=telaPerfilAutora;
+  telaPerfilAutora=nick=>abrirComTeto(telaPerfilAutoraAntesX,[nick],
+    '<button class="voltar" onclick="irPara(aba)">← Voltar</button>',
+    "telaPerfilAutora('"+escAttr(nick)+"')");
 })();
 </script>
 
