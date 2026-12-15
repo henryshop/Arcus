@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#17102b">
-<script>window.ARCUS_VERSAO = "2026-12-15 11:20";</script>
+<script>window.ARCUS_VERSAO = "2026-12-15 11:40";</script>
 <script>
 /* ===== boot seguro: independe do app; nunca fica em carregando/preto ===== */
 (function(){
@@ -10793,10 +10793,14 @@ function arcusPodePersistirContagem(leituraCompleta){
     appEl.querySelectorAll(".selo-verificado-arcus").forEach(function(selo){
       var pai=selo.parentElement;
       var textoPai=pai?pai.textContent.replace(/\s+/g," ").trim():"";
-      var valido=pai&&/^(B|H2|H3|H4|SPAN|A|SMALL)$/.test(pai.tagName)
+      var valido=pai&&/^(B|H2|H3|H4|SPAN|A|SMALL|P|DIV)$/.test(pai.tagName)
         &&(textoPai==="@"+oficialNick||textoPai==="por @"+oficialNick
-           ||textoPai===nomeOficial||textoPai==="Perfil Arcus"
-           ||textoPai.indexOf("@"+oficialNick+" ")===0);
+           ||textoPai===oficialNick
+           ||textoPai.toLowerCase()===nomeOficial.toLowerCase()
+           ||textoPai==="Perfil Arcus"
+           ||textoPai.indexOf("@"+oficialNick+" ")===0
+           ||textoPai.indexOf(oficialNick+" \u00b7")===0
+           ||textoPai.indexOf(oficialNick+" ")===0);
       if(!valido) selo.remove();
     });
     /* comentario como Arcus: marca, mantem @oficial e selo mesmo se a
@@ -10817,19 +10821,58 @@ function arcusPodePersistirContagem(leituraCompleta){
         seloApos(b);
       }
     });
-    /* @oficial dentro do proprio elemento: obra (b), busca/listas (h4),
-       nome no perfil (h2). Nunca afterend solto, nunca titulo generico. */
-    appEl.querySelectorAll("b,h2,h4,span,a,small").forEach(function(el){
+    /* Selo em TODO lugar onde nome/@ oficial aparece (rodada 11:33):
+       perfil (h2 nome grande, mesmo minusculo), cards do Inicio
+       (div.autora "arcus" sem @), obra/leitor (b), comentario (b),
+       busca/listas (h4), linhas "arcus \u00b7 Romance" e
+       "@arcus atualizou...". Nunca titulo generico/botao/capa. */
+    function seloAposTrecho(el,trecho){
+      var no=el.firstChild;
+      while(no&&no.nodeType!==3) no=no.nextSibling;
+      if(!no) return;
+      var i=no.nodeValue.indexOf(trecho);
+      if(i<0) return;
+      var resto=no.splitText(i+trecho.length);
+      var tmp=document.createElement("span");
+      tmp.innerHTML=SELO;
+      el.insertBefore(tmp.firstChild,resto);
+    }
+    var candidatos=[...appEl.querySelectorAll(
+      "h2,h3,b,h4,span,a,small,p,div.autora")];
+    candidatos.sort(function(x,y){ /* nome grande primeiro: @ debaixo nao duplica */
+      var px=/^H[23]$/.test(x.tagName)?0:1, py=/^H[23]$/.test(y.tagName)?0:1;
+      return px-py; });
+    candidatos.forEach(function(el){
       if(el.querySelector(".selo-verificado-arcus")) return;
+      if(el.closest(".capa,.mini")) return; /* capa nao leva selo */
       var filhos=[...el.children].filter(function(c){
         return !c.classList.contains("selo-verificado-arcus"); });
       if(filhos.length) return;
-      var t=el.textContent.trim();
+      var t=el.textContent.replace(/\s+/g," ").trim();
+      if(/^H[23]$/.test(el.tagName)
+         &&t.toLowerCase()===nomeOficial.toLowerCase()
+         &&appEl.textContent.indexOf("@"+oficialNick)>=0){
+        seloApos(el); return;
+      }
       if(t==="@"+oficialNick||t==="por @"+oficialNick){
-        seloApos(el);
-      }else if(el.tagName==="H2"&&t===nomeOficial
-               &&appEl.textContent.indexOf("@"+oficialNick)>=0){
-        seloApos(el);
+        /* perfil: selo ja esta no nome grande, @ debaixo nao duplica */
+        var pai=el.parentElement;
+        if(el.tagName==="P"&&pai&&pai.querySelector("h2 .selo-verificado-arcus"))
+          return;
+        seloApos(el); return;
+      }
+      if(t===oficialNick
+         &&/^(B|H4|SPAN|A|SMALL)$/.test(el.tagName)
+         ||t===oficialNick&&el.classList.contains("autora")){
+        seloApos(el); return;
+      }
+      if(t.indexOf(oficialNick+" \u00b7")===0
+         &&/^(P|DIV|SPAN|SMALL|B)$/.test(el.tagName)){
+        seloAposTrecho(el,oficialNick); return;
+      }
+      if(t.indexOf("@"+oficialNick+" ")===0
+         &&/^(P|DIV|SPAN|SMALL|B)$/.test(el.tagName)){
+        seloAposTrecho(el,"@"+oficialNick); return;
       }
     });
     pintarContagensTela();
@@ -11268,6 +11311,154 @@ function arcusPodePersistirContagem(leituraCompleta){
   }
   window.__arcusRodada1120Teste={perfilPintado:perfilPintado,
     fallbackPerfil:fallbackPerfil};
+})();
+</script>
+
+<script>
+/* ===== rodada 2026-12-15 11:33: selo em todo lugar + seguindo sem oscilar
+   + voltar do perfil pra tela anterior real
+   Causas: (1) decorarSelo so casava "@arcus" exato em b/h2/h4/span/a/small:
+   cards mostram "arcus" sem @ em div.autora, nome do perfil e minusculo
+   ("arcus" != "Arcus") e o @ do perfil fica num <p> fora da busca.
+   (2) "seguindo" oscilando 1<->2: camadas antigas de telaPerfil pintam
+   seguindoQ.size (documentos seguir/* duplicados) e
+   Math.max(seguindoUids,seguindo) (fantasmas/@ antigos); a fonte canonica
+   (pessoas deduplicadas, a mesma da lista) repintava 1 depois.
+   (3) voltar do perfil ia pro Inicio: o registro na pilha de navegacao
+   (camada 13) foi sobrescrito pelas camadas seguintes de
+   telaPerfilAutora, entao o perfil nunca entrava na pilha e o
+   history.back() caia na entrada inicial. */
+(function(){
+  "use strict";
+  var appEl=document.getElementById("app");
+  if(!appEl) return;
+  function lerJ(k,d){ try{ var v=JSON.parse(localStorage.getItem(k)||"null");
+    return v==null?d:v; }catch(e){ return d; } }
+  function uidAtual(){ try{ return (typeof usuarioAtual!=="undefined"
+    &&usuarioAtual&&usuarioAtual.uid)||""; }catch(e){ return ""; } }
+
+  /* ---------- 2: seguindo canonico (mesma fonte da lista) ---------- */
+  function pessoasSeguindoCache(){
+    var uid=uidAtual(); if(!uid) return null;
+    var pessoas=lerJ("arcus_seguindo_pessoas_"+uid,null);
+    return Array.isArray(pessoas)?pessoas:null;
+  }
+  function sincronizarSeguindoCanonico(){
+    var pessoas=pessoasSeguindoCache();
+    if(!pessoas) return null;
+    try{
+      seguindo=pessoas.map(function(p){ return p.usuario; });
+      seguindoUids=pessoas.map(function(p){ return p.uid; }).filter(Boolean);
+    }catch(e){}
+    window.__seguindoCacheN=pessoas.length;
+    return pessoas.length;
+  }
+  function pintarSeguindoCanonico(){
+    if(typeof aba==="undefined"||aba!=="perfil") return;
+    var n=sincronizarSeguindoCanonico();
+    if(n==null) return; /* sem cache canonico: nao inventa numero */
+    var el=appEl.querySelector('[onclick="telaListaSeguindo()"] b');
+    if(el&&el.textContent.trim()!==String(n)) el.textContent=n;
+    try{ localStorage.setItem("arcus_seguindo_qtd_"+uidAtual(),String(n)); }
+    catch(e){}
+  }
+  if(typeof telaPerfil==="function"){
+    var telaPerfilAntes1133=telaPerfil;
+    telaPerfil=async function(){
+      sincronizarSeguindoCanonico(); /* nasce certo, sem oscilar */
+      var r=await telaPerfilAntes1133();
+      pintarSeguindoCanonico();
+      return r;
+    };
+  }
+
+  /* ---------- 3: voltar do perfil pra tela anterior real ---------- */
+  var pilhaOrigem1133=[];
+  var st=document.createElement("style");
+  st.textContent=".voltar-arcus1133{display:inline-flex;align-items:center;"
+    +"gap:6px;padding:9px 15px;border-radius:999px;background:var(--card2);"
+    +"border:1px solid var(--line);font-weight:800;font-size:13.5px;"
+    +"margin-bottom:16px;cursor:pointer;color:inherit}";
+  document.head.appendChild(st);
+  function ehPerfilPublico(){
+    var t=appEl.textContent||"";
+    return t.indexOf("seguidores")>=0&&t.indexOf("seguindo")>=0
+      &&t.indexOf("obras")>=0&&!!appEl.querySelector("h2");
+  }
+  function converterBotaoVoltar(){
+    if(!pilhaOrigem1133.length||!ehPerfilPublico()) return;
+    appEl.querySelectorAll("button.voltar").forEach(function(btn){
+      if(btn.textContent.trim()!=="← Voltar") return;
+      btn.className="voltar-arcus1133";
+      btn.setAttribute("onclick","arcusVoltarPerfil1133()");
+    });
+  }
+  window.arcusVoltarPerfil1133=function(){
+    var origem=pilhaOrigem1133.pop();
+    if(!origem){ try{ history.back(); }catch(e){} return; }
+    try{ if(typeof aba!=="undefined"&&origem.aba) aba=origem.aba; }catch(e){}
+    window.__arcusPermitirFallback=true; /* snapshot nao e abertura velha */
+    mostrar(origem.html);
+    var topo=document.getElementById("topo");
+    if(topo&&origem.topo!=null) topo.style.display=origem.topo;
+    var nav=document.getElementById("nav");
+    if(nav&&origem.nav!=null) nav.style.display=origem.nav;
+    try{ if(typeof marcarAba==="function"&&origem.aba) marcarAba(origem.aba); }
+    catch(e){}
+    setTimeout(function(){ try{ window.scrollTo(0,origem.y||0); }catch(e){} },0);
+    var teste=window.__arcusRodada1105Teste;
+    if(teste&&teste.decorarSelo) teste.decorarSelo();
+    pintarSeguindoCanonico();
+  };
+  if(typeof telaPerfilAutora==="function"){
+    var telaAutoraAntes1133=telaPerfilAutora;
+    telaPerfilAutora=async function(nick){
+      var html=appEl.innerHTML||"";
+      var mesmoPerfil=ehPerfilPublico()
+        &&(appEl.textContent||"").indexOf("@"+nick)>=0;
+      if(html.trim()&&!mesmoPerfil
+         &&html.indexOf("carregando-perfil")<0){
+        var topo=document.getElementById("topo");
+        var nav=document.getElementById("nav");
+        pilhaOrigem1133.push({html:html,y:window.scrollY||0,
+          aba:(typeof aba!=="undefined"?aba:""),
+          topo:topo?topo.style.display:null,
+          nav:nav?nav.style.display:null});
+        if(pilhaOrigem1133.length>20) pilhaOrigem1133.shift();
+      }
+      var r=await telaAutoraAntes1133(nick);
+      converterBotaoVoltar();
+      return r;
+    };
+  }
+
+  /* ---------- observador unico: selo + seguindo + botao voltar ------
+     So escreve quando muda; desconecta enquanto aplica (sem loop). */
+  if(window.MutationObserver){
+    var aplicando=false;
+    var obs=new MutationObserver(function(){
+      if(aplicando) return;
+      aplicando=true; obs.disconnect();
+      try{
+        pintarSeguindoCanonico();
+        converterBotaoVoltar();
+        var teste=window.__arcusRodada1105Teste;
+        if(teste&&teste.decorarSelo
+           &&(appEl.textContent||"").toLowerCase().indexOf("arcus")>=0)
+          teste.decorarSelo();
+      }catch(e){}
+      obs.observe(appEl,{childList:true,subtree:true,characterData:true});
+      aplicando=false;
+    });
+    obs.observe(appEl,{childList:true,subtree:true,characterData:true});
+  }
+  pintarSeguindoCanonico();
+  converterBotaoVoltar();
+  window.__arcusRodada1133Teste={
+    pilhaOrigem:function(){ return pilhaOrigem1133.length; },
+    pintarSeguindoCanonico:pintarSeguindoCanonico,
+    sincronizarSeguindoCanonico:sincronizarSeguindoCanonico,
+    ehPerfilPublico:ehPerfilPublico};
 })();
 </script>
 
