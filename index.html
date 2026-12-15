@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#17102b">
-<script>window.ARCUS_VERSAO = "2026-12-15 13:15";</script>
+<script>window.ARCUS_VERSAO = "2026-12-15 13:25";</script>
 <script>
 /* ===== boot seguro: independe do app; nunca fica em carregando/preto ===== */
 (function(){
@@ -9930,75 +9930,210 @@ window.__arcusLimitePuro=(function(){
   }
   window.__atualizarBolinhaArcus=atualizarBolinha1040;
 
-  /* ---------- 6: Gestao exclui/troca o catalogo importado ---------- */
-  async function apagarCatalogo1040(){
+  /* ---------- 6: catalogo em lancamentos (pastas) na Gestao ----------
+     Cada JSON importado vira uma pasta: codigo de lote (data/hora) +
+     nome do arquivo gravados em cada obra (lote, loteNome, loteEm).
+     Obras antigas sem lote = primeira pasta, "Catalogo atual".
+     Da pra adicionar mantendo, lancar apagando os atuais e gerenciar
+     as pastas (apagar so uma, as outras intactas). */
+  function escCat(s){ return String(s==null?"":s).replace(/[&<>\"']/g,function(c){
+    return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]; }); }
+  function loteDaObra(x){ return (x&&x.lote)||""; }
+  function dataLote(ms){
+    ms=Number(ms)||0; if(!ms) return "sem data registrada";
+    var d=new Date(ms);
+    return d.toLocaleDateString("pt-BR")+" às "+
+      d.toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"});
+  }
+  /* agrupa obras do catalogo em pastas: atual (sem lote) primeiro,
+     depois lancamentos do mais novo pro mais antigo */
+  function agruparLotes(docs){
+    var pastas={}, ordem=[];
+    (docs||[]).forEach(function(d){
+      var x=(typeof d.data==="function"?d.data():d)||{};
+      var lote=loteDaObra(x);
+      if(!pastas[lote]){
+        pastas[lote]={lote:lote,
+          nome:lote?(x.loteNome||"Lançamento"):"Catálogo atual",
+          em:lote?(Number(x.loteEm)||0):0, obras:[]};
+        ordem.push(lote);
+      }
+      if(lote&&Number(x.loteEm)>pastas[lote].em) pastas[lote].em=Number(x.loteEm);
+      pastas[lote].obras.push({id:d.id,x:x});
+    });
+    return ordem.map(function(l){ return pastas[l]; }).sort(function(a,b){
+      if(!a.lote) return -1; if(!b.lote) return 1; return b.em-a.em; });
+  }
+  async function apagarCatalogo1040(lote){
     var snap=await db.collection("obras").where("catalogo","==",true).get();
-    var apagadas=0;
+    var apagadas=0, idsApagados=new Set();
     for(var i=0;i<snap.docs.length;i++){
       var d=snap.docs[i], x=d.data()||{};
+      if(lote!==undefined&&loteDaObra(x)!==lote) continue;
       var total=Number(x.capitulos)||0;
       for(var n=1;n<=total;n++){
         try{ await d.ref.collection("capitulos").doc(String(n)).delete(); }catch(e){}
       }
       await d.ref.delete();
+      idsApagados.add(String(d.id));
       apagadas++;
     }
-    try{ localStorage.removeItem("arcus_catalogo"); }catch(e){}
+    try{ localStorage.removeItem("arcus_catalogo");
+         localStorage.removeItem("arcus_catalogo_assinatura"); }catch(e){}
     if(typeof LIVROS!=="undefined")
-      for(var j=LIVROS.length-1;j>=0;j--) if(LIVROS[j].catalogo) LIVROS.splice(j,1);
+      for(var j=LIVROS.length-1;j>=0;j--)
+        if(LIVROS[j].catalogo&&idsApagados.has(String(LIVROS[j].id)))
+          LIVROS.splice(j,1);
     return apagadas;
   }
-  window.excluirCatalogoArcus=async function(){
-    if(!confirm("Excluir todo o catálogo importado (obras @arcus e capítulos)? Obras de autoras não são tocadas.")) return;
-    try{
-      var n=await apagarCatalogo1040();
+  /* confere repeticao ANTES de gravar: id repetido dentro do arquivo,
+     id de obra de outra pasta (ou de autora) bloqueia a importacao.
+     Na troca (apagarAntes), obra de catalogo atual nao bloqueia,
+     porque ela sai antes do novo entrar. */
+  async function conferirIdsCatalogo(lista,apagarAntes){
+    var vistos=new Set(), repetidos=[];
+    lista.forEach(function(item){
+      var id=String(item&&item.id);
+      if(vistos.has(id)) repetidos.push(id); else vistos.add(id);
+    });
+    if(repetidos.length)
+      return "O arquivo repete o código "+repetidos.join(", ")+". Nada foi importado.";
+    var existentes=await Promise.all(lista.map(function(item){
+      return obraRef(item.id).get().catch(function(){ return null; }); }));
+    var conflitos=[];
+    existentes.forEach(function(snap,i){
+      if(!snap||!snap.exists) return;
+      var x=snap.data()||{};
+      if(apagarAntes&&x.catalogo) return;
+      conflitos.push(String(lista[i].id)+" ("+(x.titulo||"sem título")+")");
+    });
+    if(conflitos.length)
+      return "Código já usado por outra obra: "+conflitos.join(", ")+
+        ". Troca o código no arquivo. Nada foi importado.";
+    return "";
+  }
+  /* importar sempre como @arcus, sem ligacao com quem subiu;
+     cada importacao vira um lancamento/pasta novo */
+  if(typeof importarCatalogo==="function"){
+    importarCatalogo=async function(json,nomeArquivo,apagarAntes){
+      var lista=JSON.parse(json);
+      if(!Array.isArray(lista)||!lista.length)
+        throw new Error("arquivo vazio");
+      var problema=await conferirIdsCatalogo(lista,!!apagarAntes);
+      if(problema){ if(typeof toast==="function") toast(problema);
+        throw new Error(problema); }
+      if(apagarAntes) await apagarCatalogo1040();
+      var agora=Date.now();
+      var lote="lote-"+agora;
+      var loteNome=String(nomeArquivo||"catalogo.json");
+      for(var i=0;i<lista.length;i++){
+        var item=Object.assign({},lista[i]);
+        var id=item.id, textos=item.textos||[];
+        delete item.id; delete item.textos;
+        if(typeof toast==="function") toast("Enviando "+item.titulo);
+        await obraRef(id).set(Object.assign({},item,{
+          autorUid:"",autora:"arcus",status:"publicado",
+          catalogo:true,capitulos:textos.length,
+          lote:lote,loteNome:loteNome,loteEm:agora}));
+        for(var n=0;n<textos.length;n++)
+          await capRef(id,n+1).set({numero:n+1,texto:textos[n]});
+      }
+      try{ localStorage.removeItem("arcus_catalogo");
+           localStorage.removeItem("arcus_catalogo_assinatura"); }catch(e){}
       if(typeof carregarObras==="function") await carregarObras();
+      normalizarCatalogo();
       if(typeof toast==="function")
-        toast(n?("Catálogo excluído: "+n+" obra(s)"):"Nenhuma obra de catálogo pra excluir");
+        toast(lista.length+" obra(s) lançadas como @arcus");
+      return lista.length;
+    };
+  }
+  window.adicionarCatalogoArcus=async function(input){
+    var arquivo=input&&input.files&&input.files[0];
+    if(!arquivo) return;
+    try{
+      await importarCatalogo(await arquivo.text(),arquivo.name,false);
       if(typeof telaGestao==="function") telaGestao();
-    }catch(e){ if(typeof toast==="function") toast("Não consegui excluir o catálogo"); }
+    }catch(e){
+      if(typeof toast==="function"&&!/Nada foi importado/.test(String(e&&e.message)))
+        toast("Não consegui importar: confere o arquivo JSON");
+    }
+    input.value="";
   };
   window.trocarCatalogoArcus=async function(input){
     var arquivo=input&&input.files&&input.files[0];
     if(!arquivo) return;
-    if(!confirm("Trocar o catálogo? O importado atual (@arcus) é apagado e o novo JSON entra no lugar.")){
+    if(!confirm("Lançar apagando os atuais? Todas as pastas do catálogo (@arcus) são apagadas e o novo arquivo entra no lugar.")){
       input.value=""; return;
     }
     try{
-      var json=await arquivo.text();
-      JSON.parse(json); /* valida antes de apagar qualquer coisa */
-      await apagarCatalogo1040();
-      await importarCatalogo(json);
-      if(typeof toast==="function") toast("Catálogo trocado");
+      await importarCatalogo(await arquivo.text(),arquivo.name,true);
       if(typeof telaGestao==="function") telaGestao();
     }catch(e){
-      if(typeof toast==="function") toast("Não consegui trocar: confere o arquivo JSON");
+      if(typeof toast==="function"&&!/Nada foi importado/.test(String(e&&e.message)))
+        toast("Não consegui lançar: confere o arquivo JSON");
     }
     input.value="";
   };
-  /* importar sempre como @arcus, sem ligacao com quem subiu */
-  if(typeof importarCatalogo==="function"){
-    importarCatalogo=async function(json){
-      try{
-        var lista=JSON.parse(json);
-        for(var i=0;i<lista.length;i++){
-          var item=Object.assign({},lista[i]);
-          var id=item.id, textos=item.textos||[];
-          delete item.id; delete item.textos;
-          if(typeof toast==="function") toast("Enviando "+item.titulo);
-          await obraRef(id).set(Object.assign({},item,{
-            autorUid:"",autora:"arcus",status:"publicado",
-            catalogo:true,capitulos:textos.length}));
-          for(var n=0;n<textos.length;n++)
-            await capRef(id,n+1).set({numero:n+1,texto:textos[n]});
-        }
-        try{ localStorage.removeItem("arcus_catalogo"); }catch(e){}
-        if(typeof carregarObras==="function") await carregarObras();
-        normalizarCatalogo();
-        if(typeof toast==="function") toast(lista.length+" livros enviados como @arcus");
-      }catch(e){ if(typeof falhou==="function") falhou(); else throw e; }
-    };
+  /* ---------- gerenciar arquivos lancados ---------- */
+  var pastasCatalogo=[];
+  async function lerPastasCatalogo(){
+    var snap=await db.collection("obras").where("catalogo","==",true).get();
+    pastasCatalogo=agruparLotes(snap.docs);
+    return pastasCatalogo;
   }
+  window.gerenciarCatalogoArcus=async function(){
+    try{
+      var pastas=await lerPastasCatalogo();
+      var html='<button class="voltar" onclick="telaGestao()">← Gestão</button>'
+        +'<h2>Arquivos lançados</h2>';
+      if(!pastas.length)
+        html+='<p class="muted">Nenhum lançamento no catálogo ainda.</p>';
+      html+='<div class="lista">'+pastas.map(function(p,i){
+        return '<button class="item" style="width:100%;text-align:left" '
+          +'onclick="abrirPastaCatalogoArcus('+i+')"><div style="flex:1">'
+          +'<h4>📁 '+escCat(p.nome)+'</h4>'
+          +'<p>'+escCat(dataLote(p.em))+' · '+p.obras.length+' obra(s)</p>'
+          +'</div></button>';
+      }).join("")+'</div>';
+      mostrar(html);
+    }catch(e){ if(typeof toast==="function") toast("Não consegui abrir os lançamentos"); }
+  };
+  window.abrirPastaCatalogoArcus=function(i){
+    var p=pastasCatalogo[i]; if(!p) return;
+    var html='<button class="voltar" onclick="gerenciarCatalogoArcus()">← Arquivos lançados</button>'
+      +'<h2>📁 '+escCat(p.nome)+'</h2>'
+      +'<p class="muted">'+escCat(dataLote(p.em))+' · '+p.obras.length+' obra(s)</p>'
+      +'<div class="grade">'+p.obras.map(function(o){
+          var x=o.x||{};
+          var capa=/^(data:image\/|https:)[^'"<>\s]+$/.test(x.capa||"")?x.capa:"";
+          var cor=/^[#\w\s(),.%-]+$/.test(x.cor||"")?x.cor:"#7c3aed";
+          return '<button class="livro" onclick="telaLivro('+Number(o.id)+')">'
+            +'<div class="capa" style="background:'+cor+'">'
+            +(capa?'<img src="'+capa+'" alt="">'
+                  :'<b>'+escCat(x.titulo)+'</b><small>arcus</small>')
+            +'<span class="selo">'+(x.area==="gratis"?"Grátis":"Cap. 1 grátis")+'</span></div>'
+            +'<div class="titulo">'+escCat(x.titulo)+'</div>'
+            +'<div class="autora">arcus</div>'
+            +'<div class="genero-livro">'+escCat(x.genero||"")+'</div></button>';
+        }).join("")+'</div>'
+      +'<button class="btn sec" style="width:100%;margin-top:18px;color:#fca5a5" '
+      +'onclick="apagarPastaCatalogoArcus('+i+')">Apagar esta pasta</button>'
+      +'<p class="muted">Apaga só as obras deste lançamento. As outras pastas ficam intactas.</p>';
+    mostrar(html);
+  };
+  window.apagarPastaCatalogoArcus=async function(i){
+    var p=pastasCatalogo[i]; if(!p) return;
+    if(!confirm('Apagar a pasta "'+p.nome+'" ('+p.obras.length+
+      ' obra(s))? Elas saem do ar e da estante de quem tinha. As outras pastas não são tocadas.'))
+      return;
+    try{
+      var n=await apagarCatalogo1040(p.lote);
+      if(typeof carregarObras==="function") await carregarObras();
+      if(typeof toast==="function") toast("Pasta apagada: "+n+" obra(s)");
+      gerenciarCatalogoArcus();
+    }catch(e){ if(typeof toast==="function") toast("Não consegui apagar a pasta"); }
+  };
+  /* tres opcoes na Gestao, no lugar do importador antigo */
   if(typeof telaGestao==="function"){
     var telaGestaoAntes1040=telaGestao;
     telaGestao=function(){
@@ -10007,18 +10142,27 @@ window.__arcusLimitePuro=(function(){
         if(appEl&&!document.getElementById("gestao-catalogo-1040")){
           var alvo=[...appEl.querySelectorAll("h2")].find(function(h){
             return h.textContent.trim()==="Importar catálogo"; });
-          var html='<div id="gestao-catalogo-1040" style="margin-top:14px">'
-            +'<p class="muted">Obras do catálogo ficam sempre como <b>@arcus</b>, sem ligação com o perfil de quem subiu.</p>'
-            +'<button class="btn sec" style="width:100%;margin-top:8px;color:#fca5a5" '
-            +'onclick="excluirCatalogoArcus()">Excluir catálogo importado</button>'
-            +'<p class="muted" style="margin-top:16px">Trocar por um novo arquivo (apaga o atual e importa o novo):</p>'
+          var html='<div id="gestao-catalogo-1040">'
+            +'<p class="muted">Obras do catálogo ficam sempre como <b>@arcus</b>, sem ligação com o perfil de quem subiu. Cada arquivo lançado vira uma pasta.</p>'
+            +'<h3 style="margin:16px 0 4px">1. Adicionar arquivo novo</h3>'
+            +'<p class="muted">Mantém os lançamentos atuais e soma o novo.</p>'
+            +'<input type="file" accept=".json" onchange="adicionarCatalogoArcus(this)">'
+            +'<h3 style="margin:16px 0 4px">2. Lançar apagando os atuais</h3>'
+            +'<p class="muted">Apaga todas as pastas atuais e o novo arquivo entra no lugar.</p>'
             +'<input type="file" accept=".json" onchange="trocarCatalogoArcus(this)">'
+            +'<h3 style="margin:16px 0 4px">3. Gerenciar arquivos lançados</h3>'
+            +'<p class="muted">Ver as pastas por data e apagar só a que quiser.</p>'
+            +'<button class="btn sec" style="width:100%;margin-top:8px" '
+            +'onclick="gerenciarCatalogoArcus()">Gerenciar arquivos lançados</button>'
             +'</div>';
           if(alvo){
+            /* tira o texto e o campo antigos do importador */
             var campo=alvo.nextElementSibling;
-            while(campo&&campo.tagName!=="INPUT") campo=campo.nextElementSibling;
-            if(campo) campo.insertAdjacentHTML("afterend",html);
-            else alvo.insertAdjacentHTML("afterend",html);
+            while(campo&&campo.tagName!=="INPUT"){
+              var proximo=campo.nextElementSibling; campo.remove(); campo=proximo;
+            }
+            if(campo) campo.remove();
+            alvo.insertAdjacentHTML("afterend",html);
           }else appEl.insertAdjacentHTML("beforeend",html);
         }
       }catch(e){}
