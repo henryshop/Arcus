@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#17102b">
-<script>window.ARCUS_VERSAO = "2026-12-15 15:30";</script>
+<script>window.ARCUS_VERSAO = "2026-12-15 16:00";</script>
 <script>
 /* ===== boot seguro: independe do app; nunca fica em carregando/preto ===== */
 (function(){
@@ -103,7 +103,6 @@ h2:first-child{margin-top:2px}
 .grade{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;align-items:start}
 .livro{text-align:left;padding:0;margin:0;min-width:0;width:100%;align-self:start;display:block;height:auto;vertical-align:top}
 .capa img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center top;display:block}
-.capa img,.mini img{transform:scale(1.29);transform-origin:center top}
 .capa{position:relative;overflow:hidden;width:100%;aspect-ratio:512/800;border-radius:12px;padding:12px;margin:0;flex:none;display:flex;flex-direction:column;justify-content:space-between;color:#fff;box-shadow:0 10px 22px rgba(0,0,0,.28)}
 .capa:before{content:"";position:absolute;inset:0;background:radial-gradient(circle at 80% 8%,rgba(255,255,255,.4),transparent 42%)}
 .capa b{position:relative;font-size:16px;line-height:1.18;text-shadow:0 2px 10px rgba(0,0,0,.35)}
@@ -251,7 +250,7 @@ input, textarea, [contenteditable] { -webkit-user-select:text; user-select:text;
 
 <nav class="nav" id="nav" style="display:none">
   <button data-aba="inicio"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11 12 4l8 7v9h-5v-6h-6v6H4z"/></svg><span>Início</span></button>
-  <button data-aba="gratis"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 6C9 4.2 5.5 4 3 5v14c2.5-1 6-.8 9 1 3-1.8 6.5-2 9-1V5c-2.5-1-6-.8-9 1Z"/><path d="M12 6v14"/></svg><span>Grátis</span></button>
+  <button data-aba="gratis"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 6C9 4.2 5.5 4 3 5v14c2.5-1 6-.8 9 1 3-1.8 6.5-2 9-1V5c-2.5-1-6-.8-9 1Z"/><path d="M12 6v14"/></svg><span>Livros</span></button>
   <button data-aba="estante"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 20h3L10.5 5h-3z"/><path d="M9 20h3l3-15h-3z"/><path d="M13.5 20h3l2.5-12h-3z"/></svg><span>Estante</span></button>
   <button data-aba="estudio"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 4c-6 0-12.5 5-14.5 12.5L4 20l3.5-1.5C15 16.5 20 10 20 4Z"/><path d="M4 20C8 14 13 9 19 5"/><polygon points="4.6,2.7 5.1,3.9 6.4,4.0 5.4,4.9 5.7,6.1 4.6,5.5 3.5,6.1 3.8,4.9 2.8,4.0 4.1,3.9" fill="currentColor" stroke="none"/><polygon points="19.2,16.9 19.9,18.5 21.6,18.6 20.3,19.7 20.7,21.4 19.2,20.5 17.7,21.4 18.1,19.7 16.8,18.6 18.5,18.5" fill="currentColor" stroke="none"/></svg><span>Estúdio</span></button>
   <button data-aba="perfil"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="10" r="3.2"/><path d="M5.6 19c1.4-3.4 11.4-3.4 12.8 0"/></svg><span>Perfil</span></button>
@@ -506,13 +505,48 @@ window.addEventListener("popstate", ()=>{
   ({inicio:telaInicio, gratis:telaGratis, estante:telaEstante, estudio:telaEstudio, perfil:telaPerfil})[aba]();
 });
 
+/* selo da capa conforme a conta: Premium/admin ve "Premium", conta gratis ve "Cap. 1 gratis" */
+function seloObra(area){ return area==="gratis" ? "Grátis" : (plano==="premium" ? "Premium" : "Cap. 1 grátis"); }
+/* Em alta de verdade: pontuacao por visualizacoes + curtidas + avaliacao reais */
+let emAltaCache = {quando:0, pontos:{}};
+function ordenarEmAlta(lista){
+  const p = emAltaCache.pontos;
+  return lista.slice().sort((a,b)=>(p[b.id]||0)-(p[a.id]||0));
+}
+async function buscarEmAlta(){
+  if(Date.now()-emAltaCache.quando < 60000) return;
+  if(typeof db==="undefined" || !db) return;
+  try{
+    const pontos = {};
+    await Promise.all(LIVROS.map(async l=>{
+      let views=0, likes=0, nota=0;
+      try{ const v=await db.collection("visualizacoes").doc(String(l.id)).get(); views=(v.data()||{}).total||0; }catch(e){}
+      try{ const votos=(await db.collection("social").doc(String(l.id)).collection("votos").get()).docs.map(d=>d.data());
+        likes=votos.filter(x=>x.curtiu).length;
+        const notas=votos.filter(x=>x.nota); nota=notas.length?notas.reduce((a,x)=>a+x.nota,0)/notas.length:0;
+        l.likes=likes; if(nota) l.nota=Math.round(nota*10)/10;
+      }catch(e){}
+      pontos[l.id]=views + likes*3 + nota*2;
+    }));
+    emAltaCache={quando:Date.now(), pontos};
+    const grade=document.getElementById("grade-inicio");
+    if(grade){
+      const cards=[...grade.querySelectorAll(".livro")];
+      cards.sort((a,b)=>{
+        const ida=(a.getAttribute("onclick")||"").match(/\d+/), idb=(b.getAttribute("onclick")||"").match(/\d+/);
+        return (pontos[idb?idb[0]:0]||0)-(pontos[ida?ida[0]:0]||0);
+      }).forEach(c=>grade.appendChild(c));
+    }
+  }catch(e){}
+}
 /* ============ INÍCIO ============ */
 function telaInicio(){
   const termo = "";
-  const lista = LIVROS.filter(l =>
+  const lista = ordenarEmAlta(LIVROS.filter(l =>
     (generoAtivo==="Todos" || l.genero===generoAtivo) &&
     (!termo || (l.titulo+" "+l.autora+" "+l.genero).toLowerCase().includes(termo))
-  );
+  ));
+  buscarEmAlta();
   mostrar(`
     ${plano==="premium" ? "" : `
     <div class="destaque" style="padding:14px 18px;display:flex;align-items:center;gap:14px">
@@ -532,7 +566,7 @@ function telaInicio(){
         <button class="livro" onclick="telaLivro(${l.id})">
           <div class="capa" style="background:${l.cor}">
             ${l.capa ? `<img src="${l.capa}" alt="">` : `<b>${l.titulo}</b><small>${l.autora}</small>`}
-            <span class="selo">${l.area==="gratis" ? "Grátis" : "Cap. 1 grátis"}</span>
+            <span class="selo">${seloObra(l.area)}</span>
           </div>
           <div class="titulo">${l.titulo}</div>
           <div class="autora">${l.autora}</div><div class="genero-livro">${l.genero}</div>
@@ -546,7 +580,7 @@ function telaInicio(){
 }
 function itemLivro(l, extra){
   return `<button class="item" onclick="telaLivro(${l.id})">
-    <div class="mini" style="background:${l.cor}">${l.capa ? `<img src="${l.capa}" alt="" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center top">` : l.titulo}<span class="selo-mini">${l.area==="gratis" ? "Grátis" : "Cap. 1 grátis"}</span></div>
+    <div class="mini" style="background:${l.cor}">${l.capa ? `<img src="${l.capa}" alt="" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center top">` : l.titulo}<span class="selo-mini">${seloObra(l.area)}</span></div>
     <div><h4>${l.titulo}</h4><p>${l.autora} · ${l.genero}</p><span class="tag">${extra}</span></div>
   </button>`;
 }
@@ -618,7 +652,7 @@ function telaLivro(id){
   mostrar(`
     <button class="voltar" onclick="irPara(aba)">← Voltar</button>
     <div class="detalhe-topo">
-      <div class="capa" style="background:${l.cor}">${l.capa ? `<img src="${l.capa}" alt="">` : `<b>${l.titulo}</b><small>${l.autora}</small>`}<span class="selo">${l.area==="gratis" ? "Grátis" : "Cap. 1 grátis"}</span></div>
+      <div class="capa" style="background:${l.cor}">${l.capa ? `<img src="${l.capa}" alt="">` : `<b>${l.titulo}</b><small>${l.autora}</small>`}<span class="selo">${seloObra(l.area)}</span></div>
       <div>
         <h3>${l.titulo}</h3>
         <p class="muted" style="margin:0">por <b style="cursor:pointer;text-decoration:underline" onclick="telaPerfilAutora('${l.autora}')">@${l.autora}</b></p>
@@ -697,7 +731,7 @@ async function telaPerfilAutora(nick){
   const cartao = l=>`
     <button class="livro" onclick="telaLivro(${l.id})">
       <div class="capa" style="background:${l.cor}">${l.capa ? `<img src="${l.capa}" alt="">` : `<b>${l.titulo}</b>`}
-      <span class="selo">${l.area==="gratis" ? "Grátis" : "Cap. 1 grátis"}</span></div>
+      <span class="selo">${seloObra(l.area)}</span></div>
       <div class="titulo">${l.titulo}</div>
       <div class="genero-livro">${l.genero}</div>
       
@@ -987,15 +1021,18 @@ function telaAssinar(){
   `);
 }
 
-/* ============ GRÁTIS ============ */
+/* ============ LIVROS (gratis / Premium) ============ */
+let livrosFiltro = "gratis";
 function telaGratis(){
+  const lista = LIVROS.filter(l=>l.area===livrosFiltro);
   mostrar(`
-    <h2>Área grátis</h2>
-    ${plano==="premium" ? "" : `<p class="muted" style="line-height:1.55;font-size:14.5px">Sem assinar, você já lê o <b>1º capítulo de todos os livros</b> e as <b>fanfics</b> da comunidade. Gostou? Assina e continua de onde parou.</p>`}
-    <h2>Contos e fanfics grátis</h2>
-    <div class="lista">${LIVROS.filter(l=>l.area==="gratis").map(l=>itemLivro(l,"Grátis · "+(l.total||l.capitulos||0)+" capítulos")).join("")}</div>
-    <h2>Primeiros capítulos para provar</h2>
-    <div class="lista">${LIVROS.filter(l=>l.area==="paga").map(l=>itemLivro(l,"Ler o 1º capítulo grátis")).join("")}</div>
+    <h2>Livros</h2>
+    <div style="display:flex;gap:10px;margin:12px 0 18px">
+      <button class="btn ${livrosFiltro==="gratis"?"":"sec"}" style="flex:1" onclick="livrosFiltro='gratis';telaGratis()">Grátis</button>
+      <button class="btn ${livrosFiltro==="paga"?"":"sec"}" style="flex:1" onclick="livrosFiltro='paga';telaGratis()">Premium</button>
+    </div>
+    ${livrosFiltro==="gratis" && plano!=="premium" ? `<p class="muted" style="line-height:1.55;font-size:14.5px">Sem assinar, você já lê os <b>livros grátis</b> e o <b>1º capítulo dos Premium</b>.</p>` : ""}
+    <div class="lista">${lista.length ? lista.map(l=>itemLivro(l,(l.area==="gratis"?"Grátis":seloObra(l.area))+" · "+(l.total||l.capitulos||0)+" capítulos")).join("") : '<p class="muted">Nenhum livro aqui ainda.</p>'}</div>
   `);
 }
 
@@ -1043,7 +1080,7 @@ function tirarDaEstante(id){
 
 /* ============ ESTÚDIO ============ */
 function cartaoObraEstudio(o, overlay){
-  const selo = o.status==="rascunho" ? "Rascunho" : (o.area==="gratis" ? "Grátis" : "Cap. 1 grátis");
+  const selo = o.status==="rascunho" ? "Rascunho" : (seloObra(o.area));
   return `<button class="livro" style="position:relative" onclick="${overlay||`linkObraAberto=false;telaObra('${o.id}')`}">
     <div class="capa" style="background:${o.cor}">${o.capa?`<img src="${o.capa}" alt="">`:`<b>${o.titulo}</b>`}
       <span class="selo">${selo}</span>
@@ -1110,7 +1147,7 @@ function telaNotificacoes(){
         const qtd = NOTIFICACOES.filter(n=>n.obra===o.id).length;
         return `
         <button class="item" onclick="telaNotificacoesObra('${o.id}')">
-          <span style="position:relative;flex:0 0 auto;line-height:0">${o.capa?`<img src="${o.capa}" style="width:54px;height:82px;object-fit:cover;object-position:center top;border-radius:8px">`:`<div class="mini" style="background:${o.cor}">${o.titulo}</div>`}<span class="selo-mini">${o.area==="gratis" ? "Grátis" : "Cap. 1 grátis"}</span></span>
+          <span style="position:relative;flex:0 0 auto;line-height:0">${o.capa?`<img src="${o.capa}" style="width:54px;height:82px;object-fit:cover;object-position:center top;border-radius:8px">`:`<div class="mini" style="background:${o.cor}">${o.titulo}</div>`}<span class="selo-mini">${seloObra(o.area)}</span></span>
           <div style="flex:1;min-width:0">
             <h4>${o.titulo}</h4>
             <p>${o.genero} · ${o.capitulos} capítulos</p>
@@ -1203,7 +1240,7 @@ function telaObra(id){
   mostrar(`
     <button class="voltar" onclick="irPara('estudio')">← Minhas obras</button>
     <div class="detalhe-topo">
-      <div class="capa" style="background:${o.cor}"><b>${o.titulo}</b><small>marina.escreve</small><span class="selo">${o.area==="gratis" ? "Grátis" : "Cap. 1 grátis"}</span></div>
+      <div class="capa" style="background:${o.cor}"><b>${o.titulo}</b><small>marina.escreve</small><span class="selo">${seloObra(o.area)}</span></div>
       <div>
         <h3>${o.titulo}</h3>
         <p class="muted" style="margin:0">${o.genero} · ${o.area==="paga" ? "Área paga" : "Área grátis"}</p>
@@ -2630,7 +2667,7 @@ function secaoSeguindo(){
     <button class="livro" onclick="telaLivro(${l.id})">
       <div class="capa" style="background:${l.cor}">
         ${l.capa ? `<img src="${l.capa}" alt="">` : `<b>${l.titulo}</b><small>${l.autora}</small>`}
-        <span class="selo">${l.area==="gratis" ? "Grátis" : "Cap. 1 grátis"}</span>
+        <span class="selo">${seloObra(l.area)}</span>
       </div>
       <div class="titulo">${l.titulo}</div>
       <div class="autora">@${l.autora}</div><div class="genero-livro">${l.genero}</div>
@@ -3245,7 +3282,7 @@ telaEditarPerfil = () => {
 function cartaoObraPerfil(l, overlay){
   return `<button class="livro" style="position:relative" onclick="${overlay||`telaLivro(${l.id})`}">
     <div class="capa" style="background:${l.cor}">${l.capa?`<img src="${l.capa}" alt="">`:`<b>${l.titulo}</b>`}
-      <span class="selo">${l.area==="gratis"?"Grátis":"Cap. 1 grátis"}</span>
+      <span class="selo">${seloObra(l.area)}</span>
       ${overlay?`<span style="position:absolute;inset:0;z-index:3;background:rgba(18,10,38,.62);display:flex;flex-direction:column;align-items:center;justify-content:center;color:#fff;font-weight:800;font-size:15px"><span style="font-size:26px">+</span>Ver tudo</span>`:""}
     </div>
     <div class="titulo">${l.titulo}</div>
@@ -3613,10 +3650,10 @@ filtrarGenero = g => {
   generoAtivo = g;
   document.querySelectorAll(".generos .chip").forEach(c=>c.classList.toggle("ativo", c.textContent===g));
   const grade=document.getElementById("grade-inicio"); if(!grade){ telaInicio(); return; }
-  const lista=LIVROS.filter(l=>g==="Todos"||l.genero===g);
+  const lista=ordenarEmAlta(LIVROS.filter(l=>g==="Todos"||l.genero===g)); buscarEmAlta();
   grade.innerHTML = lista.length ? lista.map(l=>`
     <button class="livro" onclick="telaLivro(${l.id})">
-      <div class="capa" style="background:${l.cor}">${l.capa?`<img src="${l.capa}" alt="">`:`<b>${l.titulo}</b><small>${l.autora}</small>`}<span class="selo">${l.area==="gratis"?"Grátis":"Cap. 1 grátis"}</span></div>
+      <div class="capa" style="background:${l.cor}">${l.capa?`<img src="${l.capa}" alt="">`:`<b>${l.titulo}</b><small>${l.autora}</small>`}<span class="selo">${seloObra(l.area)}</span></div>
       <div class="titulo">${l.titulo}</div><div class="autora">${l.autora}</div><div class="genero-livro">${l.genero}</div>
     </button>`).join("")
     : `<p class="muted" style="grid-column:1/-1">Nenhum livro aqui ainda. Tenta outro gênero.</p>`;
@@ -4983,11 +5020,14 @@ telaPerfilAutora = async nick => {
   }
   const telaGestao12=telaGestao;
   telaGestao=()=>{
+    /* entrando na Gestao (vindo de outra tela) nasce no topo;
+       re-render ja estando nela preserva a posicao, sem puxar */
+    const entrandoGestao=!app.innerHTML.includes("Gestão do Arcus");
     telaGestao12();
     limparGestao();
-    /* sem scrollTo(0,0): re-render/carregamento nao puxa pro topo;
-       quem abre a Gestao vindo do Perfil ja chega no topo pela navegacao */
-    requestAnimationFrame(()=>{ limparGestao(); });
+    if(entrandoGestao){ window.scrollTo(0,0);
+      requestAnimationFrame(()=>{ window.scrollTo(0,0); limparGestao(); }); }
+    else requestAnimationFrame(()=>{ limparGestao(); });
     setTimeout(()=>{ limparGestao(); fimSpinnersGestao(); },6000);
   };
 
@@ -10306,18 +10346,23 @@ window.__arcusLimitePuro=(function(){
     var html='<button class="voltar" onclick="gerenciarCatalogoArcus()">← Arquivos lançados</button>'
       +'<h2>📁 '+escCat(p.nome)+'</h2>'
       +'<p class="muted">'+escCat(dataLote(p.em))+' · '+p.obras.length+' obra(s)</p>'
-      +'<div class="grade">'+p.obras.map(function(o){
+      +'<div class="grade">'+p.obras.map(function(o,j){
           var x=o.x||{};
           var capa=/^(data:image\/|https:)[^'"<>\s]+$/.test(x.capa||"")?x.capa:"";
           var cor=/^[#\w\s(),.%-]+$/.test(x.cor||"")?x.cor:"#7c3aed";
-          return '<button class="livro" onclick="telaLivro('+Number(o.id)+')">'
+          return '<div style="position:relative"><button class="livro" onclick="telaLivro('+Number(o.id)+')">'
             +'<div class="capa" style="background:'+cor+'">'
             +(capa?'<img src="'+capa+'" alt="">'
                   :'<b>'+escCat(x.titulo)+'</b><small>arcus</small>')
-            +'<span class="selo">'+(x.area==="gratis"?"Grátis":"Cap. 1 grátis")+'</span></div>'
+            +'<span class="selo">'+(seloObra(x.area))+'</span></div>'
             +'<div class="titulo">'+escCat(x.titulo)+'</div>'
             +'<div class="autora">arcus</div>'
-            +'<div class="genero-livro">'+escCat(x.genero||"")+'</div></button>';
+            +'<div class="genero-livro">'+escCat(x.genero||"")+'</div></button>'
+            +'<button aria-label="Apagar esta obra" title="Apagar esta obra" '
+            +'style="position:absolute;top:6px;right:6px;z-index:3;width:28px;height:28px;'
+            +'border-radius:50%;background:#dc2626;color:#fff;font-weight:900;font-size:15px;'
+            +'line-height:1;box-shadow:0 4px 12px rgba(0,0,0,.4)" '
+            +'onclick="apagarObraPastaCatalogoArcus('+i+','+j+')">×</button></div>';
         }).join("")+'</div>'
       +'<button class="btn sec" style="width:100%;margin-top:18px;color:#fca5a5" '
       +'onclick="apagarPastaCatalogoArcus('+i+')">Apagar esta pasta</button>'
@@ -10336,6 +10381,38 @@ window.__arcusLimitePuro=(function(){
       await gerenciarCatalogoArcus(); /* lista ja sem a pasta, na hora */
       if(typeof toast==="function") toast("Pasta apagada: "+n+" obra(s)");
     }catch(e){ if(typeof toast==="function") toast("Não consegui apagar a pasta"); }
+    finally{ carregandoCatalogo(null); }
+  };
+  /* X na obra dentro da pasta: apaga so ela (capitulos + documento),
+     conferindo que ela e daquela pasta; as outras nao sao tocadas */
+  window.apagarObraPastaCatalogoArcus=async function(i,j){
+    var p=pastasCatalogo[i], o=p&&p.obras[j]; if(!o) return;
+    var titulo=(o.x&&o.x.titulo)||"esta obra";
+    if(!confirm('Apagar só "'+titulo+'" desta pasta? Ela sai do ar e da estante de quem tinha. As outras obras ficam intactas.'))
+      return;
+    carregandoCatalogo('Apagando "'+titulo+'"...');
+    try{
+      var ref=db.collection("obras").doc(String(o.id));
+      var snap=await ref.get(), x=snap.exists?(snap.data()||{}):null;
+      if(!x||!x.catalogo||loteDaObra(x)!==p.lote)
+        throw new Error("obra nao e desta pasta");
+      var total=Number(x.capitulos)||0;
+      for(var n=1;n<=total;n++){
+        try{ await ref.collection("capitulos").doc(String(n)).delete(); }catch(e){}
+      }
+      await ref.delete();
+      try{ localStorage.removeItem("arcus_catalogo");
+           localStorage.removeItem("arcus_catalogo_assinatura"); }catch(e){}
+      if(typeof LIVROS!=="undefined")
+        for(var k=LIVROS.length-1;k>=0;k--)
+          if(String(LIVROS[k].id)===String(o.id)) LIVROS.splice(k,1);
+      if(typeof carregarObras==="function") await carregarObras();
+      var pastas=await lerPastasCatalogo();
+      var idx=pastas.findIndex(function(q){ return q.lote===p.lote; });
+      if(idx>=0) abrirPastaCatalogoArcus(idx); /* pasta ja sem a obra, na hora */
+      else await gerenciarCatalogoArcus();
+      if(typeof toast==="function") toast('Obra apagada: '+titulo);
+    }catch(e){ if(typeof toast==="function") toast("Não consegui apagar esta obra"); }
     finally{ carregandoCatalogo(null); }
   };
   /* tres opcoes na Gestao, no lugar do importador antigo */
