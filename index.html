@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#17102b">
-<script>window.ARCUS_VERSAO = "2026-12-15 15:05";</script>
+<script>window.ARCUS_VERSAO = "2026-12-15 15:10";</script>
 <script>
 /* ===== boot seguro: independe do app; nunca fica em carregando/preto ===== */
 (function(){
@@ -102,7 +102,7 @@ h2:first-child{margin-top:2px}
 .btn:disabled{opacity:.4}
 .grade{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
 .livro{text-align:left;padding:0;min-width:0;width:100%}
-.capa img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;object-position:center top;display:block}
+.capa img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center top;display:block}
 .capa{position:relative;overflow:hidden;width:100%;aspect-ratio:512/800;border-radius:12px;padding:12px;display:flex;flex-direction:column;justify-content:space-between;color:#fff;box-shadow:0 10px 22px rgba(0,0,0,.28);position:relative;overflow:hidden}
 .capa:before{content:"";position:absolute;inset:0;background:radial-gradient(circle at 80% 8%,rgba(255,255,255,.4),transparent 42%)}
 .capa b{position:relative;font-size:16px;line-height:1.18;text-shadow:0 2px 10px rgba(0,0,0,.35)}
@@ -163,7 +163,7 @@ body.claro .tag{color:#6d28d9}
 .comentario b{font-size:13.5px}
 .comentario p{margin:2px 0 0;color:var(--muted);font-size:13.5px;line-height:1.45}
 .pagina-livro .num{margin-top:auto}
-.arte-cena{float:right;width:42%;max-width:150px;aspect-ratio:3/4;object-fit:cover;border-radius:12px;margin:4px 0 10px 14px;box-shadow:0 8px 18px rgba(0,0,0,.25)}
+.arte-cena{float:right;width:42%;max-width:150px;aspect-ratio:3/4;object-fit:cover;object-position:center top;border-radius:12px;margin:4px 0 10px 14px;box-shadow:0 8px 18px rgba(0,0,0,.25)}
 .pagina-livro{touch-action:pan-y;display:flex;flex-direction:column;height:calc(100dvh - 150px);min-height:420px;overflow:hidden;background:linear-gradient(105deg,#efe3c8 0%,#fffdf5 12%,#fffdf5 88%,#f3e8cf 100%);color:#33261a;border-radius:6px 16px 16px 6px;padding:30px 28px 64px;box-shadow:inset 16px 0 26px rgba(120,84,40,.20),0 20px 38px rgba(0,0,0,.38);position:relative}
 .pagina-livro:before{content:"";position:absolute;left:16px;top:0;bottom:0;width:1px;background:rgba(160,110,60,.35)}
 .pagina-livro h4{font-family:"Playfair Display",Georgia,serif;color:#3b1470;font-size:22px;margin:0 0 16px;text-align:center}
@@ -543,7 +543,7 @@ function telaInicio(){
 }
 function itemLivro(l, extra){
   return `<button class="item" onclick="telaLivro(${l.id})">
-    <div class="mini" style="background:${l.cor}">${l.capa ? `<img src="${l.capa}" alt="" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover">` : l.titulo}<span class="selo-mini">${l.area==="gratis" ? "Grátis" : "Cap. 1 grátis"}</span></div>
+    <div class="mini" style="background:${l.cor}">${l.capa ? `<img src="${l.capa}" alt="" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center top">` : l.titulo}<span class="selo-mini">${l.area==="gratis" ? "Grátis" : "Cap. 1 grátis"}</span></div>
     <div><h4>${l.titulo}</h4><p>${l.autora} · ${l.genero}</p><span class="tag">${extra}</span></div>
   </button>`;
 }
@@ -889,7 +889,7 @@ function desenharPagina(){
     </div>
     <div class="linha" style="margin-bottom:10px">
       <div style="display:flex;align-items:center;gap:10px;min-width:0">
-        ${l.capa ? `<img src="${l.capa}" alt="" style="width:34px;height:50px;object-fit:cover;border-radius:6px;box-shadow:0 4px 10px rgba(0,0,0,.35)">` : ""}
+        ${l.capa ? `<img src="${l.capa}" alt="" style="width:34px;height:50px;object-fit:cover;object-position:center top;border-radius:6px;box-shadow:0 4px 10px rgba(0,0,0,.35)">` : ""}
         <div style="min-width:0">
           <div style="font-family:'Playfair Display',Georgia,serif;font-weight:800;font-size:17px;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${l.titulo}</div>
           <div class="muted" style="font-size:12.5px;margin-top:2px">por <b>${l.autora}</b> · ${l.genero}</div>
@@ -1009,7 +1009,7 @@ function telaEstante(){
       ${livros.length ? Array.from({length:Math.ceil(livros.length/5)},(_,f)=>`
       <div class="prateleira">
         ${livros.slice(f*5,f*5+5).map(l=>`
-          <div class="lombada" style="background:${l.cor}">${(l.lombada||l.capa) ? `<img src="${l.lombada||l.capa}" alt="" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:${l.lombada?1:.55}">` : ""}
+          <div class="lombada" style="background:${l.cor}">${(l.lombada||l.capa) ? `<img src="${l.lombada||l.capa}" alt="" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center top;opacity:${l.lombada?1:.55}">` : ""}
             <button class="tirar" onclick="tirarDaEstante(${l.id})">×</button>
             <span>${l.titulo} · ${l.autora}</span>
           </div>`).join("")}
@@ -1107,7 +1107,7 @@ function telaNotificacoes(){
         const qtd = NOTIFICACOES.filter(n=>n.obra===o.id).length;
         return `
         <button class="item" onclick="telaNotificacoesObra('${o.id}')">
-          <span style="position:relative;flex:0 0 auto;line-height:0">${o.capa?`<img src="${o.capa}" style="width:54px;height:82px;object-fit:cover;border-radius:8px">`:`<div class="mini" style="background:${o.cor}">${o.titulo}</div>`}<span class="selo-mini">${o.area==="gratis" ? "Grátis" : "Cap. 1 grátis"}</span></span>
+          <span style="position:relative;flex:0 0 auto;line-height:0">${o.capa?`<img src="${o.capa}" style="width:54px;height:82px;object-fit:cover;object-position:center top;border-radius:8px">`:`<div class="mini" style="background:${o.cor}">${o.titulo}</div>`}<span class="selo-mini">${o.area==="gratis" ? "Grátis" : "Cap. 1 grátis"}</span></span>
           <div style="flex:1;min-width:0">
             <h4>${o.titulo}</h4>
             <p>${o.genero} · ${o.capitulos} capítulos</p>
@@ -1929,8 +1929,8 @@ telaObra = async id => {
     <button class="btn sec" style="width:100%" onclick="salvarDados('${id}')">Salvar sinopse e anotações</button>
     <h2>Capa e lombada</h2>
     <div style="display:flex;gap:16px;align-items:flex-end;margin-bottom:12px">
-      <div style="text-align:center">${o.capa?`<img src="${o.capa}" style="width:96px;height:150px;object-fit:cover;border-radius:8px">`:'<div class="mini" style="width:96px;height:150px;background:'+o.cor+'">'+o.titulo+'</div>'}<p class="muted" style="font-size:12px;margin:6px 0 0">Capa</p></div>
-      <div style="text-align:center">${o.lombada?`<img src="${o.lombada}" style="width:36px;height:150px;object-fit:cover;border-radius:5px">`:'<div style="width:36px;height:150px;border-radius:5px;background:'+o.cor+'"></div>'}<p class="muted" style="font-size:12px;margin:6px 0 0">Lombada</p></div>
+      <div style="text-align:center">${o.capa?`<img src="${o.capa}" style="width:96px;height:150px;object-fit:cover;object-position:center top;border-radius:8px">`:'<div class="mini" style="width:96px;height:150px;background:'+o.cor+'">'+o.titulo+'</div>'}<p class="muted" style="font-size:12px;margin:6px 0 0">Capa</p></div>
+      <div style="text-align:center">${o.lombada?`<img src="${o.lombada}" style="width:36px;height:150px;object-fit:cover;object-position:center top;border-radius:5px">`:'<div style="width:36px;height:150px;border-radius:5px;background:'+o.cor+'"></div>'}<p class="muted" style="font-size:12px;margin:6px 0 0">Lombada</p></div>
     </div>
     <div style="display:flex;gap:10px">
       <label class="btn sec" style="flex:1;text-align:center;cursor:pointer">Foto da capa<input type="file" accept="image/*" style="display:none" onchange="enviarArteObra(this,'capa')"></label>
@@ -2462,8 +2462,8 @@ telaObra = async id => {
     </div>
     <h2>Capa e lombada</h2>
     <div style="display:flex;gap:16px;align-items:flex-end;margin-bottom:12px">
-      <div style="text-align:center">${o.capa?`<img src="${o.capa}" style="width:96px;height:150px;object-fit:cover;border-radius:8px">`:`<div class="mini" style="width:96px;height:150px;background:${o.cor}">${o.titulo}</div>`}<p class="muted" style="font-size:12px;margin:6px 0 0">Capa</p></div>
-      <div style="text-align:center">${o.lombada?`<img src="${o.lombada}" style="width:36px;height:150px;object-fit:cover;border-radius:5px">`:`<div style="width:36px;height:150px;border-radius:5px;background:${o.cor}"></div>`}<p class="muted" style="font-size:12px;margin:6px 0 0">Lombada</p></div>
+      <div style="text-align:center">${o.capa?`<img src="${o.capa}" style="width:96px;height:150px;object-fit:cover;object-position:center top;border-radius:8px">`:`<div class="mini" style="width:96px;height:150px;background:${o.cor}">${o.titulo}</div>`}<p class="muted" style="font-size:12px;margin:6px 0 0">Capa</p></div>
+      <div style="text-align:center">${o.lombada?`<img src="${o.lombada}" style="width:36px;height:150px;object-fit:cover;object-position:center top;border-radius:5px">`:`<div style="width:36px;height:150px;border-radius:5px;background:${o.cor}"></div>`}<p class="muted" style="font-size:12px;margin:6px 0 0">Lombada</p></div>
     </div>
     <div style="display:flex;gap:10px">
       <label class="btn sec" style="flex:1;text-align:center;cursor:pointer">Foto da capa<input type="file" accept="image/*" style="display:none" onchange="enviarArteObra(this,'capa')"></label>
