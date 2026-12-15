@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#17102b">
-<script>window.ARCUS_VERSAO = "2026-12-15 14:40";</script>
+<script>window.ARCUS_VERSAO = "2026-12-15 14:55";</script>
 <script>
 /* ===== boot seguro: independe do app; nunca fica em carregando/preto ===== */
 (function(){
@@ -102,7 +102,7 @@ h2:first-child{margin-top:2px}
 .btn:disabled{opacity:.4}
 .grade{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
 .livro{text-align:left;padding:0;min-width:0;width:100%}
-.capa img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.capa img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;object-position:center top;display:block}
 .capa{position:relative;overflow:hidden;width:100%;aspect-ratio:512/800;border-radius:12px;padding:12px;display:flex;flex-direction:column;justify-content:space-between;color:#fff;box-shadow:0 10px 22px rgba(0,0,0,.28);position:relative;overflow:hidden}
 .capa:before{content:"";position:absolute;inset:0;background:radial-gradient(circle at 80% 8%,rgba(255,255,255,.4),transparent 42%)}
 .capa b{position:relative;font-size:16px;line-height:1.18;text-shadow:0 2px 10px rgba(0,0,0,.35)}
@@ -7121,8 +7121,11 @@ telaPerfilAutora = async nick => {
       r.imagens.forEach(img=>{ img.pagina=i; todasImgs.push(img); });
       return r.limpo;
     });
-    const pags=paginarLimpo(limpos.filter(Boolean).join("\n\n"));
-    paginasEditor=pags.map((limpo,i)=>montarPagina(limpo,
+    /* capitulo inteiro pela paginacao medida: quebra simples (colado do
+       Word/WhatsApp, uma palavra por linha) vira espaco e o texto flui
+       normal entre as paginas, sem empurrar o problema pra seguinte */
+    const pags=dividirEmPaginas(limpos.filter(Boolean).join("\n\n"));
+    paginasEditor=pags.map((pagina,i)=>montarPagina(parseImgs(pagina).limpo,
       todasImgs.filter(img=>Math.min(img.pagina,pags.length-1)===i)
         .map(img=>Object.assign({},img,{pagina:i}))));
     if(paginaEditorAtual>=paginasEditor.length) paginaEditorAtual=paginasEditor.length-1;
@@ -7341,28 +7344,22 @@ telaPerfilAutora = async nick => {
       return;
     }
     sincronizar();
-    /* encheu: sobra vai pra proxima pagina, mas a pessoa FICA nesta pagina */
-    let guard=0;
-    while(campo.scrollHeight>campo.clientHeight+4&&guard++<60){
-      const valor=campo.value;
-      const corte=valor.lastIndexOf(" ",valor.length-2);
-      const corteLinha=valor.lastIndexOf("\n",valor.length-2);
-      const c=Math.max(corte,corteLinha);
-      if(c<1) break;
-      const sobra=valor.slice(c).trim();
-      if(!sobra) break;
-      const cursor=campo.selectionStart;
-      campo.value=valor.slice(0,c);
-      try{ campo.setSelectionRange(Math.min(cursor,campo.value.length),Math.min(cursor,campo.value.length)); }catch(e){}
-      sincronizar();
-      if(paginaEditorAtual===paginasEditor.length-1){
-        paginasEditor.push(sobra);
-      }else{
-        const prox=parseImgs(paginasEditor[paginaEditorAtual+1]);
-        paginasEditor[paginaEditorAtual+1]=montarPagina(
-          sobra+(prox.limpo?"\n\n"+prox.limpo:""),prox.imagens);
+    /* encheu: reflui o capitulo inteiro de uma vez (antes empurrava uma
+       palavra por vez com quebra dupla, e a pagina seguinte ficava uma
+       palavra por linha, de tras pra frente) */
+    if(campo.scrollHeight>campo.clientHeight+4){
+      const cursor=campo.selectionStart, noFim=cursor>=campo.value.length-1;
+      refluirPaginas();
+      desenharEditorPaginado();
+      const novo=campoEditor();
+      if(novo){
+        novo.focus();
+        const pos=noFim?novo.value.length:Math.min(cursor,novo.value.length);
+        try{ novo.setSelectionRange(pos,pos); }catch(e){}
+        ultimoTamanho=novo.value.length;
       }
-      atualizarContador();
+      salvarRascunho();
+      return;
     }
     ultimoTamanho=campo.value.length;
     salvarRascunho();
@@ -7413,9 +7410,14 @@ telaPerfilAutora = async nick => {
     }
     desenharEditorPaginado(); salvarRascunho(); toast("Página apagada");
   };
+  let apagandoCapitulo=false;
   window.apagarCapituloArcus=async function(){
     const m=document.getElementById("menu-capitulo"); if(m) m.style.display="none";
+    if(apagandoCapitulo) return;
     if(!confirm("Apagar o capítulo "+capituloEditorAtual+" inteiro? Não dá para desfazer.")) return;
+    apagandoCapitulo=true;
+    /* rascunho pendente nao pode recriar o capitulo apagado depois */
+    clearTimeout(timerRasc);
     const id=obraEditorAtual,n=capituloEditorAtual;
     const o=OBRAS.find(x=>x.id===id);
     const total=o?o.capitulos||0:0;
@@ -7423,14 +7425,25 @@ telaPerfilAutora = async nick => {
       for(let i=n+1;i<=total;i++){
         const c=await capRef(id,i).get();
         if(c.exists) await capRef(id,i-1).set(Object.assign({},c.data(),{numero:i-1}));
+        else await capRef(id,i-1).delete().catch(()=>{});
+        /* rascunho privado acompanha o deslocamento, senao o editor
+           reabre com o texto antigo por cima do capitulo deslocado */
+        const priv=obraRef(id).collection("privado");
+        const d=await priv.doc("cap_"+i).get().catch(()=>null);
+        if(d&&d.exists) await priv.doc("cap_"+(i-1)).set(d.data());
+        else await priv.doc("cap_"+(i-1)).delete().catch(()=>{});
       }
       await capRef(id,Math.max(total,n)).delete();
       const novoTotal=Math.max(0,total-1);
       await obraRef(id).update({capitulos:novoTotal});
       if(o) o.capitulos=novoTotal;
-      try{ await obraRef(id).collection("privado").doc("cap_"+n).delete(); }catch(e){}
-    }catch(e){ toast("Não consegui apagar o capítulo"); return; }
-    await carregarObras(); await telaObra(id); toast("Capítulo apagado");
+      try{ await obraRef(id).collection("privado").doc("cap_"+Math.max(total,n)).delete(); }catch(e){}
+      if(total<=n) try{ await obraRef(id).collection("privado").doc("cap_"+n).delete(); }catch(e){}
+    }catch(e){ apagandoCapitulo=false; toast("Não consegui apagar o capítulo"); return; }
+    paginasEditor=[""]; paginaEditorAtual=0;
+    await carregarObras(); await telaObra(id);
+    apagandoCapitulo=false;
+    toast("Capítulo apagado");
   };
   salvarCapituloPaginado=async function(){
     const id=obraEditorAtual,n=capituloEditorAtual;
