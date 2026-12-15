@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#17102b">
-<script>window.ARCUS_VERSAO = "2026-12-15 10:15";</script>
+<script>window.ARCUS_VERSAO = "2026-12-15 10:50";</script>
 <script>
 /* ===== boot seguro: independe do app; nunca fica em carregando/preto ===== */
 (function(){
@@ -688,9 +688,10 @@ function avatarPadrao(tamanho, nome){
   return `<div style="width:${tamanho}px;height:${tamanho}px;flex:0 0 auto;border-radius:50%;background:linear-gradient(135deg,#8b5cf6,#6d28d9);display:flex;align-items:center;justify-content:center;color:#fff;font-weight:800;font-size:${Math.round(tamanho*0.42)}px">${letra}</div>`;
 }
 async function telaPerfilAutora(nick){
-  const totalSeguidores = await contarSeguidores(nick);
-  let fotoAutora = "";
-  try{ const d=(await db.collection("perfis").doc(nick).get()).data()||{}; fotoAutora=d.foto||""; }catch(e){}
+  const [totalSeguidores, fotoAutora] = await Promise.all([
+    contarSeguidores(nick).catch(()=>0),
+    db.collection("perfis").doc(nick).get()
+      .then(d=>(d.data()||{}).foto||"").catch(()=>"")]);
   const obras = LIVROS.filter(l=>l.autora===nick);
   const pagas = obras.filter(l=>l.area!=="gratis");
   const gratis = obras.filter(l=>l.area==="gratis");
@@ -1850,7 +1851,7 @@ async function carregarObras(){
     for(let i=LIVROS.length-1;i>=0;i--) if(LIVROS[i].nuvem) LIVROS.splice(i,1);
     try{ localStorage.setItem("arcus_catalogo", JSON.stringify(pub.docs.map(d=>({id:d.id, ...d.data()})))); }catch(e){}
     pub.docs.forEach(d=>{ const x=d.data(), id=Number(d.id); if(!id) return;
-      LIVROS.push({id, nuvem:true, atualizadoEm:x.atualizadoEm||0, autorUid:x.catalogo?"":x.autorUid, titulo:limpo(x.titulo), autora:limpo(x.autora), capa:/^(data:image\/|https:)[^'"<>\s]+$/.test(x.capa||"")?x.capa:"", genero:limpo(x.genero), area:x.area==="gratis"?"gratis":"paga",
+      LIVROS.push({id, nuvem:true, atualizadoEm:x.atualizadoEm||0, autorUid:x.catalogo?"":x.autorUid, catalogo:!!x.catalogo, titulo:limpo(x.titulo), autora:x.catalogo?"arcus":limpo(x.autora), capa:/^(data:image\/|https:)[^'"<>\s]+$/.test(x.capa||"")?x.capa:"", genero:limpo(x.genero), area:x.area==="gratis"?"gratis":"paga",
         sinopse:esc(x.sinopse), lombada:x.lombada||"", total:Number(x.capitulos)||1, paginas:(Number(x.capitulos)||1)*5, nota:0, likes:0, completo:!!x.completo,
         cor:/^[#\w\s(),.%-]+$/.test(x.cor||"")?x.cor:COR, data:new Date(Number(x.criadoEm)||Date.now()).toISOString(), lidas:salvo[id]||0, textos:{}}); });
   }catch(e){ toast("Não consegui carregar as obras. Publique as regras novas"); }
@@ -1860,7 +1861,7 @@ carregarPerfil = async u => {
   try{ const cacheCat = JSON.parse(localStorage.getItem("arcus_catalogo")||"[]");
     let salvoC = {}; try{ salvoC = JSON.parse(localStorage.getItem("arcus_"+u.uid)).lidas || {}; }catch(e){}
     cacheCat.forEach(x=>{ const id=Number(x.id); if(!id || LIVROS.some(l=>l.id===id)) return;
-      LIVROS.push({id, nuvem:true, atualizadoEm:x.atualizadoEm||0, autorUid:x.catalogo?"":x.autorUid, titulo:limpo(x.titulo), autora:limpo(x.autora), capa:/^(data:image\/|https:)[^'"<>\s]+$/.test(x.capa||"")?x.capa:"", genero:limpo(x.genero), area:x.area==="gratis"?"gratis":"paga",
+      LIVROS.push({id, nuvem:true, atualizadoEm:x.atualizadoEm||0, autorUid:x.catalogo?"":x.autorUid, catalogo:!!x.catalogo, titulo:limpo(x.titulo), autora:x.catalogo?"arcus":limpo(x.autora), capa:/^(data:image\/|https:)[^'"<>\s]+$/.test(x.capa||"")?x.capa:"", genero:limpo(x.genero), area:x.area==="gratis"?"gratis":"paga",
         sinopse:esc(x.sinopse), lombada:x.lombada||"", total:Number(x.capitulos)||1, paginas:(Number(x.capitulos)||1)*5, nota:0, likes:0, completo:!!x.completo,
         cor:/^[#\w\s(),.%-]+$/.test(x.cor||"")?x.cor:COR, data:new Date(Number(x.criadoEm)||Date.now()).toISOString(), lidas:salvoC[id]||0, textos:{}}); });
     if(cacheCat.length && dentroDoApp && window.__aposCarregarDados) __aposCarregarDados();
@@ -3436,7 +3437,7 @@ telaLivro = async id => {
     social(id).collection("comentarios").get(),
     social(id).collection("votos").get()
   ]);
-  await Promise.race([espera, new Promise(r=>setTimeout(r,2500))]);
+  await Promise.race([espera, new Promise(r=>setTimeout(r,900))]);
   return telaLivroAntesOlho(id);
 };
 /* 3: seguidores/seguindo do proprio perfil, direto do banco */
@@ -5848,11 +5849,15 @@ telaPerfilAutora = async nick => {
     let nSeguidores=null,nSeguindo=null,parar=null;
     if(db){
       try{
-        const mapa=await mapaContas13();
+        const mapa=await Promise.race([mapaContas13(),
+          new Promise(r=>setTimeout(()=>r(null),900))]);
+        if(!mapa) throw new Error("contagens-lentas");
         const uidDela=mapa.nickParaUid.get(nick)||"";
         if(uidDela){
-          const [seguidores,seguindoPessoas]=await Promise.all([
-            seguidoresDe13(uidDela,nick,mapa), seguindoDe13(uidDela,mapa)]);
+          const [seguidores,seguindoPessoas]=await Promise.race([Promise.all([
+            seguidoresDe13(uidDela,nick,mapa), seguindoDe13(uidDela,mapa)]),
+            new Promise(r=>setTimeout(()=>r([null,null]),900))]);
+          if(!seguidores) throw new Error("contagens-lentas");
           nSeguidores=seguidores.length; nSeguindo=seguindoPessoas.length;
           if(usuarioAtual&&uidDela===usuarioAtual.uid) guardarContagens13(seguidores,seguindoPessoas);
         }
@@ -7828,7 +7833,7 @@ telaPerfilAutora = async nick => {
           var id=Number(x.id);
           if(!id||LIVROS.some(function(l){return l.id===id;})) return;
           LIVROS.push({id:id,nuvem:true,atualizadoEm:x.atualizadoEm||0,
-            autorUid:x.catalogo?"":x.autorUid,titulo:x.titulo||"",autora:x.autora||"",
+            autorUid:x.catalogo?"":x.autorUid,catalogo:!!x.catalogo,titulo:x.titulo||"",autora:x.catalogo?"arcus":(x.autora||""),
             capa:/^(data:image\/|https:)[^'"<>\s]+$/.test(x.capa||"")?x.capa:"",
             genero:x.genero||"",area:x.area==="gratis"?"gratis":"paga",
             sinopse:x.sinopse||"",lombada:x.lombada||"",
@@ -8182,7 +8187,8 @@ telaPerfilAutora = async nick => {
         var meuVoto=lerJ(chaveVoto(id),null);
         var curtidas=null;
         if(typeof db!=="undefined"&&db&&navigator.onLine!==false){
-          var snap=await social(id).collection("votos").get();
+          var snap=await Promise.race([social(id).collection("votos").get(),new Promise(function(r){setTimeout(function(){r(null);},1200);})]);
+          if(!snap) throw new Error("votos-lento");
           curtidas=0; meuVoto=null;
           snap.forEach(function(d){
             var v=d.data()||{};
@@ -8338,7 +8344,8 @@ telaPerfilAutora = async nick => {
     try{
       if(typeof LIVROS==="undefined") return;
       LIVROS.forEach(function(l){
-        if(l.autorUid&&mapa.porUid[l.autorUid]) l.autora=mapa.porUid[l.autorUid];
+        if(l.catalogo){ l.autora="arcus"; l.autorUid=""; }
+        else if(l.autorUid&&mapa.porUid[l.autorUid]) l.autora=mapa.porUid[l.autorUid];
       });
     }catch(e){}
   }
@@ -8432,7 +8439,7 @@ telaPerfilAutora = async nick => {
           var snap=await db.collection("obras")
             .where("autorUid","==",uidAtual()).get();
           snap.forEach(function(d){
-            if((d.data()||{}).autora!==meuUsuario)
+            if(!(d.data()||{}).catalogo&&(d.data()||{}).autora!==meuUsuario)
               d.ref.set({autora:meuUsuario},{merge:true}).catch(function(){});
           });
         }
@@ -8573,7 +8580,7 @@ telaPerfilAutora = async nick => {
             carregarMapaPerfis()
           ]);
           var res=await Promise.race([busca,
-            new Promise(function(r){ setTimeout(function(){r(null);},7000); })]);
+            new Promise(function(r){ setTimeout(function(){r(null);},cache?1500:3500); })]);
           if(res){
             var views=dados.views||0;
             if(res[0].status==="fulfilled")
@@ -8618,7 +8625,7 @@ telaPerfilAutora = async nick => {
         varrerNicksAntigos(mapa);
       }catch(e){}
       await Promise.race([corrigirComentarios(id),
-        new Promise(function(r){ setTimeout(r,3000); })]);
+        new Promise(function(r){ setTimeout(r,800); })]);
       pintarNumerosObra(dados);
       if(teste&&teste.esconderLoadingFinal) teste.esconderLoadingFinal();
       return r;
@@ -8885,10 +8892,10 @@ telaPerfilAutora = async nick => {
   async function esperarEstabilizar(tetoMs){
     var inicio=Date.now(), anterior=fotoObra(), estavelDesde=Date.now();
     while(Date.now()-inicio<tetoMs){
-      await espera(120);
+      await espera(50);
       var atual=fotoObra();
       if(atual!==anterior){ anterior=atual; estavelDesde=Date.now(); }
-      else if(Date.now()-estavelDesde>=420) return true;
+      else if(Date.now()-estavelDesde>=160) return true;
     }
     return false;
   }
@@ -8901,7 +8908,7 @@ telaPerfilAutora = async nick => {
       try{
         var r=await telaLivroAntes(id);
         /* espera as camadas antigas terminarem de pintar, ainda escondido */
-        await esperarEstabilizar(6000);
+        await esperarEstabilizar(2500);
         corrigirNicksNaTela(mapaCache());
         atualizarMapaNicks().then(function(mapa){ armarGuardaNick(mapa); });
         return r;
@@ -9163,6 +9170,7 @@ window.__arcusLimitePuro=(function(){
   function htmlSecaoLimite(){
     var premium=(typeof plano!=="undefined"&&plano==="premium")
       ||(typeof ehAdmin!=="undefined"&&ehAdmin);
+    if(premium) return "";
     var dia=P.diaLocal();
     var c=(cache&&cache.uid===uidAtual()&&cache.dia===dia)?cache:null;
     var lidos=c?c.estado.contos.length:0;
@@ -9435,6 +9443,7 @@ window.__arcusLimitePuro=(function(){
     var premium=false;
     try{ premium=(typeof plano!=="undefined"&&plano==="premium")
       ||(typeof ehAdmin!=="undefined"&&ehAdmin); }catch(e){}
+    if(premium) return "";
     var link="";
     try{ link=location.origin+location.pathname+"#convite="+uid; }catch(e){}
     return '<div class="item" id="secao-limite-diario" style="flex-direction:column;align-items:stretch;gap:10px">'
@@ -9482,6 +9491,746 @@ window.__arcusLimitePuro=(function(){
     ehStatsEstudio:ehStatsEstudio,htmlSecaoLimiteCache:htmlSecaoLimiteCache,
     garantirSecaoLimiteJa:garantirSecaoLimiteJa,
     abrindoObra:function(){ return abrindoObra; }};
+})();
+</script>
+
+<script>
+/* ===== rodada 2026-12-15 10:45: limite so gratis, obra/perfil rapidos,
+   bolinha que aparece, estante=paginas, catalogo @arcus, Gestao catalogo,
+   Atualizar fixo ===== */
+(function(){
+  "use strict";
+  var appEl=document.getElementById("app");
+  function uidAtual(){ try{ return (typeof usuarioAtual!=="undefined"&&usuarioAtual&&usuarioAtual.uid)||""; }catch(e){ return ""; } }
+  function lerJ(k,d){ try{ var v=JSON.parse(localStorage.getItem(k)||"null"); return v==null?d:v; }catch(e){ return d; } }
+  function gravarJ(k,v){ try{ localStorage.setItem(k,JSON.stringify(v)); }catch(e){} }
+  function premiumOuAdmin(){
+    try{ return (typeof plano!=="undefined"&&plano==="premium")
+      ||(typeof ehAdmin!=="undefined"&&ehAdmin); }catch(e){ return false; }
+  }
+  function deveMostrarLimite(planoAtual,admin){
+    return !(admin||planoAtual==="premium");
+  }
+
+  /* ---------- 4: estante e paginas lidas, mesma fonte ----------
+     Se ha pagina lida (ou posicao salva) de livro que existe e nao foi
+     removido da estante, o livro ESTA na estante/gerenciamento. Antes a
+     poda/contagem podia deixar 1 pagina lida com estante vazia. */
+  function reconciliarIds(atuais,lidas,progresso,livros,removidos){
+    var validos=new Set((livros||[]).map(function(l){return String(l.id);}));
+    var rem=new Set((removidos||[]).map(String));
+    var ids=new Set((atuais||[]).map(String).filter(function(id){
+      return validos.has(id)&&!rem.has(id); }));
+    Object.keys(lidas||{}).forEach(function(id){
+      if(Number(lidas[id])>0&&validos.has(String(id))&&!rem.has(String(id)))
+        ids.add(String(id));
+    });
+    Object.keys(progresso||{}).forEach(function(id){
+      if(id.charAt(0)==="_") return;
+      if(validos.has(String(id))&&!rem.has(String(id))) ids.add(String(id));
+    });
+    (livros||[]).forEach(function(l){
+      if(Number(l.lidas)>0&&!rem.has(String(l.id))) ids.add(String(l.id));
+    });
+    return [...ids].map(function(id){ return isNaN(Number(id))?id:Number(id); });
+  }
+  function mapaLidas(uid){
+    var mapa=Object.assign({},lerJ("arcus_lidas_"+uid,{})||{});
+    var legado=(lerJ("arcus_"+uid,{})||{}).lidas||{};
+    Object.keys(legado).forEach(function(id){
+      mapa[id]=Math.max(Number(mapa[id])||0,Number(legado[id])||0); });
+    (typeof LIVROS!=="undefined"?LIVROS:[]).forEach(function(l){
+      if(Number(l.lidas)>0)
+        mapa[l.id]=Math.max(Number(mapa[l.id])||0,Number(l.lidas)||0);
+    });
+    return mapa;
+  }
+  function reconciliarEstante(){
+    try{
+      var uid=uidAtual();
+      if(!uid||typeof LIVROS==="undefined"||!LIVROS.length) return null;
+      var removidos=lerJ("arcus_estante_removidos_"+uid,[])||[];
+      var mapa=mapaLidas(uid);
+      var prog=(typeof progresso!=="undefined"&&progresso)?progresso:{};
+      var ids=reconciliarIds(
+        (typeof estanteIds!=="undefined"?estanteIds:[])||[],
+        mapa,prog,LIVROS,removidos);
+      var antes=((typeof estanteIds!=="undefined"?estanteIds:[])||[]).map(String).sort().join(",");
+      if(ids.map(String).sort().join(",")!==antes){
+        estanteIds=ids;
+        gravarJ("arcus_estante_"+uid,ids);
+        var legado=lerJ("arcus_"+uid,{})||{};
+        legado.estanteIds=ids; legado.lidas=mapa;
+        gravarJ("arcus_"+uid,legado);
+        gravarJ("arcus_lidas_"+uid,mapa);
+        if(ids.length) localStorage.setItem("arcus_estante_qtd_"+uid,String(ids.length));
+        else localStorage.removeItem("arcus_estante_qtd_"+uid);
+        try{
+          if(typeof db!=="undefined"&&db)
+            db.collection("usuarios").doc(uid)
+              .set({estante:ids,estado:{estanteIds:ids,lidas:mapa}},{merge:true})
+              .catch(function(){});
+        }catch(e){}
+      }
+      /* numeros do perfil da mesma fonte: soma do mapa, estante reconciliada */
+      var paginas=Object.keys(mapa).reduce(function(s,id){
+        return s+(Number(mapa[id])||0); },0);
+      window.__paginasLidasCacheN=Math.max(window.__paginasLidasCacheN||0,paginas);
+      if(appEl) appEl.querySelectorAll(".stat").forEach(function(st){
+        var caixa=st.closest?st.closest(".stats"):null;
+        if(caixa&&/ganhos do mês/.test(caixa.textContent)) return;
+        var rot=st.querySelector("small"),val=st.querySelector("b");
+        if(!rot||!val) return;
+        var t=rot.textContent.trim();
+        if(t==="na estante"&&val.textContent!==String(ids.length))
+          val.textContent=String(ids.length);
+        if(t==="páginas lidas"&&val.textContent!==String(paginas))
+          val.textContent=String(paginas);
+      });
+      return {ids:ids,paginas:paginas};
+    }catch(e){ return null; }
+  }
+
+  /* ---------- 5: catalogo sempre @arcus ---------- */
+  function normalizarCatalogo(){
+    try{
+      (typeof LIVROS!=="undefined"?LIVROS:[]).forEach(function(l){
+        if(l.catalogo){ l.autora="arcus"; l.autorUid=""; }
+      });
+      if(!appEl) return;
+      var idsCatalogo=new Set((typeof LIVROS!=="undefined"?LIVROS:[])
+        .filter(function(l){return l.catalogo;})
+        .map(function(l){return String(l.id);}));
+      if(!idsCatalogo.size) return;
+      appEl.querySelectorAll("[onclick]").forEach(function(el){
+        var oc=el.getAttribute("onclick")||"";
+        var m=oc.match(/telaLivro\((\d+)\)/);
+        if(!m||!idsCatalogo.has(m[1])) return;
+        el.querySelectorAll(".autora").forEach(function(a){
+          if(a.textContent.trim()!=="arcus") a.textContent="arcus"; });
+        el.querySelectorAll("p").forEach(function(p){
+          var t=p.textContent;
+          var novo=t.replace(/^[^·]+·/,"arcus ·");
+          if(novo!==t&&/·/.test(t)) p.textContent=novo;
+        });
+        el.querySelectorAll("small").forEach(function(sm){
+          var t=sm.textContent.trim();
+          if(t&&!/cap\.|grátis/i.test(t)&&sm.closest(".capa")
+             &&t!=="arcus"&&!/^\d/.test(t)) sm.textContent="arcus";
+        });
+      });
+      var aberto=(typeof livroAberto!=="undefined")?livroAberto:null;
+      if(aberto!=null&&idsCatalogo.has(String(aberto)))
+        appEl.querySelectorAll(".detalhe-topo b").forEach(function(b){
+          if(/^@/.test(b.textContent.trim())&&b.textContent.trim()!=="@arcus")
+            b.textContent="@arcus";
+        });
+    }catch(e){}
+  }
+
+  /* ---------- 1+7: Limite so gratis; Atualizar sempre fixo ---------- */
+  function versaoLegivel1040(){
+    var v=window.ARCUS_VERSAO||"";
+    var m=v.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/);
+    return m?("Versão atual: "+m[3]+"/"+m[2]+"/"+m[1]+" às "+m[4]+":"+m[5])
+            :("Versão atual: "+v);
+  }
+  function garantirConfig1040(){
+    try{
+      if(!appEl) return;
+      var titulo=[...appEl.querySelectorAll("h2")].find(function(h){
+        return h.textContent.trim()==="Configurações"; });
+      if(!titulo) return;
+      /* 1: admin/Premium nao veem Limite diario */
+      if(premiumOuAdmin()){
+        var secao=document.getElementById("secao-limite-diario");
+        if(secao) secao.remove();
+      }
+      /* 7: Atualizar aplicativo fixo, sem sumir, em qualquer conta */
+      var botoes=appEl.querySelectorAll("#btn-atualizar-app");
+      botoes.forEach(function(b,i){ if(i>0){ var it=b.closest(".item"); if(it) it.remove(); } });
+      if(!document.getElementById("btn-atualizar-app")){
+        var html='<div class="item" id="item-atualizar-app"><div style="flex:1;min-width:0">'
+          +'<h4>Atualizar aplicativo</h4>'
+          +'<p>Buscar informações e a versão mais nova agora</p>'
+          +'<p id="versao-arcus">'+versaoLegivel1040()+'</p></div>'
+          +'<button class="btn sec" id="btn-atualizar-app" style="padding:10px 18px" '
+          +'onclick="atualizarAplicativoArcus(this)">Atualizar</button></div>';
+        var limite=document.getElementById("secao-limite-diario");
+        if(limite) limite.insertAdjacentHTML("afterend",html);
+        else{
+          var tema=[...appEl.querySelectorAll(".item")].find(function(i){
+            return i.textContent.includes("Tema claro"); });
+          if(tema) tema.insertAdjacentHTML("beforebegin",html);
+          else titulo.insertAdjacentHTML("afterend",html);
+        }
+      }
+      var linha=document.getElementById("versao-arcus");
+      if(linha&&linha.textContent!==versaoLegivel1040())
+        linha.textContent=versaoLegivel1040();
+    }catch(e){}
+  }
+
+  /* ---------- 3: bolinha de notificacao que aparece ----------
+     Causa provavel: a contagem antiga so rodava no relogio de 60s/ao
+     entrar e exigia meuUsuario ja carregado; trocando de conta ela lia
+     vazio e pintava zero. Esta camada conta por uid+@, atualiza ao
+     trocar de aba/voltar/20s e pinta a propria bolinha. */
+  var qtdNotif1040=0, contandoNotif=false, vistasCache1040=null;
+  function quandoDe1040(v){
+    if(typeof v==="number") return v;
+    if(v&&typeof v.toMillis==="function") return v.toMillis();
+    return Number(v)||0;
+  }
+  async function coletarNotif1040(){
+    var itens=new Map(), uid=uidAtual();
+    if(!uid||typeof db==="undefined"||!db) return itens;
+    var idsConta=new Set([uid]);
+    try{ if(typeof meuUsuario!=="undefined"&&meuUsuario) idsConta.add(meuUsuario); }catch(e){}
+    try{
+      var q=await db.collection("perfis").where("uid","==",uid).get();
+      q.forEach(function(d){ idsConta.add(d.id);
+        var p=d.data()||{}; if(p.usuario) idsConta.add(p.usuario); });
+    }catch(e){}
+    await Promise.all([...idsConta].map(async function(id){
+      try{
+        var snap=await db.collection("notificacoes").doc(id).collection("itens").get();
+        snap.forEach(function(doc){
+          var n=doc.data()||{};
+          if(n.uid===uid) return;
+          try{ if(typeof meuUsuario!=="undefined"&&n.de===meuUsuario) return; }catch(e){}
+          var quando=quandoDe1040(n.quando);
+          itens.set("conta:"+(n.tipo||"item")+":"+(n.de||n.uid||doc.id)+":"+quando,quando);
+        });
+      }catch(e){}
+    }));
+    var obras=new Set();
+    (typeof OBRAS!=="undefined"?OBRAS:[]).forEach(function(o){
+      if(o&&!o.catalogo) obras.add(String(o.id)); });
+    (typeof LIVROS!=="undefined"?LIVROS:[]).forEach(function(l){
+      if(l&&l.autorUid===uid) obras.add(String(l.id)); });
+    await Promise.all([...obras].map(async function(obraId){
+      try{
+        var snap=await social(obraId).collection("comentarios").get();
+        snap.forEach(function(doc){
+          var c=doc.data()||{};
+          if(c.uid!==uid)
+            itens.set("comentario:"+obraId+":"+doc.id,quandoDe1040(c.quando));
+        });
+      }catch(e){}
+      try{
+        var snap2=await social(obraId).collection("votos").get();
+        snap2.forEach(function(doc){
+          var v=doc.data()||{};
+          if(v.curtiu&&doc.id!==uid){
+            var quando=quandoDe1040(v.quando);
+            itens.set("curtida:"+obraId+":"+doc.id+":"+quando,quando);
+          }
+        });
+      }catch(e){}
+    }));
+    return itens;
+  }
+  async function lerVistas1040(){
+    var uid=uidAtual(), vistas={em:0,ids:[]};
+    var local=lerJ("arcus_notif_vistas_"+uid,null);
+    if(local&&Array.isArray(local.ids))
+      vistas={em:Number(local.em)||0,ids:local.ids.slice()};
+    try{
+      var d=(await db.collection("usuarios").doc(uid).get()).data()||{};
+      vistas.em=Math.max(vistas.em,Number(d.notificacoesVistasEm)||0);
+      (d.notificacoesVistasIds||[]).forEach(function(id){
+        if(vistas.ids.indexOf(id)<0) vistas.ids.push(id); });
+    }catch(e){}
+    vistasCache1040=vistas;
+    return vistas;
+  }
+  function pintarBolinha1040(){
+    try{
+      var btn=document.querySelector('#nav button[data-aba="estudio"]');
+      if(btn){
+        var b=btn.querySelector("#badge-notif-1040");
+        if(!b){
+          b=document.createElement("span");
+          b.id="badge-notif-1040";
+          b.className="badge-notif badge-notif-nav";
+          btn.appendChild(b);
+        }
+        var texto=qtdNotif1040>99?"99+":String(qtdNotif1040);
+        if(b.textContent!==texto) b.textContent=texto;
+        var disp=qtdNotif1040>0?"inline-flex":"none";
+        if(b.style.display!==disp) b.style.display=disp;
+      }
+      var seg=[...document.querySelectorAll(".segmento button")].find(function(x){
+        return x.textContent.trim().startsWith("Notificações"); });
+      if(seg){
+        var bs=seg.querySelector("#badge-notif-seg-1040");
+        if(!bs){
+          bs=document.createElement("span");
+          bs.id="badge-notif-seg-1040";
+          bs.className="badge-notif badge-notif-seg";
+          seg.appendChild(bs);
+        }
+        var texto2=qtdNotif1040>99?"99+":String(qtdNotif1040);
+        if(bs.textContent!==texto2) bs.textContent=texto2;
+        var disp2=qtdNotif1040>0?"inline-flex":"none";
+        if(bs.style.display!==disp2) bs.style.display=disp2;
+      }
+    }catch(e){}
+  }
+  async function atualizarBolinha1040(){
+    if(contandoNotif||!uidAtual()) return;
+    try{ if(typeof dentroDoApp!=="undefined"&&!dentroDoApp) return; }catch(e){}
+    contandoNotif=true;
+    try{
+      var res=await Promise.all([coletarNotif1040(),lerVistas1040()]);
+      var vistas=new Set(res[1].ids);
+      qtdNotif1040=[...res[0].keys()].filter(function(k){return !vistas.has(k);}).length;
+      pintarBolinha1040();
+    }catch(e){}
+    contandoNotif=false;
+  }
+  window.__atualizarBolinhaArcus=atualizarBolinha1040;
+
+  /* ---------- 6: Gestao exclui/troca o catalogo importado ---------- */
+  async function apagarCatalogo1040(){
+    var snap=await db.collection("obras").where("catalogo","==",true).get();
+    var apagadas=0;
+    for(var i=0;i<snap.docs.length;i++){
+      var d=snap.docs[i], x=d.data()||{};
+      var total=Number(x.capitulos)||0;
+      for(var n=1;n<=total;n++){
+        try{ await d.ref.collection("capitulos").doc(String(n)).delete(); }catch(e){}
+      }
+      await d.ref.delete();
+      apagadas++;
+    }
+    try{ localStorage.removeItem("arcus_catalogo"); }catch(e){}
+    if(typeof LIVROS!=="undefined")
+      for(var j=LIVROS.length-1;j>=0;j--) if(LIVROS[j].catalogo) LIVROS.splice(j,1);
+    return apagadas;
+  }
+  window.excluirCatalogoArcus=async function(){
+    if(!confirm("Excluir todo o catálogo importado (obras @arcus e capítulos)? Obras de autoras não são tocadas.")) return;
+    try{
+      var n=await apagarCatalogo1040();
+      if(typeof carregarObras==="function") await carregarObras();
+      if(typeof toast==="function")
+        toast(n?("Catálogo excluído: "+n+" obra(s)"):"Nenhuma obra de catálogo pra excluir");
+      if(typeof telaGestao==="function") telaGestao();
+    }catch(e){ if(typeof toast==="function") toast("Não consegui excluir o catálogo"); }
+  };
+  window.trocarCatalogoArcus=async function(input){
+    var arquivo=input&&input.files&&input.files[0];
+    if(!arquivo) return;
+    if(!confirm("Trocar o catálogo? O importado atual (@arcus) é apagado e o novo JSON entra no lugar.")){
+      input.value=""; return;
+    }
+    try{
+      var json=await arquivo.text();
+      JSON.parse(json); /* valida antes de apagar qualquer coisa */
+      await apagarCatalogo1040();
+      await importarCatalogo(json);
+      if(typeof toast==="function") toast("Catálogo trocado");
+      if(typeof telaGestao==="function") telaGestao();
+    }catch(e){
+      if(typeof toast==="function") toast("Não consegui trocar: confere o arquivo JSON");
+    }
+    input.value="";
+  };
+  /* importar sempre como @arcus, sem ligacao com quem subiu */
+  if(typeof importarCatalogo==="function"){
+    importarCatalogo=async function(json){
+      try{
+        var lista=JSON.parse(json);
+        for(var i=0;i<lista.length;i++){
+          var item=Object.assign({},lista[i]);
+          var id=item.id, textos=item.textos||[];
+          delete item.id; delete item.textos;
+          if(typeof toast==="function") toast("Enviando "+item.titulo);
+          await obraRef(id).set(Object.assign({},item,{
+            autorUid:"",autora:"arcus",status:"publicado",
+            catalogo:true,capitulos:textos.length}));
+          for(var n=0;n<textos.length;n++)
+            await capRef(id,n+1).set({numero:n+1,texto:textos[n]});
+        }
+        try{ localStorage.removeItem("arcus_catalogo"); }catch(e){}
+        if(typeof carregarObras==="function") await carregarObras();
+        normalizarCatalogo();
+        if(typeof toast==="function") toast(lista.length+" livros enviados como @arcus");
+      }catch(e){ if(typeof falhou==="function") falhou(); else throw e; }
+    };
+  }
+  if(typeof telaGestao==="function"){
+    var telaGestaoAntes1040=telaGestao;
+    telaGestao=function(){
+      var r=telaGestaoAntes1040();
+      try{
+        if(appEl&&!document.getElementById("gestao-catalogo-1040")){
+          var alvo=[...appEl.querySelectorAll("h2")].find(function(h){
+            return h.textContent.trim()==="Importar catálogo"; });
+          var html='<div id="gestao-catalogo-1040" style="margin-top:14px">'
+            +'<p class="muted">Obras do catálogo ficam sempre como <b>@arcus</b>, sem ligação com o perfil de quem subiu.</p>'
+            +'<button class="btn sec" style="width:100%;margin-top:8px;color:#fca5a5" '
+            +'onclick="excluirCatalogoArcus()">Excluir catálogo importado</button>'
+            +'<p class="muted" style="margin-top:16px">Trocar por um novo arquivo (apaga o atual e importa o novo):</p>'
+            +'<input type="file" accept=".json" onchange="trocarCatalogoArcus(this)">'
+            +'</div>';
+          if(alvo){
+            var campo=alvo.nextElementSibling;
+            while(campo&&campo.tagName!=="INPUT") campo=campo.nextElementSibling;
+            if(campo) campo.insertAdjacentHTML("afterend",html);
+            else alvo.insertAdjacentHTML("afterend",html);
+          }else appEl.insertAdjacentHTML("beforeend",html);
+        }
+      }catch(e){}
+      return r;
+    };
+  }
+
+  /* ---------- ligacoes ---------- */
+  function rodada1040(){
+    garantirConfig1040();
+    normalizarCatalogo();
+    reconciliarEstante();
+    pintarBolinha1040();
+  }
+  if(window.MutationObserver&&appEl){
+    var aplicando=false;
+    var obs1040=new MutationObserver(function(){
+      if(aplicando) return;
+      aplicando=true; obs1040.disconnect();
+      try{ rodada1040(); }catch(e){}
+      obs1040.observe(appEl,{childList:true,subtree:true});
+      aplicando=false;
+    });
+    obs1040.observe(appEl,{childList:true,subtree:true});
+  }
+  if(typeof irPara==="function"){
+    var irParaAntes1040=irPara;
+    irPara=function(nome){
+      var r=irParaAntes1040(nome);
+      setTimeout(function(){ rodada1040(); atualizarBolinha1040(); },350);
+      return r;
+    };
+  }
+  if(typeof carregarObras==="function"){
+    var carregarObrasAntes1040=carregarObras;
+    carregarObras=async function(){
+      var r=await carregarObrasAntes1040();
+      normalizarCatalogo(); reconciliarEstante();
+      return r;
+    };
+  }
+  if(typeof telaEstante==="function"){
+    var telaEstanteAntes1040=telaEstante;
+    telaEstante=function(){
+      reconciliarEstante();
+      var r=telaEstanteAntes1040();
+      reconciliarEstante();
+      return r;
+    };
+  }
+  if(typeof telaNotificacoes==="function"){
+    var telaNotifAntes1040=telaNotificacoes;
+    telaNotificacoes=function(){
+      var r=telaNotifAntes1040();
+      qtdNotif1040=0; pintarBolinha1040();
+      setTimeout(atualizarBolinha1040,800);
+      return r;
+    };
+  }
+  document.addEventListener("visibilitychange",function(){
+    if(!document.hidden) atualizarBolinha1040();
+  });
+  setInterval(function(){
+    try{
+      if(uidAtual()&&typeof dentroDoApp!=="undefined"&&dentroDoApp&&!document.hidden)
+        atualizarBolinha1040();
+    }catch(e){}
+  },20000);
+  setTimeout(function(){ rodada1040(); atualizarBolinha1040(); },1200);
+  rodada1040();
+
+  window.__arcusRodada1040Teste={reconciliarIds:reconciliarIds,
+    deveMostrarLimite:deveMostrarLimite,premiumOuAdmin:premiumOuAdmin,
+    normalizarCatalogo:normalizarCatalogo,reconciliarEstante:reconciliarEstante,
+    garantirConfig1040:garantirConfig1040,
+    qtdNotif:function(){ return qtdNotif1040; }};
+})();
+</script>
+
+
+<script>
+/* ===== fonte unica: perfil = estante/gerenciamento = Continuar lendo =====
+   Posicao (Continuar lendo cap/pag), paginas lidas e estante viviam em
+   chaves diferentes (progresso global, arcus_posicoes_, arcus_lidas_,
+   arcus_estante_, legado arcus_<uid>, nuvem estado/progresso/estante) e
+   cada tela lia uma: obra dizia "Continuar lendo Cap.2 Pag.2" com a
+   estante vazia e o perfil 0 na estante/1 pagina. Agora existe UMA
+   fonte canonica por conta, montada da uniao de todas as fontes, e as
+   tres telas leem dela. Livro tirado da estante de proposito (lista de
+   removidos) nao volta; o registro de leitura dele continua salvo. */
+/*FONTE-UNICA-PURO-INICIO*/
+function arcusFonteUnica(fontes, livros, removidos){
+  fontes = fontes || {};
+  var rem = new Set((removidos||[]).map(String));
+  var tipoId = {}; /* String(id) -> id no tipo real do catalogo */
+  (livros||[]).forEach(function(l){ if(l&&l.id!=null) tipoId[String(l.id)] = l.id; });
+  var temCatalogo = Object.keys(tipoId).length > 0;
+  function valido(id){ return !temCatalogo || Object.prototype.hasOwnProperty.call(tipoId,String(id)); }
+  function idReal(id){ return Object.prototype.hasOwnProperty.call(tipoId,String(id)) ? tipoId[String(id)] : (isNaN(Number(id))?id:Number(id)); }
+
+  var lidas = {}, posicoes = {}, estante = new Set();
+  (fontes.lidas||[]).forEach(function(mapa){
+    if(!mapa||typeof mapa!=="object") return;
+    Object.keys(mapa).forEach(function(id){
+      var n = Number(mapa[id])||0;
+      if(n>0 && valido(id)) lidas[String(id)] = Math.max(lidas[String(id)]||0, n);
+    });
+  });
+  (fontes.posicoes||[]).forEach(function(mapa){
+    if(!mapa||typeof mapa!=="object") return;
+    Object.keys(mapa).forEach(function(id){
+      if(id==="_ultimo"){ if(mapa[id]!=null && valido(mapa[id])) posicoes._ultimo = idReal(mapa[id]); return; }
+      var p = mapa[id];
+      if(Array.isArray(p) && p.length>=2 && valido(id)){
+        var cap = Math.max(1, Number(p[0])||1), pag = Math.max(0, Number(p[1])||0);
+        var atual = posicoes[String(id)];
+        if(!atual || cap>atual[0] || (cap===atual[0] && pag>=atual[1]))
+          posicoes[String(id)] = [cap,pag];
+      }
+    });
+  });
+  (fontes.estante||[]).forEach(function(lista){
+    (Array.isArray(lista)?lista:[]).forEach(function(id){
+      if(id!=null && valido(id) && !rem.has(String(id))) estante.add(String(id));
+    });
+  });
+  /* comecou a ler (posicao salva ou pagina contada) = esta na estante,
+     salvo se tirou de proposito */
+  Object.keys(posicoes).forEach(function(id){
+    if(id!=="_ultimo" && !rem.has(id)) estante.add(id);
+  });
+  Object.keys(lidas).forEach(function(id){
+    if(!rem.has(id)) estante.add(id);
+  });
+  var ids = [...estante].map(idReal);
+  var paginas = Object.keys(lidas).reduce(function(s,id){ return s+lidas[id]; },0);
+  var lidos = 0;
+  (livros||[]).forEach(function(l){
+    if(estante.has(String(l.id)) && (lidas[String(l.id)]||0) >= (Number(l.paginas)||Infinity)
+       && Number(l.paginas)>0) lidos++;
+  });
+  return {estante:ids, lidas:lidas, posicoes:posicoes, paginas:paginas, lidos:lidos};
+}
+/*FONTE-UNICA-PURO-FIM*/
+(function(){
+  "use strict";
+  var appEl=document.getElementById("app");
+  function uidAtual(){ try{ return (typeof usuarioAtual!=="undefined"&&usuarioAtual&&usuarioAtual.uid)||""; }catch(e){ return ""; } }
+  function lerJ(k,d){ try{ var v=JSON.parse(localStorage.getItem(k)||"null"); return v==null?d:v; }catch(e){ return d; } }
+  function gravarJ(k,v){ try{ localStorage.setItem(k,JSON.stringify(v)); }catch(e){} }
+  var uidFonte="", canonico=null, assinatura="", timerNuvem=null, buscandoNuvem=false, ultimaBusca=0;
+
+  function fontesLocais(uid, incluirGlobais){
+    var legado=lerJ("arcus_"+uid,{})||{};
+    var lidas=[lerJ("arcus_lidas_"+uid,{}), legado.lidas];
+    var posicoes=[lerJ("arcus_posicoes_"+uid,{}), legado.progresso];
+    var estante=[lerJ("arcus_estante_"+uid,[]), legado.estanteIds];
+    if(incluirGlobais){
+      try{ estante.push(typeof estanteIds!=="undefined"?estanteIds:[]); }catch(e){}
+      try{ posicoes.push(typeof progresso!=="undefined"?progresso:{}); }catch(e){}
+      var dosLivros={};
+      (typeof LIVROS!=="undefined"?LIVROS:[]).forEach(function(l){
+        if(Number(l.lidas)>0) dosLivros[l.id]=Number(l.lidas); });
+      lidas.push(dosLivros);
+    }
+    return {lidas:lidas, posicoes:posicoes, estante:estante};
+  }
+  function aplicar(c){
+    canonico=c;
+    try{ estanteIds=c.estante.slice(); }catch(e){}
+    try{
+      if(typeof progresso!=="undefined"&&progresso){
+        Object.keys(progresso).forEach(function(k){ delete progresso[k]; });
+        Object.keys(c.posicoes).forEach(function(k){ progresso[k]=c.posicoes[k]; });
+      }
+    }catch(e){}
+    (typeof LIVROS!=="undefined"?LIVROS:[]).forEach(function(l){
+      var n=c.lidas[String(l.id)]||0;
+      if(n!==(Number(l.lidas)||0)) l.lidas=n;
+    });
+    window.__paginasLidasCacheN=c.paginas;
+    window.__estanteCacheN=c.estante.length;
+  }
+  function persistir(uid,c){
+    gravarJ("arcus_lidas_"+uid,c.lidas);
+    gravarJ("arcus_posicoes_"+uid,c.posicoes);
+    gravarJ("arcus_estante_"+uid,c.estante);
+    var legado=lerJ("arcus_"+uid,{})||{};
+    legado.lidas=c.lidas; legado.estanteIds=c.estante; legado.progresso=c.posicoes;
+    gravarJ("arcus_"+uid,legado);
+    if(c.estante.length) try{ localStorage.setItem("arcus_estante_qtd_"+uid,String(c.estante.length)); }catch(e){}
+    else try{ localStorage.removeItem("arcus_estante_qtd_"+uid); }catch(e){}
+    clearTimeout(timerNuvem);
+    timerNuvem=setTimeout(function(){
+      try{
+        if(typeof db!=="undefined"&&db&&uidAtual()===uid)
+          db.collection("usuarios").doc(uid).set({
+            estante:c.estante, progresso:c.lidas,
+            estado:{estanteIds:c.estante, lidas:c.lidas, progresso:c.posicoes}
+          },{merge:true}).catch(function(){});
+      }catch(e){}
+    },900);
+  }
+  function reconciliar(incluirGlobais){
+    var uid=uidAtual(); if(!uid) return null;
+    if(uid!==uidFonte){ uidFonte=uid; canonico=null; assinatura=""; incluirGlobais=false; }
+    var removidos=lerJ("arcus_estante_removidos_"+uid,[])||[];
+    var c=arcusFonteUnica(fontesLocais(uid,incluirGlobais!==false),
+      (typeof LIVROS!=="undefined"?LIVROS:[]), removidos);
+    var sig=JSON.stringify(c);
+    aplicar(c);
+    if(sig!==assinatura){ assinatura=sig; persistir(uid,c); }
+    pintarNumeros(c);
+    return c;
+  }
+  async function reconciliarNuvem(){
+    var uid=uidAtual();
+    if(!uid||buscandoNuvem||Date.now()-ultimaBusca<10000) return;
+    if(typeof db==="undefined"||!db) return;
+    buscandoNuvem=true; ultimaBusca=Date.now();
+    try{
+      var d=(await db.collection("usuarios").doc(uid).get()).data()||{};
+      if(uidAtual()!==uid) return;
+      var legado=lerJ("arcus_"+uid,{})||{};
+      legado.lidas=Object.assign({},legado.lidas||{});
+      [d.progresso, d.estado&&d.estado.lidas].forEach(function(m){
+        if(m) Object.keys(m).forEach(function(id){
+          legado.lidas[id]=Math.max(Number(legado.lidas[id])||0,Number(m[id])||0); });
+      });
+      var pos=Object.assign({},legado.progresso||{});
+      var posNuvem=d.estado&&d.estado.progresso;
+      if(posNuvem) Object.keys(posNuvem).forEach(function(id){
+        var p=posNuvem[id], a=pos[id];
+        if(Array.isArray(p)&&(!a||p[0]>a[0]||(p[0]===a[0]&&p[1]>=a[1]))) pos[id]=p;
+      });
+      legado.progresso=pos;
+      var rem=new Set((lerJ("arcus_estante_removidos_"+uid,[])||[]).map(String));
+      legado.estanteIds=[...new Set([].concat(legado.estanteIds||[],d.estante||[],
+        (d.estado&&d.estado.estanteIds)||[]).map(String))]
+        .filter(function(id){ return !rem.has(id); });
+      gravarJ("arcus_"+uid,legado);
+      var antes=assinatura;
+      reconciliar(true);
+      if(assinatura!==antes) redesenharSePreciso();
+    }catch(e){}
+    buscandoNuvem=false;
+  }
+  function pintarNumeros(c){
+    if(!appEl||!c) return;
+    appEl.querySelectorAll(".stat").forEach(function(st){
+      var caixa=st.closest?st.closest(".stats"):null;
+      if(caixa&&/ganhos do mês/.test(caixa.textContent)) return; /* stats do Estudio */
+      var rot=st.querySelector("small"), val=st.querySelector("b");
+      if(!rot||!val) return;
+      var t=rot.textContent.trim(), novo=null;
+      if(t==="na estante") novo=String(c.estante.length);
+      else if(t==="páginas lidas") novo=String(c.paginas);
+      else if(t==="livros lidos") novo=String(c.lidos);
+      if(novo!=null&&val.textContent!==novo) val.textContent=novo;
+    });
+    /* Continuar lendo da mesma posicao canonica */
+    try{
+      var aberto=(typeof livroAberto!=="undefined")?livroAberto:null;
+      if(aberto!=null){
+        var pos=c.posicoes[String(aberto)];
+        if(pos) appEl.querySelectorAll("button").forEach(function(b){
+          var oc=b.getAttribute("onclick")||"";
+          if(oc.indexOf("telaLeitor("+aberto+")")>=0
+             &&/Continuar lendo|Ler/.test(b.textContent)){
+            var html="<span>Continuar lendo</span><small>Capítulo "+pos[0]
+              +" · Página "+((Number(pos[1])||0)+1)+"</small>";
+            if(b.innerHTML!==html){ b.classList.add("btn-continuar"); b.innerHTML=html; }
+          }
+        });
+      }
+    }catch(e){}
+  }
+  var redesenhando=false;
+  function redesenharSePreciso(){
+    if(redesenhando||!appEl||!canonico) return;
+    var naEstante=/Minha estante/.test(appEl.textContent||"");
+    if(!naEstante) return;
+    var lombadas=appEl.querySelectorAll(".lombada").length;
+    if(lombadas===canonico.estante.length) return;
+    redesenhando=true;
+    try{ if(typeof telaEstante==="function") telaEstante(); }catch(e){}
+    redesenhando=false;
+  }
+
+  /* telas leem a fonte unica antes de pintar */
+  if(typeof telaEstante==="function"){
+    var telaEstanteFU=telaEstante;
+    telaEstante=function(){
+      reconciliar(true);
+      var r=telaEstanteFU();
+      reconciliar(true); redesenharSePreciso();
+      return r;
+    };
+  }
+  if(typeof telaPerfil==="function"){
+    var telaPerfilFU=telaPerfil;
+    telaPerfil=async function(){
+      reconciliar(true);
+      var r=await telaPerfilFU();
+      reconciliar(true);
+      return r;
+    };
+  }
+  if(typeof telaLivro==="function"){
+    var telaLivroFU=telaLivro;
+    telaLivro=async function(id){
+      reconciliar(true);
+      var r=await telaLivroFU(id);
+      reconciliar(true);
+      return r;
+    };
+  }
+  if(typeof carregarObras==="function"){
+    var carregarObrasFU=carregarObras;
+    carregarObras=async function(){
+      var r=await carregarObrasFU();
+      reconciliar(true); redesenharSePreciso();
+      return r;
+    };
+  }
+  if(typeof carregarPerfil==="function"){
+    var carregarPerfilFU=carregarPerfil;
+    carregarPerfil=async function(u){
+      var r=await carregarPerfilFU(u);
+      if(u&&uidAtual()===u.uid){ reconciliar(true); reconciliarNuvem(); }
+      return r;
+    };
+  }
+  if(window.MutationObserver&&appEl){
+    var aplicando=false;
+    var obsFU=new MutationObserver(function(){
+      if(aplicando) return;
+      aplicando=true; obsFU.disconnect();
+      try{ if(uidAtual()){ reconciliar(true); redesenharSePreciso(); } }catch(e){}
+      obsFU.observe(appEl,{childList:true,subtree:true});
+      aplicando=false;
+    });
+    obsFU.observe(appEl,{childList:true,subtree:true});
+  }
+  document.addEventListener("visibilitychange",function(){
+    if(!document.hidden){ reconciliar(true); reconciliarNuvem(); }
+  });
+  setTimeout(function(){ reconciliar(true); reconciliarNuvem(); },1500);
+  window.__arcusFonteUnicaTeste={reconciliar:reconciliar,
+    canonico:function(){ return canonico; }};
 })();
 </script>
 
