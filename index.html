@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#17102b">
-<script>window.ARCUS_VERSAO="2026-12-15 00:57";</script>
+<script>window.ARCUS_VERSAO = "2026-12-15 01:37";</script>
 <script>
 /* ===== boot seguro: independe do app; nunca fica em carregando/preto ===== */
 (function(){
@@ -245,7 +245,7 @@ input, textarea, [contenteditable] { -webkit-user-select:text; user-select:text;
   </button>
 </header>
 
-<main id="app"><div class="girando"></div></main>
+<div id="splash-arcus" style="position:fixed;inset:0;z-index:9999;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:20px;background:linear-gradient(180deg,#2a1454,#17102b)"><div style="font-family:'Playfair Display',serif;font-size:54px;font-weight:800;color:#fff">Arc<span style="background:linear-gradient(90deg,#fde68a,#f9a8d4,#c4b5fd,#7dd3fc);-webkit-background-clip:text;background-clip:text;color:transparent">us</span></div><div class="girando"></div><p style="margin:0;color:#e9e2ff;font-weight:800">Carregando...</p></div><main id="app"><div class="girando"></div></main>
 <script>try{var __h=sessionStorage.getItem("arcus_html");if(__h&&__h.length<300000&&__h.indexOf("carregando-perfil")<0){window.__htmlRestaurado=true;document.getElementById("app").innerHTML=__h;var __t=sessionStorage.getItem("arcus_topo");if(__t!==null)document.getElementById("topo").style.display=__t;var __y=+sessionStorage.getItem("arcus_y")||0;if(__y)window.scrollTo(0,__y);}}catch(e){}</script>
 
 <nav class="nav" id="nav" style="display:none">
@@ -5516,5 +5516,981 @@ telaPerfilAutora = async nick => {
   garantirAtualizar();
 })();
 </script>
+<script>
+/* ===== rodada 13 itens 2026-12-15 ===== */
+(function(){
+  "use strict";
+  const st=document.createElement("style");
+  st.textContent=
+    /* 1: sem barrinha branca de rolagem em lugar nenhum */
+    "html,body,*{scrollbar-width:none !important;-ms-overflow-style:none !important}"
+    +"html{scrollbar-gutter:auto !important}"
+    +"::-webkit-scrollbar{width:0 !important;height:0 !important;display:none !important}"
+    /* 8: icones da barra exatamente no estilo da referencia */
+    +".nav{background:#1d0f3d !important;border-top:1px solid rgba(167,139,250,.25) !important;border-radius:22px 22px 0 0;padding:8px 8px calc(8px + env(safe-area-inset-bottom)) !important}"
+    +".nav button{color:#c4b5fd !important;font-size:11.5px;font-weight:700;gap:3px;padding:6px 0 4px !important;background:transparent !important}"
+    +".nav button svg{width:27px;height:27px}"
+    +".nav button.ativo{color:#f5f3ff !important;font-weight:900}"
+    +".nav button.ativo svg{filter:drop-shadow(0 0 7px rgba(192,132,252,.85))}"
+    /* 7: linha social com 4 itens */
+    +".barra-social .acao-social{flex:1}"
+    /* 5/6: imagem no capitulo */
+    +".img-capitulo-editor{position:absolute;transform:translate(-50%,-50%);border-radius:10px;cursor:grab;touch-action:none;pointer-events:auto;z-index:4;box-shadow:0 8px 20px rgba(0,0,0,.25)}"
+    +".img-capitulo-editor.sel{outline:3px solid #8b5cf6;outline-offset:2px}"
+    +"#img-controles{display:none;align-items:center;gap:10px;margin-top:10px;flex-wrap:wrap}"
+    +"#img-controles input[type=range]{flex:1;min-width:120px;accent-color:#8b5cf6}";
+  document.head.appendChild(st);
+
+  const lerJ13=(k,d)=>{ try{ const v=JSON.parse(localStorage.getItem(k)||"null"); return v==null?d:v; }catch(e){ return d; } };
+  const gravarJ13=(k,v)=>{ try{ localStorage.setItem(k,JSON.stringify(v)); }catch(e){} };
+  let suprimirNav=false, voltandoNav=false;
+  const pilhaNav=[];
+
+  /* ================= 11: seguidores/seguindo canonicos =================
+     Causa raiz do "segue 2 seguindo so 1": a contagem antiga era o tamanho
+     da consulta em seguir/*, e a mesma pessoa tem varios documentos la
+     (seguir/{@atual}, seguir/{uid}, seguir/{@antigo}) todos contendo o uid
+     de quem segue. Somando documentos, 1 pessoa virava 2 ou 3. Alem disso
+     carregarSeguindo fazia uniao com caches/arrays antigos e nunca encolhia,
+     ressuscitando quem ja tinha deixado de seguir. Agora a fonte e uma so:
+     documentos seguir/* resolvidos pra conta (uid) e deduplicados; documento
+     de @ antigo sem perfil atual e fantasma e nao conta. */
+  async function mapaContas13(){
+    const porUid=new Map(), nickParaUid=new Map(), nicksPorUid=new Map();
+    if(!db) return {porUid,nickParaUid,nicksPorUid};
+    try{
+      const snap=await db.collection("perfis").get();
+      snap.forEach(d=>{
+        const p=d.data()||{}; p.usuario=p.usuario||d.id;
+        if(!p.uid) return;
+        nickParaUid.set(d.id,p.uid); nickParaUid.set(p.usuario,p.uid);
+        if(!nicksPorUid.has(p.uid)) nicksPorUid.set(p.uid,new Set());
+        nicksPorUid.get(p.uid).add(d.id); nicksPorUid.get(p.uid).add(p.usuario);
+        if(p.atual!==false){
+          const ant=porUid.get(p.uid);
+          if(!ant||(p.atualizadoEm||0)>(ant.atualizadoEm||0)) porUid.set(p.uid,p);
+        }
+      });
+    }catch(e){}
+    return {porUid,nickParaUid,nicksPorUid};
+  }
+  function pessoaDe13(mapa,uid){
+    const p=mapa.porUid.get(uid);
+    if(p) return {uid,usuario:p.usuario||"",foto:p.foto||"",nome:p.nome||""};
+    return null;
+  }
+  async function seguindoDe13(uidPessoa,mapa){
+    if(!db||!uidPessoa) return [];
+    mapa=mapa||await mapaContas13();
+    const uids=new Set(), extras=[];
+    try{
+      const q=await db.collection("seguir").where("seguidores","array-contains",uidPessoa).get();
+      q.forEach(d=>{
+        const id=d.id;
+        const uid=mapa.porUid.has(id)?id:mapa.nickParaUid.get(id);
+        if(uid&&mapa.porUid.has(uid)){ if(uid!==uidPessoa) uids.add(uid); }
+        else if(!mapa.nickParaUid.has(id) && (typeof LIVROS!=="undefined") && LIVROS.some(l=>l.autora===id)){
+          /* autora do catalogo sem conta (ex.: @arcus): conta como pessoa */
+          extras.push({uid:"",usuario:id,foto:"",nome:""});
+        }
+        /* @ antigo/fantasma sem perfil atual: nao conta */
+      });
+    }catch(e){}
+    const pessoas=[...uids].map(u=>pessoaDe13(mapa,u)).filter(p=>p&&p.usuario);
+    extras.forEach(p=>{ if(!pessoas.some(x=>x.usuario===p.usuario)) pessoas.push(p); });
+    return pessoas;
+  }
+  async function seguidoresDe13(uidPessoa,nick,mapa){
+    if(!db||!uidPessoa) return [];
+    mapa=mapa||await mapaContas13();
+    const ids=new Set([uidPessoa]);
+    if(nick) ids.add(nick);
+    const nicks=mapa.nicksPorUid.get(uidPessoa);
+    if(nicks) nicks.forEach(n=>ids.add(n));
+    const uids=new Set();
+    await Promise.all([...ids].map(async id=>{
+      try{
+        const d=(await db.collection("seguir").doc(id).get()).data()||{};
+        (d.seguidores||[]).forEach(u=>{ if(u&&u!==uidPessoa&&mapa.porUid.has(u)) uids.add(u); });
+      }catch(e){}
+    }));
+    return [...uids].map(u=>pessoaDe13(mapa,u)).filter(p=>p&&p.usuario);
+  }
+  function guardarContagens13(seguidores,seguindoPessoas){
+    if(!usuarioAtual) return;
+    if(Array.isArray(seguidores)){
+      window.__seguidoresCacheN=seguidores.length;
+      gravarJ13("arcus_seguidores_"+usuarioAtual.uid,{n:seguidores.length,uids:seguidores.map(p=>p.uid)});
+      gravarJ13("arcus_seguidores_pessoas_"+usuarioAtual.uid,seguidores);
+    }
+    if(Array.isArray(seguindoPessoas)){
+      seguindo=seguindoPessoas.map(p=>p.usuario);
+      seguindoUids=seguindoPessoas.map(p=>p.uid).filter(Boolean);
+      window.__seguindoCacheN=seguindoPessoas.length;
+      gravarJ13("arcus_seguindo_pessoas_"+usuarioAtual.uid,seguindoPessoas);
+      gravarJ13("arcus_seguindo_"+usuarioAtual.uid,seguindo);
+      try{ localStorage.setItem("arcus_seguindo_qtd_"+usuarioAtual.uid,String(seguindoPessoas.length)); }catch(e){}
+    }
+  }
+  async function contagensMinhas13(){
+    const mapa=await mapaContas13();
+    const [seguidores,seguindoPessoas]=await Promise.all([
+      seguidoresDe13(usuarioAtual.uid,meuUsuario,mapa),
+      seguindoDe13(usuarioAtual.uid,mapa)]);
+    guardarContagens13(seguidores,seguindoPessoas);
+    return {seguidores,seguindoPessoas,mapa};
+  }
+  /* fontes antigas passam a usar a leitura canonica */
+  seguidoresMesclados=async(nick,uid)=>{
+    let uidReal=uid;
+    if(!uidReal&&typeof uidDeNick==="function"){ try{ uidReal=await uidDeNick(nick); }catch(e){} }
+    if(!uidReal) return [];
+    return (await seguidoresDe13(uidReal,nick)).map(p=>p.uid);
+  };
+  carregarSeguindo=async()=>{
+    if(!db||!usuarioAtual) return;
+    const pessoas=await seguindoDe13(usuarioAtual.uid);
+    guardarContagens13(null,pessoas);
+    /* limpa arrays velhos no banco: nada de fantasma ressuscitar depois */
+    db.collection("usuarios").doc(usuarioAtual.uid)
+      .set({seguindo,seguindoUids},{merge:true}).catch(()=>{});
+  };
+  function pintarNumeros13(nSeguidores,nSeguindo){
+    const elSeg=app.querySelector('[onclick="telaListaSeguidores()"] b');
+    const elSeguindo=app.querySelector('[onclick="telaListaSeguindo()"] b');
+    if(elSeg&&nSeguidores!=null) elSeg.textContent=nSeguidores;
+    if(elSeguindo&&nSeguindo!=null) elSeguindo.textContent=nSeguindo;
+  }
+  function guardaNumeros13(nSeguidores,nSeguindo){
+    if(!window.MutationObserver) return ()=>{};
+    let pintando=false;
+    const obs=new MutationObserver(()=>{
+      if(pintando) return; pintando=true;
+      try{ pintarNumeros13(nSeguidores,nSeguindo); }catch(e){}
+      pintando=false;
+    });
+    obs.observe(app,{subtree:true,childList:true,characterData:true});
+    return ()=>obs.disconnect();
+  }
+  const telaPerfil13=telaPerfil;
+  telaPerfil=async()=>{
+    let contagens=null, parar=null;
+    if(db&&usuarioAtual){
+      try{ contagens=await contagensMinhas13(); }catch(e){}
+      if(contagens) parar=guardaNumeros13(contagens.seguidores.length,contagens.seguindoPessoas.length);
+    }
+    try{ await telaPerfil13(); }finally{ if(parar) parar(); }
+    if(contagens&&aba==="perfil")
+      pintarNumeros13(contagens.seguidores.length,contagens.seguindoPessoas.length);
+  };
+  const telaPerfilAutora13=telaPerfilAutora;
+  telaPerfilAutora=async nick=>{
+    let nSeguidores=null,nSeguindo=null,parar=null;
+    if(db){
+      try{
+        const mapa=await mapaContas13();
+        const uidDela=mapa.nickParaUid.get(nick)||"";
+        if(uidDela){
+          const [seguidores,seguindoPessoas]=await Promise.all([
+            seguidoresDe13(uidDela,nick,mapa), seguindoDe13(uidDela,mapa)]);
+          nSeguidores=seguidores.length; nSeguindo=seguindoPessoas.length;
+          if(usuarioAtual&&uidDela===usuarioAtual.uid) guardarContagens13(seguidores,seguindoPessoas);
+        }
+      }catch(e){}
+    }
+    if(nSeguidores!=null&&window.MutationObserver){
+      let pintando=false;
+      const obs=new MutationObserver(()=>{
+        if(pintando) return; pintando=true;
+        try{
+          [...app.querySelectorAll("div div")].forEach(e=>{
+            const t=e.textContent.trim();
+            if((t==="seguidores"||t==="seguindo")&&e.previousElementSibling)
+              e.previousElementSibling.textContent=t==="seguidores"?nSeguidores:nSeguindo;
+          });
+        }catch(err){}
+        pintando=false;
+      });
+      obs.observe(app,{subtree:true,childList:true,characterData:true});
+      parar=()=>obs.disconnect();
+    }
+    try{ await telaPerfilAutora13(nick); }finally{ if(parar) parar(); }
+    if(nSeguidores!=null){
+      [...app.querySelectorAll("div div")].forEach(e=>{
+        const t=e.textContent.trim();
+        if((t==="seguidores"||t==="seguindo")&&e.previousElementSibling)
+          e.previousElementSibling.textContent=t==="seguidores"?nSeguidores:nSeguindo;
+      });
+    }
+  };
+  function desenharLista13(tipo,pessoas){
+    const seguindoSet=new Set(seguindo||[]);
+    const titulo=tipo==="seguindo"?"Seguindo":"Seguidores";
+    const vazio=tipo==="seguindo"?"Você ainda não segue ninguém.":"Ninguém te segue ainda.";
+    mostrar(`<button class="voltar" onclick="irPara('perfil')">← Perfil</button>
+      <h2 style="margin-top:0" data-lista-seguir="${tipo}">${titulo}</h2>
+      <div class="lista">${pessoas.length?pessoas.map(p=>{
+        const segue=seguindoSet.has(p.usuario);
+        const botao=p.usuario===meuUsuario?"":(segue
+          ? `<button class="btn sec" style="padding:9px 16px" onclick="deixarDeSeguirLista('${esc(p.usuario)}',this)">Deixar de seguir</button>`
+          : `<button class="btn" style="padding:9px 16px" onclick="seguirLista('${esc(p.usuario)}',this)">Seguir</button>`);
+        return `<div class="item" data-pessoa="${esc(p.usuario)}">
+          <button style="display:flex;align-items:center;gap:12px;flex:1;min-width:0;background:none;border:none;color:inherit;text-align:left;cursor:pointer;padding:0" onclick="telaPerfilAutora('${esc(p.usuario)}')">
+            ${p.foto?`<img src="${p.foto}" style="width:48px;height:48px;border-radius:50%;object-fit:cover">`:avatarPadrao(48,p.nome||p.usuario)}
+            <div style="flex:1;min-width:0"><h4 style="margin:0">@${esc(p.usuario)}</h4><p style="margin:2px 0 0">${esc(p.nome||"")}</p></div>
+          </button>${botao}</div>`;
+      }).join(""):`<p class="muted">${vazio}</p>`}</div>`);
+    const topo=document.getElementById("topo"); if(topo) topo.style.display="none";
+    const nav=document.getElementById("nav"); if(nav&&dentroDoApp) nav.style.display="";
+    marcarAba("perfil");
+  }
+  async function abrirLista13(tipo){
+    if(typeof telaCarregandoArcus==="function") telaCarregandoArcus();
+    const mapa=await mapaContas13();
+    const pessoas=tipo==="seguindo"
+      ? await seguindoDe13(usuarioAtual.uid,mapa)
+      : await seguidoresDe13(usuarioAtual.uid,meuUsuario,mapa);
+    if(tipo==="seguindo") guardarContagens13(null,pessoas);
+    else guardarContagens13(pessoas,null);
+    desenharLista13(tipo,pessoas);
+  }
+  telaListaSeguindo=()=>abrirLista13("seguindo");
+  telaListaSeguidores=()=>abrirLista13("seguidores");
+  const alternarSeguir13=alternarSeguir;
+  alternarSeguir=async nick=>{
+    /* estado real antes de alternar: cache fantasma nao inverte o clique */
+    if(db&&usuarioAtual){ try{ await carregarSeguindo(); }catch(e){} }
+    await alternarSeguir13(nick);
+    if(db&&usuarioAtual){
+      try{
+        const {seguidores,seguindoPessoas}=await contagensMinhas13();
+        if(aba==="perfil") pintarNumeros13(seguidores.length,seguindoPessoas.length);
+      }catch(e){}
+    }
+  };
+
+  /* ================= 2/7: obra sem balao, genero+capitulos, olho embaixo ================= */
+  const olhoSvg13='<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>';
+  const fmtK13=n=>{ n=Number(n)||0; if(n<1000) return String(n);
+    return (Math.round(n/100)/10).toString().replace(".",",").replace(/,0$/,"")+"k"; };
+  const mostrar13=mostrar;
+  mostrar=html=>{
+    if(typeof html==="string"&&html.includes("detalhe-topo")){
+      html=html.replace(/<div class="estrelas"[^>]*>[\s\S]*?<\/div>/,"");
+      html=html.replace(/<p class="muted"[^>]*>(?:(?!<\/p>)[\s\S])*?id="likes-obra"(?:(?!<\/p>)[\s\S])*?<\/p>/,"");
+      html=html.replace(/<div class="balao-info[^"]*"[^>]*>[\s\S]*?<\/div>/,"");
+      html=html.replace(/<span class="tag">([^<]+)<\/span>/,
+        '<div style="display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap">'
+        +'<span class="tag" style="margin-top:0">$1</span>'
+        +'<span class="muted" id="caps-obra" style="font-size:13px;font-weight:700"></span></div>');
+      if(!html.includes('id="views-obra"')){
+        html=html.replace(/(<span class="acao-social">[\s\S]*?<span class="nota">[\s\S]*?<\/span>\s*<\/span>)/,
+          '$1<span class="acao-social" id="views-wrap">'+olhoSvg13+'<span id="views-obra">...</span></span>');
+      }
+    }
+    mostrar13(html);
+  };
+  const telaLivro13=telaLivro;
+  telaLivro=async id=>{
+    await telaLivro13(id);
+    const l=(typeof LIVROS!=="undefined"?LIVROS:[]).find(x=>x.id===id);
+    if(!l||!app.querySelector(".detalhe-topo")) return;
+    app.querySelectorAll("#balao-info-obra,.detalhe-topo .estrelas").forEach(el=>el.remove());
+    const caps=l.total||l.capitulos||0;
+    const capsEl=document.getElementById("caps-obra");
+    if(capsEl) capsEl.textContent=caps+" "+(caps===1?"capítulo":"capítulos");
+    const barra=app.querySelector(".barra-social");
+    if(barra&&!document.getElementById("views-obra")){
+      const span=document.createElement("span");
+      span.className="acao-social"; span.id="views-wrap";
+      span.innerHTML=olhoSvg13+'<span id="views-obra">...</span>';
+      barra.appendChild(span);
+    }
+    if(db){
+      try{
+        const [rv,rvotos]=await Promise.allSettled([
+          db.collection("visualizacoes").doc(String(id)).get(),
+          social(id).collection("votos").get()]);
+        if(rv.status==="fulfilled"){
+          const el=document.getElementById("views-obra");
+          if(el) el.textContent=fmtK13((rv.value.data()||{}).total||0);
+        }
+        if(rvotos.status==="fulfilled"){
+          let soma=0,qtd=0,curtidas=0;
+          rvotos.value.forEach(d=>{ const v=d.data()||{};
+            if(v.curtiu) curtidas++; if(v.nota){ soma+=v.nota; qtd++; } });
+          l.likes=curtidas; if(qtd) l.nota=soma/qtd;
+          const btnCurtir=document.getElementById("btn-curtir");
+          if(btnCurtir){ const s=btnCurtir.querySelector("span"); if(s) s.textContent=curtidas; }
+          const notaEl=app.querySelector(".barra-social .nota");
+          if(notaEl) notaEl.textContent=Number(l.nota||0).toFixed(1).replace(".",",");
+        }
+      }catch(e){}
+    }
+  };
+
+  /* ================= 9: sem Continuar lendo no Inicio ================= */
+  const telaInicio13=telaInicio;
+  telaInicio=()=>{
+    telaInicio13();
+    [...app.querySelectorAll("button")].forEach(b=>{
+      if(b.textContent.trim().startsWith("Continuar lendo:")) b.remove();
+    });
+  };
+
+  /* ================= 5/6: imagem no capitulo ================= */
+  const regexImagem13=/\[imagem:(data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=\s]+?)(?:\|([^\]]*))?\]/g;
+  function parseImagens13(texto){
+    const imagens=[];
+    const limpo=String(texto||"").replace(regexImagem13,(m,src,params)=>{
+      const img={src:src.replace(/\s+/g,""),largura:70,x:50,y:45,pagina:0};
+      String(params||"").split(";").forEach(par=>{
+        const [k,v]=par.split("=");
+        if(k==="l") img.largura=Math.min(100,Math.max(15,Number(v)||70));
+        if(k==="x") img.x=Math.min(95,Math.max(5,Number(v)||50));
+        if(k==="y") img.y=Math.min(95,Math.max(5,Number(v)||45));
+        if(k==="p") img.pagina=Math.max(0,Number(v)||0);
+      });
+      imagens.push(img);
+      return "\n";
+    }).replace(/\n{3,}/g,"\n\n");
+    return {limpo,imagens};
+  }
+  function marcaImagem13(img){
+    return "[imagem:"+img.src+"|l="+Math.round(img.largura)+";x="+Math.round(img.x)
+      +";y="+Math.round(img.y)+";p="+(img.pagina||0)+"]";
+  }
+  function montarTexto13(limpo,imagens){
+    const base=String(limpo||"").trim();
+    if(!imagens.length) return base;
+    return (base?base+"\n\n":"")+imagens.map(marcaImagem13).join("\n");
+  }
+  /* dividir em paginas sem quebrar a marca da imagem no meio */
+  const dividir13=dividirEmPaginas;
+  dividirEmPaginas=texto=>{
+    const marcas=[];
+    const protegido=String(texto||"").replace(regexImagem13,m=>{
+      marcas.push(m.replace(/\s+/g,""));
+      return "\n\u0001IMG"+(marcas.length-1)+"\u0001\n";
+    });
+    return dividir13(protegido).map(p=>p.replace(/\u0001IMG(\d+)\u0001/g,(m,i)=>marcas[Number(i)]||""));
+  };
+  let imagensPagina13=[], imagemSel13=-1, timerRascunho13=null;
+  function salvarRascunho13(){
+    clearTimeout(timerRascunho13);
+    timerRascunho13=setTimeout(()=>{
+      try{
+        if(db&&obraEditorAtual&&typeof obraRef==="function"){
+          const texto=paginasEditor.map(p=>p.trim()).filter(Boolean).join("\n\n");
+          obraRef(obraEditorAtual).collection("privado")
+            .doc("cap_"+capituloEditorAtual).set({texto}).catch(()=>{});
+        }
+      }catch(e){}
+    },700);
+  }
+  function sincronizarEditor13(){
+    const campo=document.getElementById("pagina-editor");
+    if(!campo) return;
+    imagensPagina13.forEach(img=>img.pagina=paginaEditorAtual);
+    paginasEditor[paginaEditorAtual]=montarTexto13(campo.value,imagensPagina13);
+  }
+  function renderImagensEditor13(){
+    const campo=document.getElementById("pagina-editor");
+    if(!campo) return;
+    let caixa=document.getElementById("caixa-pagina-editor");
+    if(!caixa){
+      caixa=document.createElement("div");
+      caixa.id="caixa-pagina-editor";
+      caixa.style.cssText="position:relative";
+      campo.parentNode.insertBefore(caixa,campo);
+      caixa.appendChild(campo);
+      const overlay=document.createElement("div");
+      overlay.id="overlay-imagens-editor";
+      overlay.style.cssText="position:absolute;inset:0;pointer-events:none;overflow:hidden;border-radius:6px 16px 16px 6px";
+      caixa.appendChild(overlay);
+      const controles=document.createElement("div");
+      controles.id="img-controles";
+      controles.innerHTML='<span style="font-size:13px;font-weight:800">Imagem selecionada</span>'
+        +'<button class="btn sec" style="padding:7px 13px" id="img-menor">−</button>'
+        +'<input type="range" id="img-tamanho" min="15" max="100" value="70">'
+        +'<button class="btn sec" style="padding:7px 13px" id="img-maior">+</button>'
+        +'<button class="btn sec" style="padding:7px 13px;color:#fca5a5" id="img-remover">Remover</button>';
+      caixa.insertAdjacentElement("afterend",controles);
+      controles.querySelector("#img-tamanho").addEventListener("input",e=>{
+        const img=imagensPagina13[imagemSel13]; if(!img) return;
+        img.largura=Number(e.target.value); posicionarImagens13(); sincronizarEditor13(); salvarRascunho13();
+      });
+      controles.querySelector("#img-menor").addEventListener("click",()=>ajustarTamanho13(-8));
+      controles.querySelector("#img-maior").addEventListener("click",()=>ajustarTamanho13(8));
+      controles.querySelector("#img-remover").addEventListener("click",()=>{
+        if(imagemSel13<0) return;
+        imagensPagina13.splice(imagemSel13,1); imagemSel13=-1;
+        sincronizarEditor13(); renderImagensEditor13(); salvarRascunho13();
+        toast("Imagem removida");
+      });
+    }
+    const overlay=document.getElementById("overlay-imagens-editor");
+    overlay.innerHTML="";
+    imagensPagina13.forEach((img,i)=>{
+      const el=document.createElement("img");
+      el.src=img.src; el.alt=""; el.draggable=false;
+      el.className="img-capitulo-editor"+(i===imagemSel13?" sel":"");
+      el.dataset.indice=i;
+      overlay.appendChild(el);
+      ligarArrasto13(el,i,caixa);
+    });
+    posicionarImagens13();
+    const controles=document.getElementById("img-controles");
+    if(controles){
+      controles.style.display=imagemSel13>=0&&imagensPagina13[imagemSel13]?"flex":"none";
+      const slider=controles.querySelector("#img-tamanho");
+      if(slider&&imagensPagina13[imagemSel13]) slider.value=imagensPagina13[imagemSel13].largura;
+    }
+  }
+  function posicionarImagens13(){
+    const overlay=document.getElementById("overlay-imagens-editor");
+    if(!overlay) return;
+    [...overlay.children].forEach((el,i)=>{
+      const img=imagensPagina13[i]; if(!img) return;
+      el.style.left=img.x+"%"; el.style.top=img.y+"%"; el.style.width=img.largura+"%";
+      el.classList.toggle("sel",i===imagemSel13);
+    });
+  }
+  function ajustarTamanho13(d){
+    const img=imagensPagina13[imagemSel13]; if(!img) return;
+    img.largura=Math.min(100,Math.max(15,img.largura+d));
+    posicionarImagens13(); renderImagensEditor13(); sincronizarEditor13(); salvarRascunho13();
+  }
+  function ligarArrasto13(el,i,caixa){
+    const ponteiros=new Map();
+    let distInicial=0,larguraInicial=0;
+    el.addEventListener("pointerdown",e=>{
+      e.preventDefault(); e.stopPropagation();
+      imagemSel13=i; posicionarImagens13();
+      const controles=document.getElementById("img-controles");
+      if(controles){ controles.style.display="flex";
+        const slider=controles.querySelector("#img-tamanho");
+        if(slider) slider.value=imagensPagina13[i].largura; }
+      ponteiros.set(e.pointerId,{x:e.clientX,y:e.clientY});
+      try{ el.setPointerCapture(e.pointerId); }catch(err){}
+      if(ponteiros.size===2){
+        const [a,b]=[...ponteiros.values()];
+        distInicial=Math.hypot(a.x-b.x,a.y-b.y);
+        larguraInicial=imagensPagina13[i].largura;
+      }
+    });
+    el.addEventListener("pointermove",e=>{
+      if(!ponteiros.has(e.pointerId)) return;
+      e.preventDefault();
+      ponteiros.set(e.pointerId,{x:e.clientX,y:e.clientY});
+      const img=imagensPagina13[i]; if(!img) return;
+      if(ponteiros.size===2&&distInicial>0){
+        const [a,b]=[...ponteiros.values()];
+        const dist=Math.hypot(a.x-b.x,a.y-b.y);
+        img.largura=Math.min(100,Math.max(15,larguraInicial*dist/distInicial));
+      }else if(ponteiros.size===1){
+        const r=caixa.getBoundingClientRect();
+        img.x=Math.min(95,Math.max(5,(e.clientX-r.left)/r.width*100));
+        img.y=Math.min(95,Math.max(5,(e.clientY-r.top)/r.height*100));
+      }
+      posicionarImagens13();
+      const slider=document.querySelector("#img-tamanho");
+      if(slider) slider.value=img.largura;
+    });
+    const soltar=e=>{
+      if(!ponteiros.has(e.pointerId)) return;
+      ponteiros.delete(e.pointerId);
+      sincronizarEditor13(); salvarRascunho13();
+    };
+    el.addEventListener("pointerup",soltar);
+    el.addEventListener("pointercancel",soltar);
+  }
+  const desenharEditor13=desenharEditorPaginado;
+  desenharEditorPaginado=()=>{
+    desenharEditor13();
+    const campo=document.getElementById("pagina-editor");
+    if(!campo) return;
+    const {limpo,imagens}=parseImagens13(paginasEditor[paginaEditorAtual]||"");
+    imagensPagina13=imagens; imagemSel13=-1;
+    campo.value=limpo.replace(/^\n+/,"");
+    renderImagensEditor13();
+  };
+  const digitar13=digitarPagina;
+  digitarPagina=campo=>{
+    const idx=paginaEditorAtual, imgs=imagensPagina13;
+    digitar13(campo);
+    /* se encheu e nasceu pagina nova, as imagens ficam na pagina delas */
+    if(paginaEditorAtual!==idx){
+      const {limpo}=parseImagens13(paginasEditor[idx]||"");
+      paginasEditor[idx]=montarTexto13(limpo,imgs);
+    }else{
+      sincronizarEditor13();
+    }
+    salvarRascunho13();
+  };
+  const mudarPagina13=mudarPaginaNova;
+  mudarPaginaNova=d=>{
+    const idx=paginaEditorAtual, imgs=imagensPagina13;
+    sincronizarEditor13();
+    mudarPagina13(d);
+    const {limpo}=parseImagens13(paginasEditor[idx]||"");
+    paginasEditor[idx]=montarTexto13(limpo,imgs);
+  };
+  const formatar13=formatarPagina;
+  formatarPagina=tipo=>{ formatar13(tipo); sincronizarEditor13(); salvarRascunho13(); };
+  const salvarCapitulo13=salvarCapituloPaginado;
+  salvarCapituloPaginado=async()=>{
+    const campo=document.getElementById("pagina-editor");
+    if(campo){
+      sincronizarEditor13();
+      campo.value=paginasEditor[paginaEditorAtual]||"";
+    }
+    try{ await salvarCapitulo13(); }
+    finally{
+      const c2=document.getElementById("pagina-editor");
+      if(c2){ const {limpo}=parseImagens13(paginasEditor[paginaEditorAtual]||""); c2.value=limpo; }
+    }
+  };
+  inserirImagemPagina=input=>{
+    const arq=input.files&&input.files[0]; if(!arq) return;
+    const img=new Image();
+    img.onload=()=>{
+      const escala=Math.min(1,900/img.width);
+      const cv=document.createElement("canvas");
+      cv.width=Math.round(img.width*escala); cv.height=Math.round(img.height*escala);
+      cv.getContext("2d").drawImage(img,0,0,cv.width,cv.height);
+      imagensPagina13.push({src:cv.toDataURL("image/jpeg",0.82),largura:70,x:50,y:45,pagina:paginaEditorAtual});
+      imagemSel13=imagensPagina13.length-1;
+      sincronizarEditor13(); renderImagensEditor13(); salvarRascunho13();
+      toast("Imagem inserida — arraste pra mover, pinça ou barra pra tamanho");
+    };
+    img.onerror=()=>toast("Não consegui abrir essa imagem");
+    img.src=URL.createObjectURL(arq);
+    input.value="";
+  };
+  /* leitura: imagem de verdade, no tamanho/posicao salvos; marca antiga tambem */
+  const paginasCapitulo13=paginasDoCapitulo;
+  paginasDoCapitulo=(l,cap)=>{
+    if(!l.nuvem) return paginasCapitulo13(l,cap);
+    const {limpo,imagens}=parseImagens13(l.textos[cap]||"Capítulo indisponível.");
+    const partes=limpo.split(/\n+/).filter(Boolean).map(p=>esc(p));
+    const pags=[]; let atual=[],n=0;
+    partes.forEach(p=>{
+      if(n+p.length>900&&atual.length){ pags.push({texto:atual}); atual=[]; n=0; }
+      atual.push(p); n+=p.length;
+    });
+    pags.push({texto:atual});
+    imagens.forEach(img=>{
+      const idx=Math.min(pags.length-1,img.pagina||0);
+      pags[idx].texto.push('<img src="'+img.src+'" alt="" style="position:absolute;left:'+img.x
+        +'%;top:'+img.y+'%;width:'+img.largura+'%;transform:translate(-50%,-50%);'
+        +'border-radius:10px;z-index:2;box-shadow:0 8px 20px rgba(0,0,0,.25)">');
+    });
+    pags[0].titulo="Capítulo "+cap;
+    return pags;
+  };
+
+  /* ================= 8: icones exatamente como a referencia ================= */
+  (function icones13(){
+    const svg=(inner)=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+inner+'</svg>';
+    const estrela=(cx,cy,r)=>{ let pts="";
+      for(let i=0;i<10;i++){ const ang=-Math.PI/2+i*Math.PI/5, rad=i%2?r*0.45:r;
+        pts+=(cx+rad*Math.cos(ang)).toFixed(2)+","+(cy+rad*Math.sin(ang)).toFixed(2)+" "; }
+      return '<polygon points="'+pts.trim()+'"/>'; };
+    const icones={
+      inicio:svg('<path d="M3.5 11.2 12 3.8l8.5 7.4"/><path d="M5.8 9.4V20h4.4v-5.2h3.6V20h4.4V9.4"/><path d="M16.8 6.2V4h2v3.6"/>'),
+      gratis:svg('<path d="M12 6.2C9.8 4.6 6.6 4.3 3.8 5.2v13.6c2.8-.9 6-.6 8.2 1 2.2-1.6 5.4-1.9 8.2-1V5.2c-2.8-.9-6-.6-8.2 1Z"/><path d="M12 6.2v13.6"/>'),
+      estante:svg('<path d="M3.2 19.6 7.6 6.4l2.7 1-4.4 13.2Z"/><path d="M5.4 9.4l2.7 1M4.2 17.4l2.7 1"/><path d="m8.6 19.8 3.6-14 2.9.8-3.6 14Z"/><path d="m10.9 8.6 2.9.8M9.5 17.6l2.9.8"/><path d="m14.2 19.8 2.6-13.2 3 .6-2.6 13.2Z"/><path d="m15.9 9.8 3 .6M14.9 17.6l3 .6"/>'),
+      estudio:svg('<path d="M19.6 4.2c-5.8.4-11.6 5.2-13.9 12.4l-1.5 4 3.6-1.9C14.6 15.9 19.2 10.2 19.6 4.2Z"/><path d="M4.2 20.6C7.8 14.8 12.6 9.6 18.8 5.4"/><path d="M9.5 14.5l2.2.4M12 11.2l2.1.2M14.6 8l1.9-.1"/>'
+        +estrela(5.2,5.2,1.7)+estrela(18.6,18.4,2.3)),
+      perfil:svg('<circle cx="12" cy="12" r="8.8"/><circle cx="12" cy="9.6" r="3"/><path d="M6.2 18.6c1.2-3 3.2-4.4 5.8-4.4s4.6 1.4 5.8 4.4"/>')
+    };
+    document.querySelectorAll("#nav button").forEach(btn=>{
+      const abaBtn=btn.dataset.aba;
+      if(!icones[abaBtn]) return;
+      const badge=btn.querySelector(".badge-notif-nav");
+      const rotulo=btn.querySelector("span:not(.badge-notif)");
+      btn.innerHTML=icones[abaBtn]+"<span>"+(rotulo?rotulo.textContent:abaBtn)+"</span>";
+      if(badge) btn.appendChild(badge);
+    });
+  })();
+
+  /* ================= 10: bolinha tambem no Estudio da barra ================= */
+  (function badge13(){
+    const btn=document.querySelector('#nav button[data-aba="estudio"]');
+    if(!btn) return;
+    let b=btn.querySelector(".badge-notif-nav");
+    if(!b){
+      b=document.createElement("span");
+      b.className="badge-notif badge-notif-nav";
+      b.style.display="none";
+      btn.appendChild(b);
+    }
+    const pintar=()=>{
+      const n=Number(String(b.textContent).replace(/\D/g,""))||0;
+      const quer=n>0?"inline-flex":"none";
+      if(b.style.display!==quer) b.style.display=quer;
+    };
+    if(window.MutationObserver){
+      new MutationObserver(pintar).observe(b,{childList:true,characterData:true,attributes:true,attributeFilter:["style"]});
+    }
+    pintar();
+  })();
+
+  /* ================= 12/13: Atualizar atualiza tudo ================= */
+  async function atualizarTudo13(){
+    if(!db||!usuarioAtual) return;
+    try{ Object.keys(fotosPerfis).forEach(k=>delete fotosPerfis[k]); }catch(e){}
+    try{ pendenteRestauracao=null; navegouManual=true; }catch(e){}
+    await Promise.allSettled([
+      carregarPerfil(usuarioAtual),
+      contagensMinhas13()
+    ]);
+    try{ document.dispatchEvent(new Event("visibilitychange")); }catch(e){}
+    const y=window.scrollY;
+    suprimirNav=true;
+    try{
+      const t=(typeof telaAtual!=="undefined"&&telaAtual)?telaAtual:{tipo:"aba",aba};
+      if(t.tipo==="livro"&&LIVROS.some(l=>l.id==t.id)) await telaLivro(Number(t.id));
+      else if(t.tipo==="perfilAutora"&&t.nick) await telaPerfilAutora(t.nick);
+      else if(t.tipo==="obra"&&OBRAS.some(o=>String(o.id)===String(t.id))) await telaObra(t.id);
+      else if(t.tipo==="comentarios") await telaComentarios(Number(t.id));
+      else if(t.tipo==="funcao"&&typeof window[t.nome]==="function") await window[t.nome](...(t.args||[]));
+      else if(t.tipo==="aba") irPara(aba);
+      /* leitor/editor: nao re-renderiza pra nao perder pagina nem texto */
+      if(typeof livroAberto!=="undefined"&&livroAberto&&document.getElementById("comentarios-reais"))
+        await carregarComentariosLivro(livroAberto);
+    }catch(e){}
+    suprimirNav=false;
+    window.scrollTo(0,y);
+    if(typeof window.__garantirAtualizarArcus==="function") window.__garantirAtualizarArcus();
+  }
+  atualizarAplicativoArcus=async btn=>{
+    if(btn&&btn.disabled) return;
+    if(btn){ btn.disabled=true; btn.innerHTML='<span class="girando-btn"></span>Atualizando...'; }
+    try{
+      if("serviceWorker" in navigator){
+        const reg=await navigator.serviceWorker.getRegistration().catch(()=>null);
+        if(reg) await reg.update().catch(()=>{});
+      }
+      let nova=null, conferiu=false;
+      try{
+        const r=await fetch("index.html?check="+Date.now(),{cache:"no-store"});
+        if(r.ok){
+          const txt=await r.text();
+          const m=txt.match(/ARCUS_VERSAO\s*=\s*"([^"]+)"/);
+          nova=m?m[1]:null; conferiu=true;
+        }
+      }catch(e){}
+      if(conferiu&&nova&&nova!==window.ARCUS_VERSAO){
+        try{ sessionStorage.setItem("arcus_atualizou","1"); }catch(e){}
+        toast("Atualizado");
+        setTimeout(()=>location.replace(location.pathname+"?v="+Date.now()),450);
+        return;
+      }
+      await atualizarTudo13();
+      toast(conferiu?"Já está na versão mais nova":"Não consegui conferir a versão agora");
+    }catch(e){
+      toast("Não consegui atualizar agora");
+    }
+    if(btn&&document.contains(btn)){ btn.disabled=false; btn.textContent="Atualizar"; }
+    if(typeof window.__garantirAtualizarArcus==="function") window.__garantirAtualizarArcus();
+    const b2=document.getElementById("btn-atualizar-app");
+    if(b2){ b2.disabled=false; b2.textContent="Atualizar"; }
+  };
+  try{
+    if(sessionStorage.getItem("arcus_atualizou")==="1"){
+      sessionStorage.removeItem("arcus_atualizou");
+      setTimeout(()=>toast("Atualizado"),900);
+    }
+  }catch(e){}
+
+  /* ================= 3: abre no Inicio, splash bonito ================= */
+  function tirarSplash13(){
+    const s=document.getElementById("splash-arcus");
+    if(s) s.remove();
+  }
+  const telaLogin13=telaLogin;
+  telaLogin=(...args)=>{ tirarSplash13(); return telaLogin13(...args); };
+  const entrarApp13=entrarApp;
+  entrarApp=()=>{
+    if(/^#obra=\d+/.test(location.hash)){ tirarSplash13(); return entrarApp13(); }
+    dentroDoApp=true;
+    try{
+      pendenteRestauracao=null; navegouManual=true;
+      telaAtual={tipo:"aba",aba:"inicio",y:0}; salvarTela();
+      sessionStorage.removeItem("arcus_livro");
+    }catch(e){}
+    const nav=document.getElementById("nav"); if(nav) nav.style.display="";
+    pilhaNav.length=0;
+    pilhaNav.push({nome:"aba:inicio",args:["inicio"],chave:"aba:inicio"});
+    try{ history.replaceState({arcusNav:1},""); }catch(e){}
+    suprimirNav=true;
+    try{ irPara("inicio"); }finally{ suprimirNav=false; }
+    tirarSplash13();
+    try{ document.dispatchEvent(new Event("visibilitychange")); }catch(e){}
+  };
+  setTimeout(()=>{ if(dentroDoApp) tirarSplash13(); },6000);
+
+  /* ================= 4: voltar do celular navega dentro do app ================= */
+  function registrarNav13(nome,args){
+    if(suprimirNav||voltandoNav||!dentroDoApp) return;
+    const chave=nome+JSON.stringify(args);
+    if(pilhaNav.length&&pilhaNav[pilhaNav.length-1].chave===chave) return;
+    pilhaNav.push({nome,args,chave});
+    try{ history.pushState({arcusNav:pilhaNav.length},""); }catch(e){}
+  }
+  async function renderEntrada13(entrada){
+    voltandoNav=true; suprimirNav=true;
+    try{
+      if(entrada.nome.startsWith("aba:")) irPara(entrada.args[0]);
+      else if(typeof window[entrada.nome]==="function") await window[entrada.nome](...entrada.args);
+    }catch(e){}
+    voltandoNav=false; suprimirNav=false;
+  }
+  async function voltarInterno13(){
+    if(pilhaNav.length<=1) return false;
+    pilhaNav.pop();
+    await renderEntrada13(pilhaNav[pilhaNav.length-1]);
+    return true;
+  }
+  window.addEventListener("popstate",()=>{
+    if(!dentroDoApp) return;
+    if(pilhaNav.length>1){
+      pilhaNav.pop();
+      renderEntrada13(pilhaNav[pilhaNav.length-1]);
+    }
+    /* pilha com 1 (Inicio): nao empurra estado novo; o proximo voltar fecha */
+  });
+  document.addEventListener("click",e=>{
+    const btn=e.target&&e.target.closest?e.target.closest(".voltar"):null;
+    if(!btn||!dentroDoApp||pilhaNav.length<=1) return;
+    e.preventDefault(); e.stopPropagation();
+    /* consome a entrada do historico do navegador junto */
+    try{ history.back(); }catch(err){ voltarInterno13(); }
+  },true);
+  const irPara13=irPara;
+  irPara=nome=>{
+    const pushOriginal=history.pushState;
+    try{ history.pushState=function(){}; }catch(e){}
+    suprimirNav=true;
+    try{ irPara13(nome); }finally{
+      suprimirNav=false;
+      try{ history.pushState=pushOriginal; }catch(e){}
+    }
+    registrarNav13("aba:"+nome,[nome]);
+  };
+  ["telaLivro","telaPerfilAutora","telaLeitor","telaObra","telaEditorCapitulo",
+   "telaComentarios","telaBusca","telaAssinar","telaGestao","telaEditarPerfil",
+   "telaNovaObra","telaNotificacoes","telaListaSeguindo","telaListaSeguidores",
+   "telaPagamentosEstudio","verTudoObras","telaDenuncia","telaPersonagens",
+   "telaFichaPersonagem","telaSecaoObra","telaPersonagensObra","verTudoEstudio",
+   "telaNotificacoesObra"].forEach(nome=>{
+    const antes=window[nome];
+    if(typeof antes!=="function") return;
+    window[nome]=async(...args)=>{
+      registrarNav13(nome,args);
+      return antes(...args);
+    };
+  });
+  /* ================= 15: fileira de generos rola pro lado =================
+     Causa: a fileira tinha pan-x, mas os chips sao botoes e a regra global
+     de botoes forcava touch-action:pan-y neles; o gesto comeca no chip. */
+  const stGeneros=document.createElement("style");
+  stGeneros.textContent=
+    ".generos{overflow-x:auto !important;max-width:100%;touch-action:pan-x pan-y !important;"
+    +"-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain;scrollbar-width:none}"
+    +".generos .chip{flex:0 0 auto !important;touch-action:pan-x pan-y !important}";
+  document.head.appendChild(stGeneros);
+
+  /* ================= 14: paginas lidas/progresso nunca somem =================
+     Causas: salvarLocal gravava estado/progresso a partir dos LIVROS do
+     momento (catalogo vazio ou recem-remontado = mapa vazio por cima da
+     nuvem, a cada clique); carregarPerfil zerava l.lidas pelo estado;
+     posicao de leitura so vivia na nuvem com debounce. Agora fonte unica
+     canonica: uniao pelo maior valor (cache + livros + nuvem), gravada no
+     cache na hora e na nuvem sem nunca encolher. */
+  let mapaLidas14={}, posicoes14={}, timerNuvem14=null, uidProgresso14=null;
+  function mesclarLidas14(fonte){
+    if(!fonte||typeof fonte!=="object") return;
+    for(const id in fonte){
+      const n=Number(fonte[id])||0;
+      if(n>(mapaLidas14[id]||0)) mapaLidas14[id]=n;
+    }
+  }
+  function mesclarPosicoes14(fonte){
+    if(!fonte||typeof fonte!=="object") return;
+    for(const id in fonte){
+      if(id==="_ultimo"){ if(fonte[id]) posicoes14._ultimo=fonte[id]; continue; }
+      const p=fonte[id];
+      if(Array.isArray(p)&&p.length>=2){
+        const atual=posicoes14[id];
+        if(!atual||p[0]>atual[0]||(p[0]===atual[0]&&p[1]>=atual[1])) posicoes14[id]=[p[0],p[1]];
+      }
+    }
+  }
+  function recolherProgresso14(){
+    if(typeof LIVROS!=="undefined") LIVROS.forEach(l=>{
+      if((l.lidas||0)>(mapaLidas14[l.id]||0)) mapaLidas14[l.id]=l.lidas;
+    });
+    if(typeof progresso!=="undefined"&&progresso) mesclarPosicoes14(progresso);
+  }
+  function aplicarProgresso14(){
+    if(typeof LIVROS!=="undefined") LIVROS.forEach(l=>{
+      const n=mapaLidas14[l.id]||mapaLidas14[String(l.id)]||0;
+      if(n>(l.lidas||0)) l.lidas=n;
+    });
+    if(typeof progresso!=="undefined"){
+      for(const id in posicoes14) progresso[id]=posicoes14[id];
+    }
+    const total=Object.values(mapaLidas14).reduce((s,n)=>s+(Number(n)||0),0);
+    if(total>(window.__paginasLidasCacheN||0)) window.__paginasLidasCacheN=total;
+    return total;
+  }
+  function guardarProgressoLocal14(){
+    if(!usuarioAtual) return;
+    recolherProgresso14(); aplicarProgresso14();
+    try{
+      localStorage.setItem("arcus_lidas_"+usuarioAtual.uid,JSON.stringify(mapaLidas14));
+      localStorage.setItem("arcus_posicoes_"+usuarioAtual.uid,JSON.stringify(posicoes14));
+      const d=lerJ13("arcus_"+usuarioAtual.uid,{})||{};
+      const legado=d.lidas||{};
+      for(const id in mapaLidas14) legado[id]=Math.max(legado[id]||0,mapaLidas14[id]);
+      d.lidas=legado;
+      localStorage.setItem("arcus_"+usuarioAtual.uid,JSON.stringify(d));
+    }catch(e){}
+  }
+  function carregarProgressoLocal14(){
+    if(!usuarioAtual) return;
+    if(uidProgresso14!==usuarioAtual.uid){ mapaLidas14={}; posicoes14={}; uidProgresso14=usuarioAtual.uid; }
+    mesclarLidas14(lerJ13("arcus_lidas_"+usuarioAtual.uid,{}));
+    const d=lerJ13("arcus_"+usuarioAtual.uid,{});
+    if(d) mesclarLidas14(d.lidas);
+    mesclarPosicoes14(lerJ13("arcus_posicoes_"+usuarioAtual.uid,{}));
+    recolherProgresso14(); aplicarProgresso14();
+  }
+  function enviarProgressoNuvem14(agora){
+    if(!db||!usuarioAtual) return;
+    guardarProgressoLocal14();
+    const enviar=()=>{
+      if(!db||!usuarioAtual) return;
+      db.collection("usuarios").doc(usuarioAtual.uid).set({
+        progresso:mapaLidas14,
+        estado:{estanteIds:typeof estanteIds!=="undefined"?estanteIds:[],
+          fonteApp:typeof fonteApp!=="undefined"?fonteApp:"Nunito",
+          claro:document.body.classList.contains("claro"),
+          progresso:posicoes14,lidas:mapaLidas14}
+      },{merge:true}).catch(()=>{});
+    };
+    if(agora){ clearTimeout(timerNuvem14); enviar(); return; }
+    clearTimeout(timerNuvem14);
+    timerNuvem14=setTimeout(enviar,900); /* depois dos envios antigos: uniao vence */
+  }
+  const salvarLocal14=salvarLocal;
+  salvarLocal=()=>{
+    guardarProgressoLocal14();
+    salvarLocal14();
+    enviarProgressoNuvem14(false);
+  };
+  const carregarLocal14=carregarLocal;
+  carregarLocal=uid=>{
+    carregarLocal14(uid);
+    if(usuarioAtual&&usuarioAtual.uid===uid) carregarProgressoLocal14();
+    else{
+      mesclarLidas14(lerJ13("arcus_lidas_"+uid,{}));
+      mesclarPosicoes14(lerJ13("arcus_posicoes_"+uid,{}));
+      aplicarProgresso14();
+    }
+  };
+  const carregarObras14=carregarObras;
+  carregarObras=async()=>{ await carregarObras14(); carregarProgressoLocal14(); };
+  const carregarPerfil14=carregarPerfil;
+  carregarPerfil=async u=>{
+    const uidAntes=usuarioAtual?usuarioAtual.uid:null;
+    if(uidAntes===u.uid) carregarProgressoLocal14();
+    else{
+      mesclarLidas14(lerJ13("arcus_lidas_"+u.uid,{}));
+      mesclarPosicoes14(lerJ13("arcus_posicoes_"+u.uid,{}));
+    }
+    const snapshotLidas={...mapaLidas14}, snapshotPos={...posicoes14};
+    let resetJaFeito=false;
+    try{ resetJaFeito=!!localStorage.getItem("arcus_reset_paginas_v1_"+u.uid); }catch(e){}
+    await carregarPerfil14(u);
+    /* migracao antiga nao zera de novo quem ja passou por ela */
+    if(resetJaFeito){ mesclarLidas14(snapshotLidas); mesclarPosicoes14(snapshotPos); }
+    if(db){
+      try{
+        const d=(await db.collection("usuarios").doc(u.uid).get()).data()||{};
+        if(d.resetPaginasV1||resetJaFeito){
+          mesclarLidas14(d.progresso);
+          if(d.estado){ mesclarLidas14(d.estado.lidas); mesclarPosicoes14(d.estado.progresso); }
+        }
+      }catch(e){}
+    }
+    uidProgresso14=u.uid;
+    recolherProgresso14(); aplicarProgresso14();
+    guardarProgressoLocal14();
+    enviarProgressoNuvem14(false);
+  };
+  const virarPagina14=virarPagina;
+  virarPagina=dir=>{
+    virarPagina14(dir);
+    guardarProgressoLocal14();
+    enviarProgressoNuvem14(false);
+  };
+  const desenharPagina14=desenharPagina;
+  desenharPagina=()=>{
+    desenharPagina14();
+    if(typeof livroAtual!=="undefined"&&livroAtual&&document.getElementById("pagina-livro")){
+      posicoes14[livroAtual.id]=[capituloAtual,paginaAtual];
+      posicoes14._ultimo=livroAtual.id;
+      guardarProgressoLocal14();
+    }
+  };
+  const telaEstante14=telaEstante;
+  telaEstante=()=>{ carregarProgressoLocal14(); telaEstante14(); aplicarProgresso14(); };
+  document.addEventListener("visibilitychange",()=>{
+    if(document.visibilityState==="hidden") enviarProgressoNuvem14(true);
+  });
+  window.addEventListener("pagehide",()=>enviarProgressoNuvem14(true));
+  if(window.MutationObserver){
+    let pintando14=false;
+    new MutationObserver(()=>{
+      if(pintando14) return;
+      const total=aplicarProgresso14();
+      if(!total) return;
+      pintando14=true;
+      app.querySelectorAll(".stat").forEach(st=>{
+        const rot=st.querySelector("small"),val=st.querySelector("b");
+        if(rot&&val&&rot.textContent.trim()==="páginas lidas"
+          &&(Number(val.textContent.replace(/\D/g,""))||0)<total) val.textContent=total;
+      });
+      pintando14=false;
+    }).observe(app,{subtree:true,childList:true,characterData:true});
+  }
+
+  /* ================= 16: pesquisa reseta ao sair =================
+     Texto, filtros e resultados nao ficam guardados: ao voltar pra lupa,
+     a pesquisa abre limpa. So nao reseta ao redesenhar a propria tela de
+     pesquisa (abrir/fechar filtros), quando o campo ainda esta na tela. */
+  function resetarBusca16(){
+    buscaTexto=""; filtrosAbertos=false;
+    filtroGenero="Todos"; filtroData="recentes";
+    filtroStatus="todos"; filtroArea="todas";
+    try{ clearTimeout(buscaPessoasTimer); }catch(e){}
+    try{
+      sessionStorage.removeItem("arcus_busca");
+      sessionStorage.removeItem("arcus_busca_y");
+    }catch(e){}
+  }
+  const telaBusca16=telaBusca;
+  telaBusca=()=>{
+    if(!document.getElementById("campo-busca")) resetarBusca16();
+    telaBusca16();
+  };
+
+})();
+</script>
+
 </body>
 </html>
