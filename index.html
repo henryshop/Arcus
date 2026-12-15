@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#17102b">
-<script>window.ARCUS_VERSAO = "2026-12-15 09:55";</script>
+<script>window.ARCUS_VERSAO = "2026-12-15 10:15";</script>
 <script>
 /* ===== boot seguro: independe do app; nunca fica em carregando/preto ===== */
 (function(){
@@ -4571,6 +4571,8 @@ telaPerfilAutora = async nick => {
     carregarMapaLocal();
     const alvos = {"páginas lidas": totalPaginas(), "livros lidos": totalLivrosLidos()};
     app.querySelectorAll(".stat").forEach(st=>{
+      const caixaStats = st.closest ? st.closest(".stats") : null;
+      if(caixaStats && /ganhos do mês/.test(caixaStats.textContent)) return; /* Estudio: nao e numero da leitora */
       const rotulo = st.querySelector("small"), valor = st.querySelector("b");
       if(!rotulo || !valor) return;
       const alvo = alvos[rotulo.textContent.trim()];
@@ -4587,6 +4589,8 @@ telaPerfilAutora = async nick => {
       if(!pag && !liv) return;
       pintandoStats=true; obsStats.disconnect();
       app.querySelectorAll(".stat").forEach(st=>{
+        const caixaStats = st.closest ? st.closest(".stats") : null;
+        if(caixaStats && /ganhos do mês/.test(caixaStats.textContent)) return;
         const rotulo = st.querySelector("small"), valor = st.querySelector("b");
         if(!rotulo || !valor) return;
         const alvo = rotulo.textContent.trim() === "páginas lidas" ? pag
@@ -6622,6 +6626,8 @@ telaPerfilAutora = async nick => {
       if(!total) return;
       pintando14=true; obsProg14.disconnect();
       app.querySelectorAll(".stat").forEach(st=>{
+        const caixaStats=st.closest?st.closest(".stats"):null;
+        if(caixaStats&&/ganhos do mês/.test(caixaStats.textContent)) return;
         const rot=st.querySelector("small"),val=st.querySelector("b");
         if(rot&&val&&rot.textContent.trim()==="páginas lidas"
           &&(Number(val.textContent.replace(/\D/g,""))||0)<total) val.textContent=total;
@@ -8062,11 +8068,20 @@ telaPerfilAutora = async nick => {
     var mapa=lerJ("arcus_lidas_"+uid,{});
     var paginas=posicoesVazias(uid)&&limpezaAtivaUid===uid?0
       :Object.values(mapa||{}).reduce(function(s,n){return s+(Number(n)||0);},0);
+    /* dono unico do numero: canonico = maior entre soma local e cache que
+       os observadores antigos usam; assim ninguem escreve menor e o outro
+       sobe de volta em loop (congelava Estudio/Perfil) */
+    if(!(posicoesVazias(uid)&&limpezaAtivaUid===uid)){
+      paginas=Math.max(paginas,window.__paginasLidasCacheN||0);
+      window.__paginasLidasCacheN=paginas;
+    }
     var ids=(typeof estanteIds!=="undefined"?estanteIds:[])||[];
     var removidos=new Set((lerJ("arcus_estante_removidos_"+uid,[])||[]).map(String));
     var naEstante=[...new Set(ids.map(String))].filter(function(id){return !removidos.has(id);}).length;
     if(limpezaAtivaUid===uid&&posicoesVazias(uid)) naEstante=0;
     appEl.querySelectorAll(".stat").forEach(function(st){
+      var caixaStats=st.closest?st.closest(".stats"):null;
+      if(caixaStats&&/ganhos do mês/.test(caixaStats.textContent)) return;
       var rot=st.querySelector("small"),val=st.querySelector("b");
       if(!rot||!val) return;
       var t=rot.textContent.trim();
@@ -9080,7 +9095,7 @@ window.__arcusLimitePuro=(function(){
          +'<button class="btn" style="padding:11px 16px" onclick="copiarLinkConvite(\'link-convite-limite\')">Copiar</button></div>'
          +'<p style="margin:8px 2px 0;font-size:12.5px;line-height:1.45;color:#d8ccff">O conto é liberado quando a pessoa criar a conta pelo seu link.</p>'
          +'</div>')
-      +'<p style="margin:18px 2px 0;font-size:14px;line-height:1.5;color:#e9e2ff"><b>Volte amanhã</b> — seu limite renova depois da meia-noite.</p>'
+      +'<p style="margin:18px 2px 0;font-size:14px;line-height:1.5;color:#e9e2ff"><b>Volte amanhã</b> — seu limite renova todo dia.</p>'
       +'</div>';
     fundo.addEventListener("click",function(e){ if(e.target===fundo) fecharModalLimite(); });
     document.body.appendChild(fundo);
@@ -9156,7 +9171,7 @@ window.__arcusLimitePuro=(function(){
     return '<div class="item" id="secao-limite-diario" style="flex-direction:column;align-items:stretch;gap:10px">'
       +'<div><h4>Limite diário</h4><p id="limite-diario-valor">'
       +(premium?"Premium: leitura sem limite."
-        :"Contos grátis hoje: <b>"+lidos+" de "+total+"</b> · renova depois da meia-noite.")
+        :"Contos grátis hoje: <b>"+lidos+" de "+total+"</b> · renova todo dia.")
       +'</p></div>'
       +'<p style="margin:0;font-size:14px">Convites confirmados hoje: '
       +'<b id="convites-confirmados" style="color:'+(convites>=1?"#4ade80":"#f87171")+'">'+convites+'/1</b>'
@@ -9275,6 +9290,198 @@ window.__arcusLimitePuro=(function(){
   window.__arcusLimiteTeste={carregarLimite:carregarLimite,
     mostrarBalaoLimite:mostrarBalaoLimite,linkConvite:linkConvite,
     confirmarIndicacao:confirmarIndicacao};
+})();
+</script>
+
+
+<script>
+/* ===== rodada 2026-12-15 10:15: Estudio sem congelar, sem tela roxa,
+   frase do limite, secao Limite nascendo junto, espacamento ===== */
+(function(){
+  "use strict";
+  var appEl=document.getElementById("app");
+  function uidAtual(){ try{ return (typeof usuarioAtual!=="undefined"&&usuarioAtual&&usuarioAtual.uid)||""; }catch(e){ return ""; } }
+  function lerJ(k,d){ try{ var v=JSON.parse(localStorage.getItem(k)||"null"); return v==null?d:v; }catch(e){ return d; } }
+  function escHtml(s){ return String(s==null?"":s).replace(/[&<>"']/g,function(c){
+    return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]; }); }
+
+  /* 5: respiro entre Limite diario e Atualizar aplicativo */
+  try{
+    var st=document.createElement("style");
+    st.textContent="#secao-limite-diario{margin-bottom:14px}";
+    document.head.appendChild(st);
+  }catch(e){}
+
+  /* ---------- 1: Estudio sem congelar + bolinha nao some sozinha ----------
+     Clicar em Estudio na barra sempre abre Minhas obras. Notificacoes so
+     abre (e so marca como vista) no clique explicito no balao Notificacoes
+     dentro do Estudio. O numero "paginas lidas" ganhou dono unico na
+     camada do perfil (valor canonico); aqui fica a guarda final: escreve
+     so se mudar, fora dos stats do Estudio, com teto de escritas. */
+  function valorCanonicoPaginas(soma,cache){
+    return Math.max(Number(soma)||0, Number(cache)||0);
+  }
+  function ehStatsEstudio(textoCaixa){
+    return /ganhos do mês/.test(String(textoCaixa||""));
+  }
+  if(typeof irPara==="function"){
+    var irParaAntes1012=irPara;
+    irPara=function(nome){
+      if(nome==="estudio"){ try{ estudioAba="obras"; }catch(e){} }
+      return irParaAntes1012(nome);
+    };
+  }
+  var escritasPaginas=0, janelaEscritas=0;
+  function guardarPaginasCanonico(){
+    if(!appEl||!appEl.querySelector(".stat")) return;
+    var uid=uidAtual(); if(!uid) return;
+    var mapa=lerJ("arcus_lidas_"+uid,{})||{};
+    var soma=Object.values(mapa).reduce(function(a,n){return a+(Number(n)||0);},0);
+    var canonico=valorCanonicoPaginas(soma,window.__paginasLidasCacheN||0);
+    window.__paginasLidasCacheN=canonico;
+    appEl.querySelectorAll(".stat").forEach(function(stEl){
+      var caixa=stEl.closest?stEl.closest(".stats"):null;
+      if(caixa&&ehStatsEstudio(caixa.textContent)) return;
+      var rot=stEl.querySelector("small"),val=stEl.querySelector("b");
+      if(!rot||!val||rot.textContent.trim()!=="páginas lidas") return;
+      if(val.textContent===String(canonico)) return; /* so escreve se mudar */
+      var agora=Date.now();
+      if(agora-janelaEscritas>2000){ janelaEscritas=agora; escritasPaginas=0; }
+      if(++escritasPaginas>20) return; /* teto: nunca loop */
+      val.textContent=String(canonico);
+    });
+  }
+
+  /* ---------- 2: sem tela roxa vazia abrindo o conto ----------
+     Enquanto a abertura da obra esta em andamento, nenhuma camada antiga
+     esconde o carregamento: mostrar() remontando a tela e o fim da camada
+     de numeros tentavam esconder antes da obra revelar, sobrando o fundo
+     roxo. Agora o overlay e mantido ate o instante da revelacao, quando
+     conto aparece e carregamento some juntos. */
+  var abrindoObra=0;
+  function loadingTeste(){ return window.__arcusRodada0835Teste||null; }
+  function mostrarCarregamento(){
+    var t=loadingTeste();
+    if(t&&t.mostrarLoadingFinal) t.mostrarLoadingFinal();
+    else{
+      var ov=document.getElementById("arcus-loading-final");
+      if(ov) ov.style.display="flex";
+    }
+  }
+  function esconderCarregamento(){
+    var t=loadingTeste();
+    if(t&&t.esconderLoadingFinal) t.esconderLoadingFinal();
+    else{
+      var ov=document.getElementById("arcus-loading-final");
+      if(ov) ov.style.display="none";
+    }
+  }
+  if(typeof mostrar==="function"){
+    var mostrarAntes1012=mostrar;
+    mostrar=function(html){
+      var r=mostrarAntes1012(html);
+      if(abrindoObra>0){
+        /* camada antiga escondeu no meio: volta na mesma tarefa, sem pintar roxo */
+        mostrarCarregamento();
+        if(appEl) appEl.style.visibility="hidden";
+      }
+      return r;
+    };
+  }
+  if(typeof telaLivro==="function"){
+    var telaLivroAntes1012=telaLivro;
+    telaLivro=async function(id){
+      abrindoObra++;
+      mostrarCarregamento();
+      if(appEl) appEl.style.visibility="hidden";
+      try{
+        return await telaLivroAntes1012(id);
+      }finally{
+        abrindoObra=Math.max(0,abrindoObra-1);
+        if(abrindoObra===0){
+          if(appEl) appEl.style.visibility="";
+          esconderCarregamento(); /* revela e esconde no mesmo instante */
+        }
+      }
+    };
+  }
+  /* guarda do overlay: se alguma camada esconder durante a abertura,
+     reexibe antes da pintura (MutationObserver roda em microtarefa) */
+  if(window.MutationObserver){
+    var overlay=document.getElementById("arcus-loading-final");
+    if(overlay){
+      new MutationObserver(function(){
+        if(abrindoObra>0&&overlay.style.display!=="flex")
+          overlay.style.display="flex";
+      }).observe(overlay,{attributes:true,attributeFilter:["style"]});
+    }
+  }
+
+  /* ---------- 4: Limite diario ja nasce nas Configuracoes ----------
+     A secao era inserida so depois que o perfil terminava de carregar
+     (2-3s depois da tela). Agora entra no instante em que o titulo
+     Configuracoes aparece, com os valores salvos no aparelho; a camada
+     do limite atualiza os numeros por cima quando o banco responde. */
+  function htmlSecaoLimiteCache(){
+    var uid=uidAtual();
+    var P=window.__arcusLimitePuro;
+    var dia=P?P.diaLocal():"";
+    var c=lerJ("arcus_limite_"+uid,null)||{};
+    var doDia=c.dia===dia;
+    var lidos=doDia&&Array.isArray(c.contos)?c.contos.length:0;
+    var bonus=doDia&&c.bonusDia===dia;
+    var total=bonus?4:3;
+    var convites=bonus?1:0;
+    var premium=false;
+    try{ premium=(typeof plano!=="undefined"&&plano==="premium")
+      ||(typeof ehAdmin!=="undefined"&&ehAdmin); }catch(e){}
+    var link="";
+    try{ link=location.origin+location.pathname+"#convite="+uid; }catch(e){}
+    return '<div class="item" id="secao-limite-diario" style="flex-direction:column;align-items:stretch;gap:10px">'
+      +'<div><h4>Limite diário</h4><p id="limite-diario-valor">'
+      +(premium?"Premium: leitura sem limite."
+        :"Contos grátis hoje: <b>"+lidos+" de "+total+"</b> · renova todo dia.")
+      +'</p></div>'
+      +'<p style="margin:0;font-size:14px">Convites confirmados hoje: '
+      +'<b id="convites-confirmados" style="color:'+(convites>=1?"#4ade80":"#f87171")+'">'+convites+'/1</b>'
+      +(c.totalConvites?' <span style="opacity:.75">(total: '+c.totalConvites+')</span>':"")
+      +'</p>'
+      +'<div style="display:flex;gap:8px"><input id="link-convite-config" readonly value="'+escHtml(link)+'" style="flex:1;min-width:0;border:1px solid rgba(167,139,250,.5);background:rgba(255,255,255,.06);color:inherit;border-radius:12px;padding:11px 12px;font-size:13px">'
+      +'<button class="btn" style="padding:11px 16px" onclick="copiarLinkConvite(\'link-convite-config\')">Copiar</button></div>'
+      +'<p style="margin:0;font-size:12.5px;line-height:1.45;opacity:.8">Indique um amigo: quando ele criar a conta pelo seu link, você desbloqueia +1 conto grátis no dia.</p>'
+      +'</div>';
+  }
+  function garantirSecaoLimiteJa(){
+    try{
+      if(!appEl||document.getElementById("secao-limite-diario")) return false;
+      var titulos=appEl.querySelectorAll("h2");
+      for(var i=0;i<titulos.length;i++){
+        if(titulos[i].textContent.trim()==="Configurações"){
+          titulos[i].insertAdjacentHTML("afterend",htmlSecaoLimiteCache());
+          return true;
+        }
+      }
+    }catch(e){}
+    return false;
+  }
+  if(window.MutationObserver&&appEl){
+    var observando=false;
+    var obs1012=new MutationObserver(function(){
+      if(observando) return;
+      observando=true;
+      obs1012.disconnect();
+      try{ garantirSecaoLimiteJa(); guardarPaginasCanonico(); }catch(e){}
+      obs1012.observe(appEl,{childList:true,subtree:true,characterData:true});
+      observando=false;
+    });
+    obs1012.observe(appEl,{childList:true,subtree:true,characterData:true});
+  }
+  garantirSecaoLimiteJa();
+
+  window.__arcusRodada1012Teste={valorCanonicoPaginas:valorCanonicoPaginas,
+    ehStatsEstudio:ehStatsEstudio,htmlSecaoLimiteCache:htmlSecaoLimiteCache,
+    garantirSecaoLimiteJa:garantirSecaoLimiteJa,
+    abrindoObra:function(){ return abrindoObra; }};
 })();
 </script>
 
