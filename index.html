@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#17102b">
-<script>window.ARCUS_VERSAO = "2026-12-15 11:15";</script>
+<script>window.ARCUS_VERSAO = "2026-12-15 11:20";</script>
 <script>
 /* ===== boot seguro: independe do app; nunca fica em carregando/preto ===== */
 (function(){
@@ -2653,7 +2653,7 @@ async function telaListaSeguindo(){
   const pessoas = [];
   for(const nick of seguindo){
     let foto = "", nome = "";
-    try{ const d=(await db.collection("perfis").doc(nick).get()).data()||{}; foto=d.foto||""; nome=d.nome||""; }catch(e){}
+    try{ const _snap=await Promise.race([db.collection("perfis").doc(nick).get(),new Promise(r=>setTimeout(()=>r(null),2000))]); const d=(_snap&&_snap.data())||{}; foto=d.foto||""; nome=d.nome||""; }catch(e){}
     pessoas.push({usuario:nick, foto, nome});
   }
   mostrar(`<button class="voltar" onclick="irPara('perfil')">← Perfil</button>
@@ -3147,9 +3147,9 @@ telaPerfilAutora = async nick => {
   const totalSeguidores = await contarSeguidores(nick);
   let totalSeguindo = 0, segueVoce = false;
   try{
-    if(uidDela) totalSeguindo = (await db.collection("seguir").where("seguidores","array-contains",uidDela).get()).size;
+    if(uidDela){ const _q=await Promise.race([db.collection("seguir").where("seguidores","array-contains",uidDela).get(),new Promise(r=>setTimeout(()=>r(null),2000))]); totalSeguindo=_q?_q.size:0; }
     if(nick!==meuUsuario && uidDela){
-      const meu=(await db.collection("seguir").doc(meuUsuario).get()).data()||{};
+      const _ms=await Promise.race([db.collection("seguir").doc(meuUsuario).get(),new Promise(r=>setTimeout(()=>r(null),2000))]); const meu=(_ms&&_ms.data())||{};
       segueVoce = (meu.seguidores||[]).includes(uidDela);
     }
   }catch(e){}
@@ -8309,8 +8309,10 @@ telaPerfilAutora = async nick => {
     var porUid={}, antigoParaAtual={};
     try{
       if(typeof db!=="undefined"&&db){
-        var snap=await db.collection("perfis").get();
+        var snap=await Promise.race([db.collection("perfis").get(),
+          new Promise(function(r){ setTimeout(function(){ r(null); },1500); })]);
         var candidatos={};
+        if(!snap) throw new Error("mapa-lento");
         snap.forEach(function(d){
           var p=d.data()||{}; if(!p.uid) return;
           var nick=p.usuario||d.id;
@@ -10286,10 +10288,14 @@ function arcusPodePersistirContagem(leituraCompleta){
   function gravarJ(k,v){ try{ localStorage.setItem(k,JSON.stringify(v)); }catch(e){} }
   function escH(s){ return String(s==null?"":s).replace(/[&<>"]/g,function(c){
     return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]; }); }
-  var SELO='<span class="selo-verificado-arcus" title="Perfil oficial do Arcus" '
-    +'style="display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;'
-    +'border-radius:50%;background:linear-gradient(135deg,#38bdf8,#2563eb);color:#fff;'
-    +'font-size:10px;font-weight:900;vertical-align:-2px;margin-left:4px;flex:0 0 auto">✓</span>';
+  /* selo estilo Instagram: florzinha azul recortada, check branco,
+     tamanho proporcional a fonte do nome/@ onde ele entra */
+  var SELO='<svg class="selo-verificado-arcus" role="img" aria-label="Perfil oficial do Arcus" '
+    +'viewBox="0 0 24 24" style="width:.8em;height:.8em;vertical-align:-.07em;'
+    +'margin-left:.24em;flex:0 0 auto;display:inline-block">'
+    +'<title>Perfil oficial do Arcus</title>'
+    +'<path fill="#0095f6" d="M12 1.7l2.4 1.9 3-.4 1.1 2.9 2.9 1.1-.4 3 1.9 2.4-1.9 2.4.4 3-2.9 1.1-1.1 2.9-3-.4L12 22.3l-2.4-1.9-3 .4-1.1-2.9-2.9-1.1.4-3L.7 12l1.9-2.4-.4-3 2.9-1.1 1.1-2.9 3 .4z"/>'
+    +'<path fill="#fff" d="M10.7 15.8l-3.1-3.1 1.4-1.4 1.7 1.7 4.3-4.3 1.4 1.4z"/></svg>';
 
   /* ================= 2: troca de tela cancela abertura pendente =====
      Abertura de perfil/obra e assincrona e nenhuma camada conferia se
@@ -10298,6 +10304,7 @@ function arcusPodePersistirContagem(leituraCompleta){
      troca de tela sobe a geracao; mostrar() de abertura velha
      (perfil/obra/carregamento) e descartado em silencio. */
   var geracaoNav=0, aberturas=[]; /* {gen,tipo} em andamento */
+  var aberturaInvalidada=false; /* abertura velha nao pinta mais nada */
   function limparCarregamentos(){
     try{
       var ov=document.getElementById("arcus-loading-final");
@@ -10308,7 +10315,10 @@ function arcusPodePersistirContagem(leituraCompleta){
   }
   function navegar(){
     geracaoNav++;
+    if(aberturas.some(function(a){ return a.gen<geracaoNav; }))
+      aberturaInvalidada=true;
     aberturas=aberturas.filter(function(a){ return a.gen===geracaoNav; });
+    try{ contagensTela=null; }catch(e){}
     limparCarregamentos();
   }
   function htmlDeAbertura(html){
@@ -10322,10 +10332,12 @@ function arcusPodePersistirContagem(leituraCompleta){
     var mostrarAntes1105=mostrar;
     mostrar=function(html){
       var tipo=htmlDeAbertura(html);
-      if(tipo&&aberturas.length){
-        var velha=aberturas.some(function(a){ return a.gen<geracaoNav; });
+      if(tipo){
         var atual=aberturas.some(function(a){ return a.gen===geracaoNav; });
-        if(velha&&!atual) return; /* resultado atrasado: descarta */
+        if(!atual&&aberturaInvalidada&&!window.__arcusPermitirFallback){
+          return; /* resultado atrasado: descarta, nao reabre sozinho */
+        }
+        if(window.__arcusPermitirFallback) window.__arcusPermitirFallback=false;
       }
       return mostrarAntes1105(html);
     };
@@ -10349,6 +10361,7 @@ function arcusPodePersistirContagem(leituraCompleta){
       var fn=eval(nome);
       if(typeof fn!=="function") return;
       var nova=async function(){
+        aberturaInvalidada=false;
         var minha={gen:++geracaoNav,tipo:tipo};
         aberturas.push(minha);
         try{ return await fn.apply(this,arguments); }
@@ -10365,7 +10378,9 @@ function arcusPodePersistirContagem(leituraCompleta){
   async function lerPerfisCompleto(){
     if(typeof db==="undefined"||!db) return null;
     try{
-      var snap=await db.collection("perfis").get();
+      var snap=await Promise.race([db.collection("perfis").get(),
+        new Promise(function(r){ setTimeout(function(){ r(null); },2000); })]);
+      if(!snap) return null; /* lento: cache manda, nunca trava */
       var lista=[];
       snap.forEach(function(d){
         var p=d.data()||{}; p.id=d.id; p.usuario=p.usuario||d.id;
@@ -10393,8 +10408,10 @@ function arcusPodePersistirContagem(leituraCompleta){
     perfis=perfis||await lerPerfisCompleto();
     if(!perfis) return null;
     try{
-      var q=await db.collection("seguir")
-        .where("seguidores","array-contains",uidPessoa).get();
+      var q=await Promise.race([db.collection("seguir")
+        .where("seguidores","array-contains",uidPessoa).get(),
+        new Promise(function(r){ setTimeout(function(){ r(null); },2000); })]);
+      if(!q) return null;
       var ids=[]; q.forEach(function(d){ ids.push(d.id); });
       return arcusDedupePessoas(ids,perfis,uidPessoa,autoresCatalogo());
     }catch(e){ return null; }
@@ -10417,7 +10434,10 @@ function arcusPodePersistirContagem(leituraCompleta){
     try{
       var uids={};
       await Promise.all(Object.keys(ids).map(async function(id){
-        var d=(await db.collection("seguir").doc(id).get()).data()||{};
+        var _s=await Promise.race([db.collection("seguir").doc(id).get(),
+          new Promise(function(r){ setTimeout(function(){ r(null); },2000); })]);
+        if(!_s) throw new Error("leitura-lenta");
+        var d=_s.data()||{};
         (d.seguidores||[]).forEach(function(u){
           if(u&&u!==uidPessoa&&porUid[u]) uids[u]=1; });
       }));
@@ -10508,6 +10528,9 @@ function arcusPodePersistirContagem(leituraCompleta){
   var contagensTela=null; /* {nick,seguidores,seguindo} */
   function pintarContagensTela(){
     if(!appEl||!contagensTela) return;
+    var meuNick=typeof meuUsuario!=="undefined"?meuUsuario:"";
+    if(contagensTela.nick&&contagensTela.nick!==meuNick
+       &&appEl.textContent.indexOf("@"+contagensTela.nick)<0) return;
     appEl.querySelectorAll("div").forEach(function(e){
       if(e.children.length) return;
       var t=e.textContent.trim();
@@ -10530,15 +10553,21 @@ function arcusPodePersistirContagem(leituraCompleta){
     var telaAutoraAntes1105=telaPerfilAutora;
     telaPerfilAutora=async function(nick){
       var contagens=null;
+      var genAbertura=geracaoNav;
       try{
-        var perfis=await lerPerfisCompleto(); /* sem teto: espera de verdade */
+        contagens=await Promise.race([(async function(){
+        var perfis=await lerPerfisCompleto(); /* com teto: lento usa cache */
         if(perfis){
           var uidDela=uidDeNick1105(nick,perfis);
           if(uidDela||nick===oficialNick){
             contagens=await contagensDe(uidDela||"arcus-oficial",nick);
           }
         }
-      }catch(e){}
+        return contagens;
+        })(),new Promise(function(r){
+          setTimeout(function(){ r(null); },2000); })]);
+      }catch(e){ contagens=null; }
+      if(genAbertura!==geracaoNav) return; /* saiu da tela: nao pinta */
       if(contagens){
         contagensTela={nick:nick,seguidores:contagens.seguidores.length,
           seguindo:contagens.seguindoPessoas.length};
@@ -10758,6 +10787,18 @@ function arcusPodePersistirContagem(leituraCompleta){
   }
   function decorarSelo(){
     if(!appEl) return;
+    var nomeOficial=(oficialCache&&oficialCache.nome)||"Arcus";
+    /* limpa selo solto/fora de lugar (ex.: grudado em titulo ou botao):
+       selo valido mora DENTRO do elemento do nome ou do @ oficial */
+    appEl.querySelectorAll(".selo-verificado-arcus").forEach(function(selo){
+      var pai=selo.parentElement;
+      var textoPai=pai?pai.textContent.replace(/\s+/g," ").trim():"";
+      var valido=pai&&/^(B|H2|H3|H4|SPAN|A|SMALL)$/.test(pai.tagName)
+        &&(textoPai==="@"+oficialNick||textoPai==="por @"+oficialNick
+           ||textoPai===nomeOficial||textoPai==="Perfil Arcus"
+           ||textoPai.indexOf("@"+oficialNick+" ")===0);
+      if(!valido) selo.remove();
+    });
     /* comentario como Arcus: marca, mantem @oficial e selo mesmo se a
        camada de sincronizacao de @ tentar trocar pro @ do admin */
     appEl.querySelectorAll(".comentario").forEach(function(caixa){
@@ -10776,20 +10817,21 @@ function arcusPodePersistirContagem(leituraCompleta){
         seloApos(b);
       }
     });
-    /* @oficial em qualquer lugar: obra, busca, listas, perfil */
-    appEl.querySelectorAll("b,h2,h4,p,span,div").forEach(function(el){
-      if(el.children.length) return;
+    /* @oficial dentro do proprio elemento: obra (b), busca/listas (h4),
+       nome no perfil (h2). Nunca afterend solto, nunca titulo generico. */
+    appEl.querySelectorAll("b,h2,h4,span,a,small").forEach(function(el){
+      if(el.querySelector(".selo-verificado-arcus")) return;
+      var filhos=[...el.children].filter(function(c){
+        return !c.classList.contains("selo-verificado-arcus"); });
+      if(filhos.length) return;
       var t=el.textContent.trim();
-      if(t==="por @"+oficialNick||t==="@"+oficialNick){
-        if(!el.parentNode||!el.parentNode.querySelector(".selo-verificado-arcus"))
-          el.insertAdjacentHTML("afterend",SELO);
+      if(t==="@"+oficialNick||t==="por @"+oficialNick){
+        seloApos(el);
+      }else if(el.tagName==="H2"&&t===nomeOficial
+               &&appEl.textContent.indexOf("@"+oficialNick)>=0){
+        seloApos(el);
       }
     });
-    /* nome oficial no perfil publico */
-    if(contagensTela&&contagensTela.nick===oficialNick){
-      var h2=appEl.querySelector("h2");
-      if(h2) seloApos(h2);
-    }
     pintarContagensTela();
     garantirSeletorComentario();
   }
@@ -11098,9 +11140,19 @@ function arcusPodePersistirContagem(leituraCompleta){
   }
   /* observador: selo + numeros certos, sem loop (so escreve mudanca) */
   if(window.MutationObserver&&appEl){
-    var aplicando1105=false;
+    var aplicando1105=false, disparos1105=0, janela1105=0;
     var obs1105=new MutationObserver(function(){
       if(aplicando1105) return;
+      var agora=Date.now();
+      if(agora-janela1105>2000){ janela1105=agora; disparos1105=0; }
+      if(++disparos1105>40){ /* brigando com outra camada: para e respira */
+        obs1105.disconnect();
+        setTimeout(function(){
+          disparos1105=0;
+          obs1105.observe(appEl,{childList:true,subtree:true,characterData:true});
+        },3000);
+        return;
+      }
       aplicando1105=true; obs1105.disconnect();
       try{ decorarSelo(); }catch(e){}
       obs1105.observe(appEl,{childList:true,subtree:true,characterData:true});
@@ -11121,9 +11173,101 @@ function arcusPodePersistirContagem(leituraCompleta){
     geracao:function(){ return geracaoNav; },
     navegar:navegar,htmlDeAbertura:htmlDeAbertura,
     oficialNick:function(){ return oficialNick; },
+    seloHtml:function(){ return SELO; },
+    decorarSelo:decorarSelo,
     pessoasSeguindo:pessoasSeguindo1105,
     pessoasSeguidores:pessoasSeguidores1105,
     contagensDe:contagensDe};
+})();
+</script>
+
+<script>
+/* ===== rodada 2026-12-15 11:20: selo so no nome/@arcus + perfil sem travar
+   Causa do selo no "Generos": contagensTela do perfil oficial ficava
+   guardada e a decoracao punha o selo no primeiro h2 da tela seguinte;
+   e o selo do @ era inserido SOLTO depois do paragrafo, caindo do lado
+   do botao Seguir. Agora selo so dentro do nome/@, proporcional.
+   Causa do congelamento: camadas novas esperavam leituras do banco
+   (colecao perfis inteira + contagens) SEM teto, por fora da camada
+   que tinha teto/fallback. Rede lenta = carregamento eterno. Agora
+   cada leitura tem teto e este watchdog garante: em 6s sem pintar o
+   perfil, mostra o salvo no aparelho com Tentar de novo. */
+(function(){
+  "use strict";
+  var appEl=document.getElementById("app");
+  function lerJ(k,d){ try{ var v=JSON.parse(localStorage.getItem(k)||"null");
+    return v==null?d:v; }catch(e){ return d; } }
+  function escH(s){ return String(s==null?"":s).replace(/[&<>"]/g,function(c){
+    return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]; }); }
+  function perfilPintado(nick){
+    if(!appEl) return false;
+    if(appEl.querySelector(".carregando-perfil")) return false;
+    var ov=document.getElementById("arcus-loading-final");
+    if(ov&&ov.style.display==="flex") return false;
+    var t=appEl.textContent||"";
+    return t.indexOf("@"+nick)>=0&&t.indexOf("seguidores")>=0
+      &&t.indexOf("seguindo")>=0;
+  }
+  function fallbackPerfil(nick){
+    var cache=lerJ("arcus_perfil_publico_"+nick,{})||{};
+    var cont=lerJ("arcus_contagens_"+nick,{})||{};
+    var obras=(typeof LIVROS!=="undefined"?LIVROS:[])
+      .filter(function(l){ return l.autora===nick; });
+    var nome=cache.nome||nick;
+    var avatar=cache.foto
+      ? '<img src="'+cache.foto+'" style="width:104px;height:104px;border-radius:50%;object-fit:cover">'
+      : (typeof avatarPadrao==="function"?avatarPadrao(104,nome):"");
+    var banner=typeof bannerHTML==="function"?bannerHTML(cache.banner,150)
+      : '<div style="height:150px;border-radius:20px;background:linear-gradient(120deg,#7c3aed,#db2777 55%,#2563eb)"></div>';
+    var numero=function(n,rotulo){
+      return '<div><b style="font-size:19px">'+n+'</b>'
+        +'<div class="muted" style="font-size:12px">'+rotulo+'</div></div>'; };
+    var teste=window.__arcusRodada1105Teste;
+    if(teste&&teste.navegar) teste.navegar(); /* abertura velha nao pinta */
+    window.__arcusPermitirFallback=true;
+    mostrar('<button class="voltar" onclick="history.back()">← Voltar</button>'
+      +'<div style="position:relative;height:150px">'+banner
+      +'<div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center">'
+      +'<div style="border:4px solid var(--bg,#17102b);border-radius:50%;line-height:0">'
+      +avatar+'</div></div></div>'
+      +'<div style="text-align:center;margin:10px 0 4px">'
+      +'<h2 style="margin:0 0 2px">'+escH(nome)+'</h2>'
+      +'<p class="muted" style="margin:0">@'+escH(nick)+'</p>'
+      +'<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:18px">'
+      +numero(obras.length,"obras")+numero(cont.seguidores||0,"seguidores")
+      +numero(cont.seguindo||0,"seguindo")+'</div></div>'
+      +'<div class="card" style="text-align:center;padding:22px;margin-top:22px">'
+      +'<p class="muted" style="margin:0 0 14px;line-height:1.55">A conexão demorou '
+      +'mais que o normal, então mostrei o que estava salvo no aparelho.</p>'
+      +'<button class="btn" style="width:100%" onclick="telaPerfilAutora(\''
+      +escH(nick)+'\')">Tentar de novo</button></div>');
+    var topo=document.getElementById("topo"); if(topo) topo.style.display="none";
+    var nav=document.getElementById("nav"); if(nav) nav.style.display="";
+    if(teste&&teste.decorarSelo) teste.decorarSelo();
+  }
+  if(typeof telaPerfilAutora==="function"){
+    var telaAutoraAntes1120=telaPerfilAutora;
+    telaPerfilAutora=function(nick){
+      var htmlAntes=appEl?appEl.innerHTML:"";
+      var resultado;
+      try{ resultado=telaAutoraAntes1120(nick); }
+      catch(e){ resultado=Promise.reject(e); }
+      var vigia=setTimeout(function(){
+        if(perfilPintado(nick)) return;
+        var ov=document.getElementById("arcus-loading-final");
+        var preso=(appEl&&appEl.querySelector(".carregando-perfil"))
+          ||(ov&&ov.style.display==="flex")
+          ||(appEl&&appEl.innerHTML===htmlAntes);
+        if(!preso) return; /* pessoa ja foi pra outra tela */
+        try{ fallbackPerfil(nick); }catch(e){}
+      },6000);
+      return Promise.resolve(resultado).then(function(r){
+        clearTimeout(vigia); return r;
+      },function(e){ clearTimeout(vigia); throw e; });
+    };
+  }
+  window.__arcusRodada1120Teste={perfilPintado:perfilPintado,
+    fallbackPerfil:fallbackPerfil};
 })();
 </script>
 
