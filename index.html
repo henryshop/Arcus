@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#17102b">
-<script>window.ARCUS_VERSAO = "2026-12-15 16:05";</script>
+<script>window.ARCUS_VERSAO = "2026-12-15 16:40";</script>
 <script>
 /* ===== boot seguro: independe do app; nunca fica em carregando/preto ===== */
 (function(){
@@ -149,6 +149,10 @@ body.claro .tag{color:#6d28d9}
 .filtros-chips{display:flex;flex-wrap:wrap;gap:8px}
 .filtros-chips button{flex:0 0 auto;padding:8px 14px;border-radius:999px;background:var(--card2);color:var(--muted);border:1px solid var(--line);font-size:13px;font-weight:700;line-height:1.2}
 .filtros-chips button.sel{background:#8b5cf6;color:#fff;border:1px solid transparent;background-clip:padding-box;box-shadow:0 6px 16px rgba(139,92,246,.35)}
+.filtro-fundo{position:fixed;inset:0;z-index:90;background:rgba(10,5,26,.62);display:flex;align-items:flex-end;justify-content:center;padding:16px}
+.filtro-tela{width:100%;max-width:520px;max-height:88dvh;overflow-y:auto;background:var(--card);border:1px solid var(--line);border-radius:22px;padding:20px 18px calc(18px + env(safe-area-inset-bottom));box-shadow:0 24px 60px rgba(0,0,0,.45)}
+.filtro-x{width:36px;height:36px;border-radius:50%;background:var(--card2);border:1px solid var(--line);font-size:20px;font-weight:800;line-height:1}
+.filtro-genero{width:100%;display:flex;justify-content:space-between;align-items:center;padding:13px 16px;border-radius:14px;background:var(--card2);border:1px solid var(--line);font-weight:800;font-size:14.5px;color:var(--text)}
 .opcoes{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .opcao{padding:14px;border-radius:16px;border:2px solid var(--line);background:var(--card);text-align:left}
 .opcao b{display:block;margin-bottom:4px}
@@ -296,7 +300,6 @@ const PAGINAS_CAPITULO = [
 
 /* ============ ESTADO ============ */
 let aba = "inicio";
-let generoAtivo = "Todos";
 let estanteIds = [];
 let editandoEstante = false;
 let areaObras = "paga";
@@ -536,7 +539,7 @@ async function buscarEmAlta(){
     }));
     emAltaCache={quando:Date.now(), dados};
     const grade=document.getElementById("grade-inicio");
-    if(grade){
+    if(grade && filtroInicio.ordem==="alta"){
       const cards=[...grade.querySelectorAll(".livro")];
       cards.sort((a,b)=>{
         const ida=(a.getAttribute("onclick")||"").match(/\d+/), idb=(b.getAttribute("onclick")||"").match(/\d+/);
@@ -545,14 +548,89 @@ async function buscarEmAlta(){
     }
   }catch(e){}
 }
+/* ===== filtro unico: mesma telinha no Inicio, em Livros e na busca ===== */
+let filtroInicio = {genero:"Todos", ordem:"alta", area:"todas"};
+let filtroLivros = {genero:"Todos", ordem:"alta"};
+const ORDEM_FILTRO = {alta:"Em alta", recentes:"Recentes", seguindo:"De quem eu sigo"};
+function dataObra(l){ return Number(l.atualizadoEm) || Date.parse(l.data||"") || 0; }
+function sigoAutora(l){
+  return (typeof seguindo!=="undefined" && seguindo.includes(l.autora)) ||
+         (typeof seguindoUids!=="undefined" && l.autorUid && seguindoUids.includes(l.autorUid));
+}
+function aplicarOrdemFiltro(lista, ordem){
+  if(ordem==="recentes") return lista.slice().sort((a,b)=>dataObra(b)-dataObra(a));
+  if(ordem==="seguindo") return lista.filter(sigoAutora).sort((a,b)=>dataObra(b)-dataObra(a));
+  return ordenarEmAlta(lista);
+}
+function tituloFiltro(f, comArea){
+  const partes = [ORDEM_FILTRO[f.ordem] || "Em alta"];
+  if(comArea && f.area!=="todas") partes.push(f.area==="gratis" ? "Grátis" : "Premium");
+  if(f.genero!=="Todos") partes.push(f.genero);
+  return partes.join(" \u2022 ");
+}
+let filtroCtx = "", filtroTemp = null, generosFiltroAbertos = false;
+function abrirFiltro(ctx){
+  filtroCtx = ctx; generosFiltroAbertos = false;
+  filtroTemp = ctx==="inicio" ? {...filtroInicio}
+             : ctx==="livros" ? {...filtroLivros}
+             : {genero:filtroGenero};
+  desenharFiltro();
+}
+function fecharFiltro(){
+  const el = document.getElementById("filtro-fundo"); if(el) el.remove();
+  filtroTemp = null;
+}
+function escolherFiltro(campo, valor){
+  if(!filtroTemp) return;
+  filtroTemp[campo] = valor;
+  if(campo==="genero") generosFiltroAbertos = false;
+  desenharFiltro();
+}
+function aplicarFiltro(){
+  if(!filtroTemp) return;
+  if(filtroCtx==="inicio") filtroInicio = {...filtroTemp};
+  else if(filtroCtx==="livros") filtroLivros = {...filtroTemp};
+  else filtroGenero = filtroTemp.genero;
+  const ctx = filtroCtx; fecharFiltro();
+  if(ctx==="inicio") telaInicio();
+  else if(ctx==="livros") telaGratis();
+  else telaBusca();
+}
+function desenharFiltro(){
+  let fundo = document.getElementById("filtro-fundo");
+  if(!fundo){
+    fundo = document.createElement("div");
+    fundo.id = "filtro-fundo"; fundo.className = "filtro-fundo";
+    fundo.onclick = e => { if(e.target===fundo) fecharFiltro(); };
+    document.body.appendChild(fundo);
+  }
+  const chip = (campo, valor, rotulo) =>
+    `<button class="${filtroTemp[campo]===valor ? "sel" : ""}" onclick="escolherFiltro('${campo}','${valor}')">${rotulo}</button>`;
+  fundo.innerHTML = `<div class="filtro-tela" role="dialog" aria-modal="true" aria-label="Filtros">
+    <div class="linha"><h2 style="margin:0">Filtros</h2>
+      <button class="filtro-x" onclick="fecharFiltro()" aria-label="Fechar">\u00d7</button></div>
+    <div class="filtros-secao" style="margin-top:16px"><label>Gênero</label>
+      <button class="filtro-genero" onclick="generosFiltroAbertos=!generosFiltroAbertos;desenharFiltro()">
+        <span>Gênero: ${filtroTemp.genero}</span><span>${generosFiltroAbertos ? "\u25b4" : "\u25be"}</span></button>
+      ${generosFiltroAbertos ? `<div class="filtros-chips" style="margin-top:10px">${GENEROS.map(g=>chip("genero",g,g)).join("")}</div>` : ""}
+    </div>
+    ${filtroCtx!=="busca" ? `<div class="filtros-secao"><label>Mostrar</label>
+      <div class="filtros-chips">${chip("ordem","alta","Em alta")}${chip("ordem","recentes","Recentes")}${chip("ordem","seguindo","De quem eu sigo")}</div>
+    </div>` : ""}
+    ${filtroCtx==="inicio" ? `<div class="filtros-secao"><label>Área</label>
+      <div class="filtros-chips">${chip("area","todas","Todos")}${chip("area","gratis","Grátis")}${chip("area","paga","Premium")}</div>
+    </div>` : ""}
+    <button class="btn" style="width:100%" onclick="aplicarFiltro()">Aplicar</button>
+  </div>`;
+}
+
 /* ============ INÍCIO ============ */
 function telaInicio(){
-  const termo = "";
-  const lista = ordenarEmAlta(LIVROS.filter(l =>
-    (generoAtivo==="Todos" || l.genero===generoAtivo) &&
-    (!termo || (l.titulo+" "+l.autora+" "+l.genero).toLowerCase().includes(termo))
-  ));
-  buscarEmAlta();
+  const lista = aplicarOrdemFiltro(LIVROS.filter(l =>
+    (filtroInicio.genero==="Todos" || l.genero===filtroInicio.genero) &&
+    (filtroInicio.area==="todas" || l.area===filtroInicio.area)
+  ), filtroInicio.ordem);
+  if(filtroInicio.ordem==="alta") buscarEmAlta();
   mostrar(`
     ${plano==="premium" ? "" : `
     <div class="destaque" style="padding:14px 18px;display:flex;align-items:center;gap:14px">
@@ -563,11 +641,11 @@ function telaInicio(){
       </div>
       <button class="btn branco" style="flex:0 0 auto" onclick="telaAssinar()">Assinar</button>
     </div>`}
-    ${secaoSeguindo()}
-    <h2>Gêneros</h2>
-    <div class="generos">${GENEROS.map(g=>`<button class="chip ${g===generoAtivo?'ativo':''}" onclick="filtrarGenero('${g}')">${g}</button>`).join("")}</div>
-    <h2>Em alta</h2>
-    <div class="grade" id="grade-inicio">
+    <div class="linha" style="margin-top:22px">
+      <h2 style="margin:0">${tituloFiltro(filtroInicio, true)}</h2>
+      <button class="btn sec" style="padding:9px 16px" onclick="abrirFiltro('inicio')">Filtro</button>
+    </div>
+    <div class="grade" id="grade-inicio" style="margin-top:14px">
       ${lista.length ? lista.map(l=>`
         <button class="livro" onclick="telaLivro(${l.id})">
           <div class="capa" style="background:${l.cor}">
@@ -576,12 +654,9 @@ function telaInicio(){
           </div>
           <div class="titulo">${l.titulo}</div>
           <div class="autora">${l.autora}</div><div class="genero-livro">${l.genero}</div>
-          
         </button>`).join("")
-      : `<p class="muted" style="grid-column:1/-1">Nenhum livro aqui ainda. Tenta outro gênero.</p>`}
+      : `<p class="muted" style="grid-column:1/-1">${filtroInicio.ordem==="seguindo" ? "Nenhum livro de quem você segue com esse filtro ainda." : "Nenhum livro com esse filtro. Tenta afrouxar um pouco."}</p>`}
     </div>
-    <h2>Novidades das autoras</h2>
-    <div class="lista">${LIVROS.slice(0,3).map(l=>itemLivro(l,"Capítulo novo hoje")).join("")}</div>
   `);
 }
 function itemLivro(l, extra){
@@ -590,35 +665,25 @@ function itemLivro(l, extra){
     <div><h4>${l.titulo}</h4><p>${l.autora} · ${l.genero}</p><span class="tag">${extra}</span></div>
   </button>`;
 }
-function filtrarGenero(g){ generoAtivo = g; telaInicio(); }
 
 /* ============ BUSCA ============ */
 let buscaTexto = "";
-let filtrosAbertos = false;
 let filtroGenero = "Todos";
-let filtroData = "recentes";
-let filtroStatus = "todos";
-let filtroArea = "todas";
 function atualizarBusca(){
   const q = buscaTexto.toLowerCase();
   const lista = LIVROS.filter(l => (filtroGenero==="Todos"||l.genero===filtroGenero) &&
-    (filtroStatus==="todos"||(filtroStatus==="completo")===!!l.completo) && (filtroArea==="todas"||l.area===filtroArea) &&
     (!q || (l.titulo+" "+l.autora).toLowerCase().includes(q)))
-    .sort((a,b)=> filtroData==="recentes" ? b.data.localeCompare(a.data) : a.data.localeCompare(b.data));
+    .sort((a,b)=>dataObra(b)-dataObra(a));
   document.getElementById("qtd-busca").textContent = lista.length + (lista.length===1?" livro encontrado":" livros encontrados");
-  document.getElementById("res-busca").innerHTML = lista.length ? lista.map(l=>itemLivro(l,(l.completo?"Completo":"Em andamento")+" · "+(l.area==="paga"?"Pago":"Grátis"))).join("") : '<p class="muted">Nenhum livro com esses filtros.</p>';
+  document.getElementById("res-busca").innerHTML = lista.length ? lista.map(l=>itemLivro(l,(l.completo?"Completo":"Em andamento")+" · "+(l.area==="paga"?"Pago":"Grátis"))).join("") : '<p class="muted">Nenhum livro encontrado.</p>';
 }
 function telaBusca(){
   document.getElementById("topo").style.display = "none";
   let lista = LIVROS.filter(l =>
     (filtroGenero==="Todos" || l.genero===filtroGenero) &&
-    (filtroStatus==="todos" || (filtroStatus==="completo") === !!l.completo) &&
-    (filtroArea==="todas" || l.area===filtroArea) &&
     (!buscaTexto || (l.titulo+" "+l.autora).toLowerCase().includes(buscaTexto.toLowerCase()))
   );
-  lista.sort((a,b)=> filtroData==="recentes" ? b.data.localeCompare(a.data) : a.data.localeCompare(b.data));
-  const seg = (atual, opcoes, fn) => `<div class="filtros-chips">${opcoes.map(o=>
-    `<button class="${atual===o[0] ? "sel" : ""}" onclick="aplicarFiltroBusca('${fn}','${o[0]}',this)">${o[1]}</button>`).join("")}</div>`;
+  lista.sort((a,b)=>dataObra(b)-dataObra(a));
   mostrar(`
     <button class="voltar" onclick="irPara('inicio')">← Início</button>
     <h2 style="margin-top:0">Pesquisar</h2>
@@ -627,26 +692,11 @@ function telaBusca(){
         oninput="buscaTexto=this.value;atualizarBusca()">
     </div>
     <div id="res-pessoas"></div>
-    <button class="btn sec" style="width:100%" onclick="filtrosAbertos=!filtrosAbertos;telaBusca()">${filtrosAbertos ? "Fechar filtros" : "Filtros"}</button>
-    ${filtrosAbertos ? `
-    <div class="card filtros-card">
-      <div class="filtros-secao"><label>Gênero</label>
-        ${seg(filtroGenero, GENEROS.map(g=>[g,g]), "filtroGenero=")}
-      </div>
-      <div class="filtros-secao"><label>Ordenar</label>
-        ${seg(filtroData, [["recentes","Mais recentes"],["antigos","Mais antigos"]], "filtroData=")}
-      </div>
-      <div class="filtros-secao"><label>Status</label>
-        ${seg(filtroStatus, [["todos","Todos"],["completo","Completo"],["andamento","Em andamento"]], "filtroStatus=")}
-      </div>
-      <div class="filtros-secao"><label>Área</label>
-        ${seg(filtroArea, [["todas","Todas"],["paga","Livros pagos"],["gratis","Livros grátis"]], "filtroArea=")}
-      </div>
-    </div>` : ""}
+    <button class="btn sec" style="width:100%" onclick="abrirFiltro('busca')">Filtro${filtroGenero!=="Todos" ? " \u2022 " + filtroGenero : ""}</button>
     <h2 id="qtd-busca">${lista.length} ${lista.length===1 ? "livro encontrado" : "livros encontrados"}</h2>
     <div class="lista" id="res-busca">
       ${lista.length ? lista.map(l=>itemLivro(l, (l.completo ? "Completo" : "Em andamento") + " · " + (l.area==="paga" ? "Pago" : "Grátis"))).join("")
-      : `<p class="muted">Nenhum livro com esses filtros. Tenta afrouxar um pouco.</p>`}
+      : `<p class="muted">Nenhum livro encontrado.</p>`}
     </div>
   `);
 }
@@ -1030,15 +1080,23 @@ function telaAssinar(){
 /* ============ LIVROS (gratis / Premium) ============ */
 let livrosFiltro = "gratis";
 function telaGratis(){
-  const lista = LIVROS.filter(l=>l.area===livrosFiltro);
+  const lista = aplicarOrdemFiltro(LIVROS.filter(l =>
+    l.area===livrosFiltro &&
+    (filtroLivros.genero==="Todos" || l.genero===filtroLivros.genero)
+  ), filtroLivros.ordem);
+  if(filtroLivros.ordem==="alta") buscarEmAlta();
   mostrar(`
-    <h2>Livros</h2>
+    <div class="linha">
+      <h2 style="margin:0">Livros</h2>
+      <button class="btn sec" style="padding:9px 16px" onclick="abrirFiltro('livros')">Filtro</button>
+    </div>
+    <p class="muted" style="margin:8px 2px 0;font-size:13.5px;font-weight:700">${tituloFiltro(filtroLivros, false)}</p>
     <div style="display:flex;gap:10px;margin:12px 0 18px">
       <button class="btn ${livrosFiltro==="gratis"?"":"sec"}" style="flex:1" onclick="livrosFiltro='gratis';telaGratis()">Grátis</button>
       <button class="btn ${livrosFiltro==="paga"?"":"sec"}" style="flex:1" onclick="livrosFiltro='paga';telaGratis()">Premium</button>
     </div>
     ${livrosFiltro==="gratis" && plano!=="premium" ? `<p class="muted" style="line-height:1.55;font-size:14.5px">Sem assinar, você já lê os <b>livros grátis</b> e o <b>1º capítulo dos Premium</b>.</p>` : ""}
-    <div class="lista">${lista.length ? lista.map(l=>itemLivro(l,(l.area==="gratis"?"Grátis":seloObra(l.area))+" · "+(l.total||l.capitulos||0)+" capítulos")).join("") : '<p class="muted">Nenhum livro aqui ainda.</p>'}</div>
+    <div class="lista">${lista.length ? lista.map(l=>itemLivro(l,(l.area==="gratis"?"Grátis":seloObra(l.area))+" · "+(l.total||l.capitulos||0)+" capítulos")).join("") : '<p class="muted">Nenhum livro com esse filtro aqui ainda.</p>'}</div>
   `);
 }
 
@@ -2666,19 +2724,6 @@ async function contarSeguidores(nick){
   try{ const d=(await db.collection("seguir").doc(nick).get()).data()||{};
     return (d.seguidores||[]).length; }catch(e){ return 0; }
 }
-function secaoSeguindo(){
-  const livros = LIVROS.filter(l=>seguindo.includes(l.autora));
-  if(!livros.length) return "";
-  return `<h2>De quem você segue</h2><div class="grade">${livros.map(l=>`
-    <button class="livro" onclick="telaLivro(${l.id})">
-      <div class="capa" style="background:${l.cor}">
-        ${l.capa ? `<img src="${l.capa}" alt="">` : `<b>${l.titulo}</b><small>${l.autora}</small>`}
-        <span class="selo">${seloObra(l.area)}</span>
-      </div>
-      <div class="titulo">${l.titulo}</div>
-      <div class="autora">@${l.autora}</div><div class="genero-livro">${l.genero}</div>
-    </button>`).join("")}</div>`;
-}
 const localBaseSeguir = carregarLocal;
 carregarLocal = uid => { localBaseSeguir(uid); try{ seguindo = JSON.parse(localStorage.getItem("arcus_seguindo_"+uid)) || []; }catch(e){ seguindo = []; } };
 const perfilBaseSeguir = carregarPerfil;
@@ -3651,28 +3696,6 @@ telaPerfil = async () => {
     if(elSeguindo) elSeguindo.textContent=seguindoQ.size;
   }catch(e){}
 };
-/* 5: filtros sem piscar */
-filtrarGenero = g => {
-  generoAtivo = g;
-  document.querySelectorAll(".generos .chip").forEach(c=>c.classList.toggle("ativo", c.textContent===g));
-  const grade=document.getElementById("grade-inicio"); if(!grade){ telaInicio(); return; }
-  const lista=ordenarEmAlta(LIVROS.filter(l=>g==="Todos"||l.genero===g)); buscarEmAlta();
-  grade.innerHTML = lista.length ? lista.map(l=>`
-    <button class="livro" onclick="telaLivro(${l.id})">
-      <div class="capa" style="background:${l.cor}">${l.capa?`<img src="${l.capa}" alt="">`:`<b>${l.titulo}</b><small>${l.autora}</small>`}<span class="selo">${seloObra(l.area)}</span></div>
-      <div class="titulo">${l.titulo}</div><div class="autora">${l.autora}</div><div class="genero-livro">${l.genero}</div>
-    </button>`).join("")
-    : `<p class="muted" style="grid-column:1/-1">Nenhum livro aqui ainda. Tenta outro gênero.</p>`;
-};
-function aplicarFiltroBusca(fn, valor, btn){
-  if(fn==="filtroGenero=") filtroGenero=valor;
-  else if(fn==="filtroData=") filtroData=valor;
-  else if(fn==="filtroStatus=") filtroStatus=valor;
-  else if(fn==="filtroArea=") filtroArea=valor;
-  const seg=btn.closest(".filtros-chips")||btn.closest(".segmento");
-  if(seg) seg.querySelectorAll("button").forEach(b=>b.classList.toggle("sel", b===btn));
-  atualizarBusca();
-}
 const telaBuscaAntesOlho = telaBusca;
 telaBusca = () => { const y=window.scrollY; telaBuscaAntesOlho(); window.scrollTo(0,y); };
 </script>
@@ -6914,9 +6937,8 @@ telaPerfilAutora = async nick => {
      a pesquisa abre limpa. So nao reseta ao redesenhar a propria tela de
      pesquisa (abrir/fechar filtros), quando o campo ainda esta na tela. */
   function resetarBusca16(){
-    buscaTexto=""; filtrosAbertos=false;
-    filtroGenero="Todos"; filtroData="recentes";
-    filtroStatus="todos"; filtroArea="todas";
+    buscaTexto="";
+    filtroGenero="Todos";
     try{ clearTimeout(buscaPessoasTimer); }catch(e){}
     try{
       sessionStorage.removeItem("arcus_busca");
