@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#17102b">
-<script>window.ARCUS_VERSAO="2026-12-15 00:25";</script>
+<script>window.ARCUS_VERSAO="2026-12-15 00:57";</script>
 <script>
 /* ===== boot seguro: independe do app; nunca fica em carregando/preto ===== */
 (function(){
@@ -249,11 +249,11 @@ input, textarea, [contenteditable] { -webkit-user-select:text; user-select:text;
 <script>try{var __h=sessionStorage.getItem("arcus_html");if(__h&&__h.length<300000&&__h.indexOf("carregando-perfil")<0){window.__htmlRestaurado=true;document.getElementById("app").innerHTML=__h;var __t=sessionStorage.getItem("arcus_topo");if(__t!==null)document.getElementById("topo").style.display=__t;var __y=+sessionStorage.getItem("arcus_y")||0;if(__y)window.scrollTo(0,__y);}}catch(e){}</script>
 
 <nav class="nav" id="nav" style="display:none">
-  <button data-aba="inicio">Início</button>
-  <button data-aba="gratis">Grátis</button>
-  <button data-aba="estante">Estante</button>
-  <button data-aba="estudio">Estúdio</button>
-  <button data-aba="perfil">Perfil</button>
+  <button data-aba="inicio"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11 12 4l8 7v9h-5v-6h-6v6H4z"/></svg><span>Início</span></button>
+  <button data-aba="gratis"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 6C9 4.2 5.5 4 3 5v14c2.5-1 6-.8 9 1 3-1.8 6.5-2 9-1V5c-2.5-1-6-.8-9 1Z"/><path d="M12 6v14"/></svg><span>Grátis</span></button>
+  <button data-aba="estante"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 20h3L10.5 5h-3z"/><path d="M9 20h3l3-15h-3z"/><path d="M13.5 20h3l2.5-12h-3z"/></svg><span>Estante</span></button>
+  <button data-aba="estudio"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 4c-6 0-12.5 5-14.5 12.5L4 20l3.5-1.5C15 16.5 20 10 20 4Z"/><path d="M4 20C8 14 13 9 19 5"/><polygon points="4.6,2.7 5.1,3.9 6.4,4.0 5.4,4.9 5.7,6.1 4.6,5.5 3.5,6.1 3.8,4.9 2.8,4.0 4.1,3.9" fill="currentColor" stroke="none"/><polygon points="19.2,16.9 19.9,18.5 21.6,18.6 20.3,19.7 20.7,21.4 19.2,20.5 17.7,21.4 18.1,19.7 16.8,18.6 18.5,18.5" fill="currentColor" stroke="none"/></svg><span>Estúdio</span></button>
+  <button data-aba="perfil"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="10" r="3.2"/><path d="M5.6 19c1.4-3.4 11.4-3.4 12.8 0"/></svg><span>Perfil</span></button>
 </nav>
 
 <script>try{if(window.__htmlRestaurado){var __n=sessionStorage.getItem("arcus_nav");if(__n!==null)document.getElementById("nav").style.display=__n;}var __aba=localStorage.getItem("arcus_aba")||"inicio";try{var __tela=JSON.parse(sessionStorage.getItem("arcus_tela")||"null");if(__tela&&__tela.aba)__aba=__tela.aba;}catch(e){}document.querySelectorAll("#nav button").forEach(function(b){b.classList.toggle("ativo",b.dataset.aba===__aba);});}catch(e){}</script>
@@ -4722,8 +4722,8 @@ telaPerfilAutora = async nick => {
     if(toqueY==null) return;
     const dy=e.touches[0].clientY-toqueY;
     const alvo=e.target;
-    if(window.scrollY<=0 && dy>12 && !(alvo.closest&&alvo.closest("textarea,input,#editor-banner,.pagina-livro")))
-      e.preventDefault(); /* gesto de recarregar bloqueado; rolagem normal intacta */
+    /* sem preventDefault: overscroll-behavior-y:none bloqueia o puxar-pra-atualizar
+       e a rolagem vertical nativa funciona em qualquer ponto da tela */
   },{passive:false});
   let ultimaAtualizacao=0;
   async function atualizarDadosSilencioso(forcar){
@@ -5307,6 +5307,213 @@ telaPerfilAutora = async nick => {
   var obs=new MutationObserver(mostrarVersao);
   obs.observe(document.documentElement,{subtree:true,childList:true});
   mostrarVersao();
+})();
+</script>
+
+<script>
+/* ===== rodada icones 2026-12-15: loading tela toda, seguir sincronizado,
+   rolagem livre, atualizar persistente, icones na barra ===== */
+(function(){
+  const st=document.createElement("style");
+  st.textContent=
+    /* 1: carregamento ocupa a tela toda, sem caixa/borda/listra */
+    ".carregando-perfil{position:fixed !important;inset:0 !important;z-index:90 !important;"
+    +"width:100% !important;min-height:100dvh !important;height:100dvh !important;margin:0 !important;"
+    +"border-radius:0 !important;border:none !important;box-shadow:none !important}"
+    +"#app>.girando{position:fixed;left:50%;top:46%;margin:0;transform:translate(-50%,-50%);z-index:90}"
+    /* 3: rolagem vertical normal em qualquer ponto.
+       overflow-x:hidden em html/body criava um contenedor de rolagem proprio e
+       travava o gesto no meio da tela; overflow-x:clip nao cria contenedor.
+       touch-action pan-y em tudo (manipulation nos botoes competia com o gesto),
+       fileiras horizontais mantem pan-x. */
+    +"html,body{overflow-x:clip !important;overscroll-behavior-y:none !important}"
+    +"body{overflow-y:visible !important;padding-bottom:98px !important}"
+    +"html,body,main,#app,button,label,a{touch-action:pan-y !important}"
+    +".generos,[style*='overflow-x:auto'],[style*='overflow-x: auto']{touch-action:pan-x pan-y !important}"
+    +"img{-webkit-user-drag:none}"
+    /* 5: icones na barra de baixo */
+    +".nav{padding:6px 6px calc(6px + env(safe-area-inset-bottom)) !important}"
+    +".nav button{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;"
+    +"gap:2px;padding:6px 0 4px !important;font-size:11.5px;line-height:1.15;color:var(--muted)}"
+    +".nav button svg{width:25px;height:25px;flex:0 0 auto}"
+    +".nav button.ativo{color:#c084fc !important;background:transparent !important}"
+    +".nav .badge-notif-nav{top:1px !important;right:calc(50% - 24px) !important}"
+    /* 4: bloco atualizar organizado */
+    +"#versao-arcus{margin-top:4px;font-size:12px;color:var(--muted);font-weight:700}";
+  document.head.appendChild(st);
+
+  /* overlay orfao nunca cobre a tela fora do editor de banner em uso */
+  function limparOverlayOrfao(){
+    const ed=document.getElementById("editor-banner");
+    if(ed && !ed.querySelector("#moldura-banner")) ed.remove();
+  }
+  limparOverlayOrfao();
+
+  /* ---------- 2: seguir/deixar sincronizado, sem reabrir perfil ---------- */
+  const lerJ2=(k,d)=>{ try{ const v=JSON.parse(localStorage.getItem(k)||"null"); return v==null?d:v; }catch(e){ return d; } };
+  const gravarJ2=(k,v)=>{ try{ localStorage.setItem(k,JSON.stringify(v)); }catch(e){} };
+  const ocupadosSeguir=new Set();
+
+  function botoesSeguir(nick){
+    return [...app.querySelectorAll("button")].filter(b=>{
+      const oc=b.getAttribute("onclick")||"";
+      return oc.includes("'"+nick+"'") &&
+        (oc.includes("alternarSeguir")||oc.includes("deixarDeSeguirLista")||oc.includes("seguirLista"));
+    });
+  }
+  function pintarBotaoSeguir(nick,segue,segueVoce){
+    botoesSeguir(nick).forEach(btn=>{
+      const oc=btn.getAttribute("onclick")||"";
+      btn.disabled=false;
+      if(oc.includes("Lista")){
+        btn.className=segue?"btn sec":"btn"; btn.style.padding="9px 16px";
+        btn.textContent=segue?"Deixar de seguir":"Seguir";
+        btn.setAttribute("onclick",(segue?"deixarDeSeguirLista":"seguirLista")+"('"+nick+"',this)");
+      }else{
+        btn.classList.toggle("sec",!!segue);
+        btn.textContent=segue?"Seguindo ✓":(segueVoce?"Seguir de volta":"Seguir");
+      }
+    });
+    const elS=app.querySelector('[onclick="telaListaSeguindo()"] b');
+    if(elS && typeof aba!=="undefined" && aba==="perfil"){
+      const pessoas=usuarioAtual?lerJ2("arcus_seguindo_pessoas_"+usuarioAtual.uid,null):null;
+      elS.textContent=Array.isArray(pessoas)?pessoas.length:new Set(seguindo||[]).size;
+    }
+  }
+  function aplicarEstadoSeguir(nick,uidDela,segue){
+    seguindo=segue?[...new Set([...(seguindo||[]),nick])]:(seguindo||[]).filter(x=>x!==nick);
+    if(uidDela) seguindoUids=segue?[...new Set([...(seguindoUids||[]),uidDela])]
+                                  :(seguindoUids||[]).filter(x=>x!==uidDela);
+    if(usuarioAtual){
+      gravarJ2("arcus_seguindo_"+usuarioAtual.uid,seguindo);
+      let pessoas=lerJ2("arcus_seguindo_pessoas_"+usuarioAtual.uid,null);
+      if(Array.isArray(pessoas)){
+        pessoas=pessoas.filter(p=>p.usuario!==nick && (!uidDela||p.uid!==uidDela));
+        if(segue) pessoas.push({uid:uidDela||"",usuario:nick,foto:"",nome:""});
+        gravarJ2("arcus_seguindo_pessoas_"+usuarioAtual.uid,pessoas);
+        window.__seguindoCacheN=pessoas.length;
+        try{ localStorage.setItem("arcus_seguindo_qtd_"+usuarioAtual.uid,String(pessoas.length)); }catch(e){}
+      }else{
+        window.__seguindoCacheN=new Set(seguindo).size;
+        try{ localStorage.setItem("arcus_seguindo_qtd_"+usuarioAtual.uid,String(window.__seguindoCacheN)); }catch(e){}
+      }
+    }
+  }
+
+  alternarSeguir=async nick=>{
+    if(!usuarioAtual||ocupadosSeguir.has(nick)) return;
+    ocupadosSeguir.add(nick);
+    let uidDela="";
+    try{ if(typeof uidDeNick==="function") uidDela=await uidDeNick(nick); }catch(e){}
+    const pessoasCache=lerJ2("arcus_seguindo_pessoas_"+usuarioAtual.uid,null);
+    const jaSegue=Array.isArray(pessoasCache)
+      ? pessoasCache.some(p=>p.usuario===nick||(uidDela&&p.uid===uidDela))
+      : ((seguindo||[]).includes(nick)||(uidDela&&(seguindoUids||[]).includes(uidDela)));
+    const vaiSeguir=!jaSegue;
+    const seguidoresCache=lerJ2("arcus_seguidores_pessoas_"+usuarioAtual.uid,null);
+    const segueVoce=Array.isArray(seguidoresCache)&&seguidoresCache.some(p=>p.usuario===nick);
+    const seguindoAntes=[...(seguindo||[])], uidsAntes=[...(seguindoUids||[])];
+    /* estado novo na hora: botao, contagem e cache batendo antes do banco responder */
+    aplicarEstadoSeguir(nick,uidDela,vaiSeguir);
+    pintarBotaoSeguir(nick,vaiSeguir,segueVoce);
+    try{
+      if(db){
+        const FV=firebase.firestore.FieldValue;
+        const op=vaiSeguir?FV.arrayUnion(usuarioAtual.uid):FV.arrayRemove(usuarioAtual.uid);
+        const alvos=new Set([nick]); if(uidDela) alvos.add(uidDela);
+        if(uidDela){ /* todos os @ que essa conta ja teve, pra nenhuma leitura ressuscitar */
+          try{ const q=await db.collection("perfis").where("uid","==",uidDela).get();
+            q.forEach(d=>alvos.add(d.id)); }catch(e){}
+        }
+        await Promise.all([
+          db.collection("usuarios").doc(usuarioAtual.uid)
+            .set({seguindo,seguindoUids},{merge:true}),
+          ...[...alvos].map(id=>db.collection("seguir").doc(id)
+            .set({seguidores:op},{merge:true}))
+        ]);
+        if(vaiSeguir){
+          const item={tipo:"seguiu",de:meuUsuario,uid:usuarioAtual.uid,
+            foto:minhaFoto||"",quando:Date.now()};
+          await Promise.allSettled([
+            db.collection("notificacoes").doc(nick).collection("itens").add(item),
+            uidDela?db.collection("notificacoes").doc(uidDela).collection("itens").add(item)
+                   :Promise.resolve()
+          ]);
+        }
+      }
+      toast(vaiSeguir?"Agora você segue @"+nick:"Você deixou de seguir @"+nick);
+    }catch(e){
+      /* banco recusou: volta tudo pro estado anterior, sem dessincronizar */
+      seguindo=seguindoAntes; seguindoUids=uidsAntes;
+      aplicarEstadoSeguir(nick,uidDela,jaSegue);
+      pintarBotaoSeguir(nick,jaSegue,segueVoce);
+      toast("Não salvou no banco: "+(e.code||e.message||"erro"));
+    }finally{
+      ocupadosSeguir.delete(nick);
+      pintarBotaoSeguir(nick,vaiSeguir&&seguindo.includes(nick),segueVoce);
+      /* NUNCA navega nem reabre perfil aqui: quem mandou na tela foi o usuario */
+    }
+  };
+
+  /* ---------- 4: Atualizar aplicativo + versao nunca somem ---------- */
+  function versaoLegivel(){
+    const v=window.ARCUS_VERSAO||"";
+    const m=v.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/);
+    return m?("Versão atual: "+m[3]+"/"+m[2]+"/"+m[1]+" às "+m[4]+":"+m[5])
+            :("Versão atual: "+v);
+  }
+  function garantirAtualizar(){
+    if(typeof aba==="undefined"||aba!=="perfil"||typeof app==="undefined"||!app) return;
+    let btn=document.getElementById("btn-atualizar-app");
+    if(!btn){
+      const itens=[...app.querySelectorAll(".lista .item")];
+      const tema=itens.find(i=>i.textContent.includes("Tema claro"));
+      if(!tema) return; /* configuracoes ainda nao pintaram */
+      tema.insertAdjacentHTML("beforebegin",
+        '<div class="item"><div style="flex:1;min-width:0"><h4>Atualizar aplicativo</h4>'
+        +'<p>Buscar informações e a versão mais nova agora</p>'
+        +'<p id="versao-arcus">'+versaoLegivel()+'</p></div>'
+        +'<button class="btn sec" id="btn-atualizar-app" style="padding:10px 18px" '
+        +'onclick="atualizarAplicativoArcus(this)">Atualizar</button></div>');
+      btn=document.getElementById("btn-atualizar-app");
+    }
+    let linha=document.getElementById("versao-arcus");
+    if(!linha && btn){
+      const item=btn.closest(".item"), desc=item?item.querySelector("p"):null;
+      if(desc){ linha=document.createElement("p"); linha.id="versao-arcus";
+        desc.insertAdjacentElement("afterend",linha); }
+    }
+    if(linha && linha.textContent!==versaoLegivel()) linha.textContent=versaoLegivel();
+    if(btn && btn.disabled && !btn.textContent.includes("Atualizando")){
+      btn.disabled=false; btn.textContent="Atualizar";
+    }
+  }
+  window.__garantirAtualizarArcus=garantirAtualizar;
+  if(window.MutationObserver && typeof app!=="undefined" && app){
+    let garantindo=false;
+    new MutationObserver(()=>{
+      if(garantindo) return; garantindo=true;
+      try{ garantirAtualizar(); }catch(e){}
+      garantindo=false;
+    }).observe(app,{childList:true,subtree:true});
+  }
+  if(typeof telaPerfil==="function"){
+    const telaPerfilIcones=telaPerfil;
+    telaPerfil=async()=>{ await telaPerfilIcones(); garantirAtualizar(); };
+  }
+  if(typeof atualizarAplicativoArcus==="function"){
+    const atualizarIcones=atualizarAplicativoArcus;
+    atualizarAplicativoArcus=async btn=>{
+      try{ await atualizarIcones(btn); }
+      finally{
+        garantirAtualizar();
+        const b=document.getElementById("btn-atualizar-app");
+        if(b){ b.disabled=false; if(!b.textContent.includes("Atualizar")) b.textContent="Atualizar"; }
+        garantirAtualizar();
+      }
+    };
+  }
+  garantirAtualizar();
 })();
 </script>
 </body>
