@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#17102b">
-<script>window.ARCUS_VERSAO = "2026-12-15 16:00";</script>
+<script>window.ARCUS_VERSAO = "2026-12-15 16:05";</script>
 <script>
 /* ===== boot seguro: independe do app; nunca fica em carregando/preto ===== */
 (function(){
@@ -507,34 +507,40 @@ window.addEventListener("popstate", ()=>{
 
 /* selo da capa conforme a conta: Premium/admin ve "Premium", conta gratis ve "Cap. 1 gratis" */
 function seloObra(area){ return area==="gratis" ? "Grátis" : (plano==="premium" ? "Premium" : "Cap. 1 grátis"); }
-/* Em alta de verdade: pontuacao por visualizacoes + curtidas + avaliacao reais */
-let emAltaCache = {quando:0, pontos:{}};
+/* Em alta: maior nota media primeiro; desempate por visualizacoes, depois curtidas.
+   A lista recebida ja vem filtrada pelo genero ativo (Todos ou o selecionado). */
+let emAltaCache = {quando:0, dados:{}};
+function compararEmAlta(a,b){
+  const d=emAltaCache.dados;
+  const x=d[a.id]||{nota:a.nota||0,views:0,likes:a.likes||0};
+  const y=d[b.id]||{nota:b.nota||0,views:0,likes:b.likes||0};
+  return (y.nota-x.nota) || (y.views-x.views) || (y.likes-x.likes);
+}
 function ordenarEmAlta(lista){
-  const p = emAltaCache.pontos;
-  return lista.slice().sort((a,b)=>(p[b.id]||0)-(p[a.id]||0));
+  return lista.slice().sort(compararEmAlta);
 }
 async function buscarEmAlta(){
   if(Date.now()-emAltaCache.quando < 60000) return;
   if(typeof db==="undefined" || !db) return;
   try{
-    const pontos = {};
+    const dados = {};
     await Promise.all(LIVROS.map(async l=>{
       let views=0, likes=0, nota=0;
-      try{ const v=await db.collection("visualizacoes").doc(String(l.id)).get(); views=(v.data()||{}).total||0; }catch(e){}
+      try{ const v=await db.collection("visualizacoes").doc(String(l.id)).get(); views=Number((v.data()||{}).total)||0; }catch(e){}
       try{ const votos=(await db.collection("social").doc(String(l.id)).collection("votos").get()).docs.map(d=>d.data());
         likes=votos.filter(x=>x.curtiu).length;
         const notas=votos.filter(x=>x.nota); nota=notas.length?notas.reduce((a,x)=>a+x.nota,0)/notas.length:0;
         l.likes=likes; if(nota) l.nota=Math.round(nota*10)/10;
       }catch(e){}
-      pontos[l.id]=views + likes*3 + nota*2;
+      dados[l.id]={nota, views, likes};
     }));
-    emAltaCache={quando:Date.now(), pontos};
+    emAltaCache={quando:Date.now(), dados};
     const grade=document.getElementById("grade-inicio");
     if(grade){
       const cards=[...grade.querySelectorAll(".livro")];
       cards.sort((a,b)=>{
         const ida=(a.getAttribute("onclick")||"").match(/\d+/), idb=(b.getAttribute("onclick")||"").match(/\d+/);
-        return (pontos[idb?idb[0]:0]||0)-(pontos[ida?ida[0]:0]||0);
+        return compararEmAlta({id:ida?ida[0]:0},{id:idb?idb[0]:0});
       }).forEach(c=>grade.appendChild(c));
     }
   }catch(e){}
@@ -560,7 +566,7 @@ function telaInicio(){
     ${secaoSeguindo()}
     <h2>Gêneros</h2>
     <div class="generos">${GENEROS.map(g=>`<button class="chip ${g===generoAtivo?'ativo':''}" onclick="filtrarGenero('${g}')">${g}</button>`).join("")}</div>
-    <h2>Em alta no romance</h2>
+    <h2>Em alta</h2>
     <div class="grade" id="grade-inicio">
       ${lista.length ? lista.map(l=>`
         <button class="livro" onclick="telaLivro(${l.id})">
