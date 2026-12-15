@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#17102b">
-<script>window.ARCUS_VERSAO = "2026-12-15 17:40";</script>
+<script>window.ARCUS_VERSAO = "2026-12-15 19:35";</script>
 <script>
 /* ===== boot seguro: independe do app; nunca fica em carregando/preto ===== */
 (function(){
@@ -766,8 +766,10 @@ function trocarFotoPerfil(input){
   editarImagemArquivo(arq, {titulo:"Encaixar foto de perfil", largura:256, altura:256, redondo:true,
     aoSalvar: url => {
       minhaFoto = url;
-      if(usuarioAtual) db.collection("usuarios").doc(usuarioAtual.uid).set({foto:minhaFoto},{merge:true})
-        .then(()=>toast("Foto de perfil atualizada")).catch(()=>toast("Foto aplicada, mas não salvou na nuvem"));
+      try{ if(usuarioAtual){ const c=JSON.parse(localStorage.getItem("arcus_perfil_"+usuarioAtual.uid)||"{}"); c.foto=minhaFoto; if(meuBanner) c.banner=meuBanner; localStorage.setItem("arcus_perfil_"+usuarioAtual.uid, JSON.stringify(c)); } }catch(e){}
+      if(usuarioAtual && db) db.collection("usuarios").doc(usuarioAtual.uid).set({foto:minhaFoto},{merge:true})
+        .then(()=>{ publicarPerfilPublico(); toast("Foto de perfil atualizada"); })
+        .catch(()=>toast("Foto aplicada, mas não salvou na nuvem"));
       telaEditarPerfil();
     }});
 }
@@ -3370,7 +3372,7 @@ telaPerfilAutora = async nick => {
     Promise.resolve(promessa).catch(()=>fallback),
     new Promise(r=>setTimeout(()=>r(fallback),ms))]);
   const contCache=(()=>{ try{ return JSON.parse(
-    localStorage.getItem("arcus_contagens_"+nick)||"null")||{}; }
+    localStorage.getItem("arcus_contagens_v2_"+nick)||"null")||{}; }
     catch(e){ return {}; } })();
   const [docPerfil,totalSeguidoresLido]=await Promise.all([
     db?comTeto(db.collection("perfis").doc(nick).get().then(d=>d.data()||{}),2500,null)
@@ -3384,14 +3386,13 @@ telaPerfilAutora = async nick => {
   if(nick===meuUsuario){ nome=meuNome; foto=minhaFoto; banner=meuBanner; }
   const totalSeguidores = totalSeguidoresLido!=null
     ? totalSeguidoresLido : (contCache.seguidores||0);
+  /* seguindo NUNCA conta documentos seguir/* (cada pessoa tem doc
+     por @ e por uid: 2 pessoas viravam 4). O numero nasce so da
+     fonte canonica de pessoas unicas, que pinta por cima; aqui so
+     entra o cache canonico v2, nunca a contagem de documentos. */
   let totalSeguindo = contCache.seguindo||0, segueVoce = false;
-  if(db&&uidDela){
-    const [qSeguindo,docMeu]=await Promise.all([
-      comTeto(db.collection("seguir").where("seguidores","array-contains",uidDela).get(),2000,null),
-      nick!==meuUsuario
-        ? comTeto(db.collection("seguir").doc(meuUsuario).get(),2000,null)
-        : Promise.resolve(null)]);
-    if(qSeguindo) totalSeguindo=qSeguindo.size;
+  if(db&&uidDela&&nick!==meuUsuario){
+    const docMeu=await comTeto(db.collection("seguir").doc(meuUsuario).get(),2000,null);
     if(docMeu) segueVoce=((docMeu.data()||{}).seguidores||[]).includes(uidDela);
   }
   const obras = LIVROS.filter(l=>l.autora===nick);
@@ -10846,12 +10847,17 @@ function arcusDedupePessoas(docsSeguir, perfis, uidPessoa, autoresCatalogo){
   /* docsSeguir: ids dos documentos seguir/* que contem uidPessoa.
      perfis: [{id,uid,usuario,atual}]. Conta PESSOAS, nao documentos:
      seguir/{uid}, seguir/{@atual} e seguir/{@antigo} da mesma conta
-     viram 1. @ antigo sem perfil atual e fantasma: nao conta.
-     Autora de catalogo sem conta (ex.: @arcus antes do perfil oficial
-     existir) conta como pessoa pelo @. */
-  var porUid={}, nickParaUid={};
+     viram 1. @ antigo resolve pro uid atual da conta. O oficial e
+     UMA pessoa so: "arcus" e "arcus-oficial" sao a mesma identidade,
+     mesmo se perfis/arcus estiver com uid velho (de admin) — esse
+     uid velho nunca funde o oficial com a pessoa do admin.
+     Autora de catalogo sem conta conta como pessoa pelo @, mas so
+     quando nao ha identidade por uid pra ela. */
+  var porUid={}, nickParaUid={}, perfilOficial=null;
   (perfis||[]).forEach(function(p){
-    if(!p||!p.uid) return;
+    if(!p) return;
+    if(p.id==="arcus"||p.usuario==="arcus"){ perfilOficial=p; return; }
+    if(!p.uid) return;
     nickParaUid[p.id]=p.uid;
     if(p.usuario) nickParaUid[p.usuario]=p.uid;
     if(p.atual!==false){
@@ -10859,6 +10865,11 @@ function arcusDedupePessoas(docsSeguir, perfis, uidPessoa, autoresCatalogo){
       if(!ant||(p.atualizadoEm||0)>(ant.atualizadoEm||0)) porUid[p.uid]=p;
     }
   });
+  porUid["arcus-oficial"]={uid:"arcus-oficial",usuario:"arcus",
+    foto:(perfilOficial&&perfilOficial.foto)||"",
+    nome:(perfilOficial&&perfilOficial.nome)||"Arcus",atual:true};
+  nickParaUid["arcus"]="arcus-oficial";
+  nickParaUid["arcus-oficial"]="arcus-oficial";
   var uids={}, extras={};
   (docsSeguir||[]).forEach(function(id){
     var uid=porUid[id]?id:nickParaUid[id];
@@ -11072,8 +11083,8 @@ function arcusPodePersistirContagem(leituraCompleta){
         },{merge:true}).catch(function(){});
     }
   }
-  async function contagensDe(uidPessoa,nick){
-    var perfis=await lerPerfisCompleto();
+  async function contagensDe(uidPessoa,nick,perfisJaLidos){
+    var perfis=perfisJaLidos||await lerPerfisCompleto();
     if(!perfis) return null;
     var par=await Promise.all([
       pessoasSeguidores1105(uidPessoa,nick,perfis),
@@ -11104,13 +11115,13 @@ function arcusPodePersistirContagem(leituraCompleta){
     contarSeguidores=async function(nick){
       var perfis=await lerPerfisCompleto();
       if(!perfis){
-        var cache=lerJ("arcus_contagens_"+nick,null);
+        var cache=lerJ("arcus_contagens_v2_"+nick,null);
         return cache?cache.seguidores:0;
       }
       var uid=uidDeNick1105(nick,perfis);
       var pessoas=await pessoasSeguidores1105(uid,nick,perfis);
       if(!pessoas){
-        var c2=lerJ("arcus_contagens_"+nick,null);
+        var c2=lerJ("arcus_contagens_v2_"+nick,null);
         return c2?c2.seguidores:0;
       }
       return pessoas.length;
@@ -11162,31 +11173,31 @@ function arcusPodePersistirContagem(leituraCompleta){
       var contagens=null;
       var genAbertura=geracaoNav;
       try{
-        contagens=await Promise.race([(async function(){
+        /* sem corrida que desiste: aguarda a contagem canonica (cada
+           leitura tem teto proprio) e o resultado, mesmo tardio,
+           pinta neste mesmo perfil; perfis lidos uma vez so e
+           passados adiante, sem reler a colecao dentro da contagem */
         if(nick===oficialNick){
           var dadosOf=await dadosOficial1105();
           if(dadosOf) contagens={seguidores:dadosOf.seguidoresPessoas,
             seguindoPessoas:dadosOf.seguindoPessoas,perfis:dadosOf.perfis};
         }else{
-          var perfis=await lerPerfisCompleto(); /* com teto: lento usa cache */
+          var perfis=await lerPerfisCompleto();
           if(perfis){
             var uidDela=uidDeNick1105(nick,perfis);
-            if(uidDela) contagens=await contagensDe(uidDela,nick);
+            if(uidDela) contagens=await contagensDe(uidDela,nick,perfis);
           }
         }
-        return contagens;
-        })(),new Promise(function(r){
-          setTimeout(function(){ r(null); },2000); })]);
       }catch(e){ contagens=null; }
       if(genAbertura!==geracaoNav) return; /* saiu da tela: nao pinta */
       if(contagens){
         contagensTela={nick:nick,seguidores:contagens.seguidores.length,
           seguindo:contagens.seguindoPessoas.length};
-        gravarJ("arcus_contagens_"+nick,contagensTela);
+        gravarJ("arcus_contagens_v2_"+nick,contagensTela);
         if(uidAtual()&&uidDeNick1105(nick,contagens.perfis)===uidAtual())
           guardarContagemSegura(contagens.seguidores,contagens.seguindoPessoas);
       }else{
-        var cache=lerJ("arcus_contagens_"+nick,null);
+        var cache=lerJ("arcus_contagens_v2_"+nick,null);
         contagensTela=cache; /* falha: mostra o ultimo certo, nunca inventa */
       }
       var r=await telaAutoraAntes1105(nick);
@@ -12212,7 +12223,7 @@ function arcusPodePersistirContagem(leituraCompleta){
   }
   function fallbackPerfil(nick){
     var cache=lerJ("arcus_perfil_publico_"+nick,{})||{};
-    var cont=lerJ("arcus_contagens_"+nick,{})||{};
+    var cont=lerJ("arcus_contagens_v2_"+nick,{})||{};
     var obras=(typeof LIVROS!=="undefined"?LIVROS:[])
       .filter(function(l){ return l.autora===nick; });
     var nome=cache.nome||nick;
