@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#17102b">
-<script>window.ARCUS_VERSAO = "2026-12-15 07:30";</script>
+<script>window.ARCUS_VERSAO = "2026-12-15 08:40";</script>
 <script>
 /* ===== boot seguro: independe do app; nunca fica em carregando/preto ===== */
 (function(){
@@ -1635,7 +1635,7 @@ function telaGestao(){
     <h2>Contas cadastradas</h2>
     <div class="lista" id="g-contas"></div>
     <h2>Pagamentos do mês</h2>
-    <p class="muted" style="font-size:13.5px;line-height:1.55">O Arcus calcula sozinho: bolo das autoras dividido pelas páginas lidas de cada uma. Só você e a Nicoly veem este ranking.</p>
+    <p class="muted" style="font-size:13.5px;line-height:1.55">O Arcus calcula sozinho: 60% das assinaturas são das autoras, divididos pelas páginas lidas de cada uma no mês (dia 1 ao último dia); 40% ficam com a plataforma. O pagamento é feito dia 5 do mês seguinte, com baixa e comprovante. Só você e a Nicoly veem este ranking.</p>
     <div class="lista" id="g-pagamentos"><div class="girando" style="margin:10px auto"></div></div>
     <h2>Criar novo usuário Premium</h2>
     <div class="card">
@@ -2066,42 +2066,160 @@ virarPagina = dir => {
   virarBase(dir);
 };
 
+/* ===== repasse 60/40, fechamento mensal, baixa + comprovante ===== */
+const REPASSE_AUTORAS = 0.6; /* 60% autoras / 40% plataforma (Henrique + Nicoly) */
+function mesAnteriorDe(mes){ const [a,m]=mes.split("-").map(Number); const d=new Date(a,m-2,1);
+  return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0"); }
+function nomeMes(mes){ const [a,m]=String(mes||"").split("-").map(Number);
+  const nomes=["janeiro","fevereiro","março","abril","maio","junho","julho","agosto","setembro","outubro","novembro","dezembro"];
+  return (nomes[m-1]||mes)+" de "+a; }
+function diaPagamento(mes){ const [a,m]=String(mes||"").split("-").map(Number);
+  const d=new Date(a,m,5); return "5 de "+nomeMes(d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")); }
+window._comprovantes = window._comprovantes || {};
+function verComprovante(id){
+  const url = window._comprovantes[id]; if(!url) return;
+  const fundo=document.createElement("div");
+  fundo.style.cssText="position:fixed;inset:0;z-index:9999;background:rgba(10,6,24,.94);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:18px";
+  fundo.innerHTML='<img alt="Comprovante de pagamento" style="max-width:100%;max-height:82dvh;border-radius:12px">'
+    +'<button class="btn sec" style="padding:10px 26px">Fechar</button>';
+  fundo.querySelector("img").src=url;
+  fundo.onclick=()=>fundo.remove();
+  document.body.appendChild(fundo);
+}
+async function dadosMesPagamento(mes){
+  const [leit,cods,us,pags] = await Promise.all([
+    db.collection("leituras").where("mes","==",mes).get(),
+    db.collection("codigos").get(),
+    db.collection("usuarios").get(),
+    db.collection("pagamentos").where("mes","==",mes).get()]);
+  const contas={}; us.forEach(d=>contas[d.id]=d.data());
+  const agora=Date.now(); let assinantes=0;
+  cods.forEach(d=>{ const c=d.data(); if(c.usadoEm && c.usadoEm.toMillis()+c.dias*86400000>agora) assinantes++; });
+  const bolo = assinantes*10*REPASSE_AUTORAS;
+  const plataforma = assinantes*10*(1-REPASSE_AUTORAS);
+  const linhas = leit.docs.map(d=>d.data()).filter(x=>x.paginas>0).sort((a,b)=>b.paginas-a.paginas);
+  const totalPag = linhas.reduce((s,x)=>s+x.paginas,0);
+  const gerados={}; pags.forEach(d=>gerados[d.id]=d.data());
+  return {mes,bolo,plataforma,assinantes,totalPag,linhas,contas,gerados};
+}
+function rankingMesHtml(p,titulo){
+  if(!p.linhas.length) return '<h3 style="margin:14px 0 6px">'+titulo+'</h3><p class="muted">Nenhuma página lida por assinantes em '+nomeMes(p.mes)+'. Assinantes ativos: '+p.assinantes+' · bolo das autoras (60%): '+moeda(p.bolo)+' · plataforma (40%): '+moeda(p.plataforma)+'.</p>';
+  return '<h3 style="margin:14px 0 6px">'+titulo+'</h3>'
+    + '<p class="muted" style="font-size:13.5px">'+p.assinantes+' assinante(s) ativo(s) · bolo das autoras (60%): <b>'+moeda(p.bolo)+'</b> · plataforma (40%): '+moeda(p.plataforma)+' · '+p.totalPag.toLocaleString("pt-BR")+' páginas lidas em '+nomeMes(p.mes)+' · pagamento dia '+diaPagamento(p.mes)+'</p>'
+    + p.linhas.map((x,i)=>{ const conta=p.contas[x.autorUid]||{}; const valor=p.totalPag?p.bolo*x.paginas/p.totalPag:0;
+      const gerado=p.gerados[p.mes+"_"+x.autorUid];
+      const estado=gerado?(gerado.pago?"Pago":"Pagamento gerado · aguardando dia "+diaPagamento(p.mes)):"A pagar · "+moeda(valor);
+      return '<div class="item"><div style="flex:1;min-width:0;overflow-wrap:anywhere"><h4>'+(i+1)+'º '+esc(conta.nome||x.autora||"Autora")+' <span class="muted">@'+esc(conta.usuario||x.autora||"")+'</span></h4>'
+      +'<p>'+x.paginas.toLocaleString("pt-BR")+' páginas lidas · chave Pix: '+esc(conta.pix||"não cadastrada")+(conta.whatsapp?' · WhatsApp: '+esc(conta.whatsapp):'')+'</p>'
+      +'<span class="tag">'+estado+(gerado?" · "+moeda(Number(gerado.valor||0)):"")+'</span></div></div>'; }).join("")
+    + '<button class="btn" style="width:100%;margin-top:12px" onclick="fecharMesPagamentos(\''+p.mes+'\')">Fechar '+nomeMes(p.mes)+' e gerar pagamentos</button>';
+}
 async function carregarPagamentos(){
   const el = document.getElementById("g-pagamentos"); if(!el || !db) return;
   try{
-    const mes = mesAtual();
-    const [leit, cods, us] = await Promise.all([
-      db.collection("leituras").where("mes","==",mes).get(),
-      db.collection("codigos").get(),
-      db.collection("usuarios").get()]);
-    const contas={}; us.forEach(d=>contas[d.id]=d.data());
-    const agora=Date.now();
-    let assinantes=0;
-    cods.forEach(d=>{ const c=d.data(); if(c.usadoEm && c.usadoEm.toMillis()+c.dias*86400000>agora) assinantes++; });
-    const bolo = assinantes*10*0.7;
-    const linhas = leit.docs.map(d=>d.data()).filter(x=>x.paginas>0).sort((a,b)=>b.paginas-a.paginas);
-    const totalPag = linhas.reduce((s,x)=>s+x.paginas,0);
-    window._pagMes = {mes, bolo, assinantes, totalPag, linhas};
-    if(!linhas.length){ el.innerHTML='<p class="muted">Nenhuma página lida por assinantes neste mês ainda. Assinantes ativos: '+assinantes+' · bolo das autoras: '+moeda(bolo)+'.</p>'; return; }
-    el.innerHTML = '<p class="muted" style="font-size:13.5px">'+assinantes+' assinante(s) ativo(s) · bolo (70%): <b>'+moeda(bolo)+'</b> · '+totalPag.toLocaleString("pt-BR")+' páginas lidas no mês</p>'
-      + linhas.map((x,i)=>{ const conta=contas[x.autorUid]||{}; const valor=totalPag?bolo*x.paginas/totalPag:0;
-        return '<div class="item"><div style="flex:1;min-width:0;overflow-wrap:anywhere"><h4>'+(i+1)+'º '+esc(conta.nome||x.autora||"Autora")+' <span class="muted">@'+esc(conta.usuario||x.autora||"")+'</span></h4>'
-        +'<p>'+x.paginas.toLocaleString("pt-BR")+' páginas lidas · chave Pix: '+esc(conta.pix||"não cadastrada")+(conta.whatsapp?' · WhatsApp: '+esc(conta.whatsapp):'')+'</p>'
-        +'<span class="tag">A pagar · '+moeda(valor)+'</span></div></div>'; }).join("")
-      + '<button class="btn" style="width:100%;margin-top:12px" onclick="fecharMesPagamentos()">Fechar o mês e gerar pagamentos</button>';
-  }catch(e){ el.innerHTML='<p class="muted">Não consegui carregar os pagamentos. Confira as regras do Firebase (coleção leituras).</p>'; }
+    const mes = mesAtual(), anterior = mesAnteriorDe(mes);
+    const [atual,passado,todos] = await Promise.all([
+      dadosMesPagamento(mes), dadosMesPagamento(anterior),
+      db.collection("pagamentos").get()]);
+    window._pagMeses = {}; window._pagMeses[mes]=atual; window._pagMeses[anterior]=passado;
+    window._pagMes = atual;
+    const lista = todos.docs.map(d=>({id:d.id,...d.data()}))
+      .sort((a,b)=>String(b.mes).localeCompare(String(a.mes)) || Number(a.pago)-Number(b.pago));
+    const contas = atual.contas;
+    const geradosHtml = lista.length ? '<h3 style="margin:18px 0 6px">Pagamentos gerados e histórico</h3>'
+      + lista.map(x=>{ const conta=contas[x.autorUid]||{};
+        if(x.comprovante) window._comprovantes[x.id]=x.comprovante;
+        const acoes = x.pago
+          ? (x.comprovante?'<button class="btn sec" style="padding:9px 14px" onclick="verComprovante(\''+x.id+'\')">Ver comprovante</button>':"")
+          : '<label class="btn sec" style="padding:9px 14px;cursor:pointer">Pagar e anexar comprovante<input type="file" accept="image/*" style="display:none" onchange="pagarComComprovante(this,\''+x.id+'\')"></label>'
+            +'<button class="btn sec" style="padding:9px 14px" onclick="darBaixaPagamento(\''+x.id+'\')">Dar baixa sem comprovante</button>';
+        return '<div class="item"><div style="flex:1;min-width:0;overflow-wrap:anywhere"><h4>'+esc(conta.nome||x.autora||"Autora")+' <span class="muted">@'+esc(conta.usuario||x.autora||"")+'</span></h4>'
+          +'<p>'+nomeMes(x.mes)+' · '+Number(x.paginas||0).toLocaleString("pt-BR")+' páginas · chave Pix: '+esc(conta.pix||x.pix||"não cadastrada")+'</p>'
+          +'<span class="tag">'+(x.pago?("Pago"+(x.pagoEm?" em "+new Date(x.pagoEm).toLocaleDateString("pt-BR"):"")):("Aguardando pagamento · dia "+diaPagamento(x.mes)))+' · '+moeda(Number(x.valor||0))+'</span>'
+          +'<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">'+acoes+'</div></div></div>'; }).join("")
+      : '<h3 style="margin:18px 0 6px">Pagamentos gerados e histórico</h3><p class="muted">Nenhum pagamento gerado ainda. Feche um mês acima para gerar.</p>';
+    el.innerHTML = rankingMesHtml(passado,"Mês anterior ("+nomeMes(anterior)+")")
+      + rankingMesHtml(atual,"Mês atual em andamento ("+nomeMes(mes)+")")
+      + geradosHtml;
+  }catch(e){ el.innerHTML='<p class="muted">Não consegui carregar os pagamentos. Confira as regras do Firebase (coleções leituras e pagamentos).</p>'; }
 }
-async function fecharMesPagamentos(){
-  const p = window._pagMes; if(!p || !p.linhas.length) return;
-  if(!confirm("Fechar "+p.mes+" e gerar os pagamentos das autoras?")) return;
+async function fecharMesPagamentos(mes){
+  mes = mes || mesAtual();
+  let p = (window._pagMeses||{})[mes];
+  try{ if(!p) p = await dadosMesPagamento(mes); }catch(e){ toast("Não consegui carregar o mês"); return; }
+  if(!p.linhas.length){ toast("Nenhuma página lida em "+nomeMes(mes)); return; }
+  if(!confirm("Fechar "+nomeMes(mes)+" e gerar os pagamentos das autoras? O pagamento é dia "+diaPagamento(mes)+". Quem já foi pago não é alterado.")) return;
   try{
     for(const x of p.linhas){
+      const id=p.mes+"_"+x.autorUid, existente=p.gerados[id];
+      if(existente && existente.pago) continue; /* baixa e historico nunca sao apagados */
       const valor = p.totalPag ? Math.round(p.bolo*x.paginas/p.totalPag*100)/100 : 0;
-      await db.collection("pagamentos").doc(p.mes+"_"+x.autorUid).set(
-        {autorUid:x.catalogo?"":x.autorUid, mes:p.mes, paginas:x.paginas, valor, pago:false, criadoEm:Date.now()},{merge:true});
+      const conta=p.contas[x.autorUid]||{};
+      await db.collection("pagamentos").doc(id).set(
+        {autorUid:x.autorUid, autora:conta.usuario||x.autora||"", mes:p.mes,
+         paginas:x.paginas, totalPaginasMes:p.totalPag, assinantes:p.assinantes,
+         percentualAutoras:60, valor, pix:conta.pix||"",
+         pago:false, status:"aguardando", vencimento:diaPagamento(p.mes),
+         fechadoEm:Date.now(), criadoEm:(existente&&existente.criadoEm)||Date.now()},
+        {merge:true});
     }
-    toast("Pagamentos do mês gerados");
+    toast("Pagamentos de "+nomeMes(mes)+" gerados");
+    carregarPagamentos();
   }catch(e){ toast("Não consegui gerar. Confira as regras (pagamentos)"); }
+}
+function comprovanteReduzido(arq,pronto){
+  const img=new Image();
+  img.onload=()=>{
+    const escala=Math.min(1,900/Math.max(img.width,img.height));
+    const cv=document.createElement("canvas");
+    cv.width=Math.max(1,Math.round(img.width*escala));
+    cv.height=Math.max(1,Math.round(img.height*escala));
+    cv.getContext("2d").drawImage(img,0,0,cv.width,cv.height);
+    pronto(cv.toDataURL("image/jpeg",0.72));
+  };
+  img.onerror=()=>toast("Não consegui abrir essa imagem");
+  img.src=URL.createObjectURL(arq);
+}
+async function notificarPagamento(x){
+  try{
+    const conta=(await db.collection("usuarios").doc(x.autorUid).get()).data()||{};
+    const nick=conta.usuario||x.autora;
+    const item={tipo:"pagamento",de:meuUsuario,deUid:usuarioAtual?usuarioAtual.uid:"",
+      foto:minhaFoto||"",quando:Date.now(),mes:x.mes,valor:Number(x.valor||0),
+      texto:"Seu pagamento de "+nomeMes(x.mes)+" ("+moeda(Number(x.valor||0))+") foi feito. O comprovante está em Estúdio → Pagamentos."};
+    const envios=[];
+    if(nick) envios.push(db.collection("notificacoes").doc(nick).collection("itens").add(item));
+    if(x.autorUid && x.autorUid!==nick) envios.push(db.collection("notificacoes").doc(x.autorUid).collection("itens").add(item));
+    await Promise.allSettled(envios);
+  }catch(e){}
+}
+async function baixarPagamento(id,comprovante){
+  const ref=db.collection("pagamentos").doc(id);
+  const snap=await ref.get();
+  if(!snap.exists){ toast("Pagamento não encontrado"); return; }
+  const x={id,...snap.data()};
+  if(x.pago){ toast("Esse pagamento já teve baixa"); carregarPagamentos(); return; }
+  const dados={pago:true,status:"pago",pagoEm:Date.now(),
+    pagoPor:usuarioAtual?usuarioAtual.uid:""};
+  if(comprovante) dados.comprovante=comprovante;
+  await ref.set(dados,{merge:true});
+  await notificarPagamento(x);
+  toast("Baixa feita · autora notificada");
+  carregarPagamentos();
+}
+async function pagarComComprovante(input,id){
+  const arq=input.files&&input.files[0]; if(!arq) return;
+  if(!confirm("Confirmar o pagamento e anexar este comprovante? A autora será notificada.")){ input.value=""; return; }
+  toast("Enviando comprovante...");
+  comprovanteReduzido(arq,async url=>{
+    try{ await baixarPagamento(id,url); }
+    catch(e){ toast("Não consegui dar a baixa. Confira as regras (pagamentos)"); }
+  });
+}
+async function darBaixaPagamento(id){
+  if(!confirm("Dar baixa neste pagamento sem comprovante? A autora será notificada.")) return;
+  try{ await baixarPagamento(id,""); }
+  catch(e){ toast("Não consegui dar a baixa. Confira as regras (pagamentos)"); }
 }
 async function carregarMeusPagamentos(){
   const el=document.getElementById("meus-pagamentos"); if(!el||!db||!usuarioAtual) return;
@@ -2110,9 +2228,15 @@ async function carregarMeusPagamentos(){
       db.collection("pagamentos").where("autorUid","==",usuarioAtual.uid).get(),
       db.collection("usuarios").doc(usuarioAtual.uid).get()]);
     const dados=u.data()||{};
-    const lista=q.docs.map(d=>d.data()).sort((a,b)=>b.mes.localeCompare(a.mes));
-    el.innerHTML = (lista.length ? lista.map(x=>'<div class="item"><div style="flex:1"><h4>'+esc(x.mes)+'</h4><p>'+Number(x.paginas||0).toLocaleString("pt-BR")+' páginas lidas</p><span class="tag">'+(x.pago?"Pago":"A receber")+' · '+moeda(Number(x.valor||0))+'</span></div></div>').join("")
-      : '<p class="muted" style="font-size:14px;line-height:1.55">Nenhum pagamento ainda. Quando suas obras forem lidas por assinantes, os pagamentos aparecem aqui.</p>')
+    const lista=q.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>String(b.mes).localeCompare(String(a.mes)));
+    el.innerHTML = (lista.length ? lista.map(x=>{
+        if(x.comprovante) window._comprovantes[x.id]=x.comprovante;
+        return '<div class="item"><div style="flex:1;min-width:0"><h4>'+nomeMes(x.mes)+'</h4>'
+          +'<p>'+Number(x.paginas||0).toLocaleString("pt-BR")+' páginas lidas por assinantes</p>'
+          +'<span class="tag">'+(x.pago?("Pago"+(x.pagoEm?" em "+new Date(x.pagoEm).toLocaleDateString("pt-BR"):"")):("A receber · dia "+diaPagamento(x.mes)))+' · '+moeda(Number(x.valor||0))+'</span>'
+          +(x.comprovante?'<div style="margin-top:10px"><button class="btn sec" style="padding:9px 14px" onclick="verComprovante(\''+x.id+'\')">Ver comprovante</button></div>':"")
+          +'</div></div>'; }).join("")
+      : '<p class="muted" style="font-size:14px;line-height:1.55">Nenhum pagamento ainda. Quando suas obras forem lidas por assinantes, os pagamentos aparecem aqui. Você recebe 60% das assinaturas, divididos pelas páginas lidas, com pagamento dia 5 do mês seguinte.</p>')
       + '<div class="card" style="margin-top:12px"><div class="campo"><label>Sua chave Pix (pra receber)</label><input id="meu-pix" value="'+esc(dados.pix||"")+'" placeholder="CPF, e-mail, telefone ou chave aleatória"></div>'
       + '<div class="campo"><label>Seu WhatsApp</label><input id="meu-whats" value="'+esc(dados.whatsapp||"")+'" placeholder="(92) 99999-9999"></div>'
       + '<button class="btn" style="width:100%" onclick="salvarPix()">Salvar dados de recebimento</button></div>';
@@ -2577,7 +2701,11 @@ async function carregarNotificacoesSeguidor(){
   try{
     const snap = await db.collection("notificacoes").doc(meuUsuario).collection("itens").get();
     const lista = snap.docs.map(d=>d.data()).sort((a,b)=>b.quando-a.quando);
-    el.innerHTML = lista.length ? lista.map(n=>`
+    el.innerHTML = lista.length ? lista.map(n=> n.tipo==="pagamento" ? `
+      <button class="item" style="width:100%;text-align:left" onclick="telaPagamentosEstudio()">
+        <div style="width:48px;height:48px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:rgba(124,58,237,.22);font-size:22px;flex:0 0 auto">💸</div>
+        <div style="flex:1;min-width:0"><h4>Pagamento recebido</h4><p>${esc(n.texto||"Seu pagamento foi feito.")}<br>${tempoAtras(n.quando)}</p></div>
+      </button>` : `
       <button class="item" style="width:100%;text-align:left" onclick="telaPerfilAutora('${esc(n.de)}')">
         ${n.foto?`<img src="${n.foto}" style="width:48px;height:48px;border-radius:50%;object-fit:cover">`:avatarPadrao(48,n.de)}
         <div style="flex:1;min-width:0"><h4>@${esc(n.de)} começou a seguir você</h4><p>${tempoAtras(n.quando)}</p></div>
@@ -7729,6 +7857,380 @@ telaPerfilAutora = async nick => {
     ajustarNav:ajustarNav,
     avisarOffline:avisarOffline
   };
+})();
+</script>
+
+<script>
+/* ===== rodada 2026-12-15 08:40: curtida por conta, loading unico,
+   conta nova zerada, estante pronta, seguir de volta na lista ===== */
+(function(){
+  "use strict";
+  var appEl=document.getElementById("app");
+  function uidAtual(){ try{ return (typeof usuarioAtual!=="undefined"&&usuarioAtual&&usuarioAtual.uid)||""; }catch(e){ return ""; } }
+  function lerJ(k,d){ try{ var v=JSON.parse(localStorage.getItem(k)||"null"); return v==null?d:v; }catch(e){ return d; } }
+
+  /* ---------- 2+3: UMA tela de carregamento, bolinha girando de verdade ----------
+     Causa da bolinha parada: cada camada recriava a tela de carregamento
+     (duas telas seguidas + overlay da obra), e recriar o elemento reinicia a
+     animacao no angulo zero -- parecia parada. Agora existe UM overlay fixo
+     fora do #app, criado uma vez e nunca recriado; mostrar() de qualquer
+     tela de carregamento antiga so exibe esse overlay, e o conteudo real
+     esconde. Sem segunda tela e sem "Demorou pra abrir" enquanto carrega. */
+  var st=document.createElement("style");
+  st.textContent=
+    "@keyframes arcus-spin-final{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}"
+    +"#arcus-loading-final{position:fixed;inset:0;z-index:9998;display:none;flex-direction:column;align-items:center;justify-content:center;gap:20px;background:linear-gradient(180deg,#2a1454,#17102b)}"
+    +"#arcus-loading-final .arcus-spin-final{width:46px;height:46px;border-radius:50%;border:4px solid rgba(255,255,255,.22);border-top-color:#e879f9;animation:arcus-spin-final .8s linear infinite;will-change:transform}";
+  document.head.appendChild(st);
+  var overlay=document.createElement("div");
+  overlay.id="arcus-loading-final";
+  overlay.innerHTML='<div style="font-family:\'Playfair Display\',serif;font-size:54px;font-weight:800;color:#fff">Arc<span style="background:linear-gradient(90deg,#fde68a,#f9a8d4,#c4b5fd,#7dd3fc);-webkit-background-clip:text;background-clip:text;color:transparent">us</span></div>'
+    +'<div class="arcus-spin-final"></div>'
+    +'<p style="margin:0;color:#e9e2ff;font-weight:800">Carregando...</p>';
+  document.body.appendChild(overlay);
+  var spinEl=overlay.querySelector(".arcus-spin-final");
+  try{ /* WAAPI: roda no compositor, nao para com a thread ocupada */
+    if(spinEl.animate) spinEl.animate(
+      [{transform:"rotate(0deg)"},{transform:"rotate(360deg)"}],
+      {duration:800,iterations:Infinity,easing:"linear"});
+  }catch(e){}
+  var loadingDesde=0, loadingTimer=null;
+  function mostrarLoadingFinal(){
+    if(overlay.style.display!=="flex"){
+      overlay.style.display="flex"; loadingDesde=Date.now();
+      clearTimeout(loadingTimer);
+      loadingTimer=setTimeout(function(){ /* teto de seguranca: nunca preso */
+        esconderLoadingFinal(); avisarOfflineFinal();
+      },15000);
+    }
+  }
+  function esconderLoadingFinal(){
+    overlay.style.display="none"; clearTimeout(loadingTimer);
+    var splash=document.getElementById("splash-arcus");
+    if(splash) splash.remove();
+  }
+  /* abertura do app usa a mesma tela */
+  if(document.getElementById("splash-arcus")) mostrarLoadingFinal();
+
+  /* balao offline vermelho, 2s */
+  var balaoOff=null;
+  function avisarOfflineFinal(){
+    try{
+      if(navigator.onLine!==false) return;
+      if(balaoOff) balaoOff.remove();
+      balaoOff=document.createElement("div");
+      balaoOff.id="arcus-offline-final";
+      balaoOff.textContent="Você está offline";
+      balaoOff.style.cssText="position:fixed;left:50%;bottom:104px;transform:translateX(-50%);z-index:10001;background:#dc2626;color:#fff;border-radius:999px;padding:12px 20px;font-weight:800;font-size:14px;box-shadow:0 14px 30px rgba(0,0,0,.45);pointer-events:none";
+      document.body.appendChild(balaoOff);
+      setTimeout(function(){ if(balaoOff){ balaoOff.remove(); balaoOff=null; } },2000);
+    }catch(e){}
+  }
+  window.addEventListener("offline",function(){ setTimeout(avisarOfflineFinal,50); });
+  if(navigator.onLine===false) setTimeout(avisarOfflineFinal,800);
+  /* balao offline antigo (roxo) vira vermelho, sem duplicar */
+  if(window.MutationObserver){
+    new MutationObserver(function(muts){
+      muts.forEach(function(m){
+        m.addedNodes&&m.addedNodes.forEach(function(n){
+          if(n.nodeType===1&&n.id!=="arcus-offline-final"
+             &&n.textContent&&n.textContent.trim()==="Você está offline"){
+            n.style.background="#dc2626"; n.style.border="none";
+          }
+          if(n.nodeType===1&&n.classList&&n.classList.contains("carregando-perfil")
+             &&n.parentNode===document.body){
+            n.remove(); mostrarLoadingFinal();
+          }
+        });
+      });
+    }).observe(document.body,{childList:true});
+  }
+
+  if(typeof mostrar==="function"){
+    var mostrarAntesFinal=mostrar;
+    mostrar=function(html){
+      if(typeof html==="string"
+         &&(html.indexOf("carregando-perfil")>=0||html.indexOf("Demorou pra abrir")>=0)){
+        mostrarLoadingFinal(); return;
+      }
+      esconderLoadingFinal();
+      return mostrarAntesFinal(html);
+    };
+  }
+  if(typeof telaCarregandoArcus==="function"){
+    telaCarregandoArcus=function(){ mostrarLoadingFinal(); };
+  }
+
+  /* ---------- 4: conta nova nasce zerada, dados sempre da conta logada ----------
+     Causa: estado global (estanteIds, lidas dos LIVROS, caches de numero)
+     nao era limpo ao trocar de conta; a uniao com o cache gravava os dados
+     da conta anterior na conta nova. Agora trocar de uid zera o estado
+     antes de carregar o que e daquela conta. */
+  var ultimoUid="";
+  var limpezaAtivaUid="";
+  function zerarEstadoConta(){
+    try{ estanteIds=[]; }catch(e){}
+    try{ seguindo=[]; }catch(e){}
+    try{ meusSeguidores=0; }catch(e){}
+    try{ if(typeof LIVROS!=="undefined") LIVROS.forEach(function(l){ l.lidas=0; }); }catch(e){}
+    try{ if(typeof progresso!=="undefined"&&progresso)
+      Object.keys(progresso).forEach(function(k){ delete progresso[k]; }); }catch(e){}
+    window.__paginasLidasCacheN=0;
+    window.__seguindoCacheN=0;
+    window.__seguidoresCacheN=0;
+    try{ /* cache de voto antigo sem conta: fora */
+      var apagar=[];
+      for(var i=0;i<localStorage.length;i++){
+        var k=localStorage.key(i);
+        if(k&&/^arcus_voto_\d+$/.test(k)) apagar.push(k);
+      }
+      apagar.forEach(function(k){ localStorage.removeItem(k); });
+    }catch(e){}
+  }
+  function prepararConta(uid){
+    if(uid&&ultimoUid&&uid!==ultimoUid) zerarEstadoConta();
+    if(uid) ultimoUid=uid;
+  }
+  if(typeof carregarLocal==="function"){
+    var carregarLocalAntesFinal=carregarLocal;
+    carregarLocal=function(uid){ prepararConta(uid); return carregarLocalAntesFinal(uid); };
+  }
+  if(typeof sairConta==="function"){
+    var sairAntesFinal=sairConta;
+    sairConta=function(){ zerarEstadoConta(); ultimoUid=""; return sairAntesFinal(); };
+  }
+  /* limpeza unica da conta ja contaminada: paginas/estante sem nenhuma
+     posicao de leitura salva = numero inventado de outra conta */
+  function posicoesVazias(uid){
+    var p=lerJ("arcus_posicoes_"+uid,{});
+    return !p||Object.keys(p).filter(function(k){return k!=="_ultimo";}).length===0;
+  }
+  if(typeof carregarPerfil==="function"){
+    var carregarPerfilAntesFinal=carregarPerfil;
+    carregarPerfil=async function(u){
+      prepararConta(u&&u.uid);
+      var r=await carregarPerfilAntesFinal(u);
+      try{
+        var uid=u.uid, flag="arcus_limpeza_conta_v2_"+uid;
+        if(!localStorage.getItem(flag)&&posicoesVazias(uid)){
+          var mapa=lerJ("arcus_lidas_"+uid,{});
+          var soma=Object.values(mapa||{}).reduce(function(s,n){return s+(Number(n)||0);},0);
+          var estCache=lerJ("arcus_estante_"+uid,[]);
+          if(soma>0||(Array.isArray(estCache)&&estCache.length)){
+            limpezaAtivaUid=uid;
+            estanteIds=[];
+            if(typeof LIVROS!=="undefined") LIVROS.forEach(function(l){ l.lidas=0; });
+            window.__paginasLidasCacheN=0;
+            localStorage.setItem("arcus_lidas_"+uid,"{}");
+            localStorage.setItem("arcus_estante_"+uid,"[]");
+            localStorage.removeItem("arcus_estante_qtd_"+uid);
+            var d=lerJ("arcus_"+uid,{})||{}; d.lidas={}; d.estanteIds=[];
+            localStorage.setItem("arcus_"+uid,JSON.stringify(d));
+            if(typeof db!=="undefined"&&db) db.collection("usuarios").doc(uid).set(
+              {estante:[],progresso:{},estado:{estanteIds:[],lidas:{},progresso:{}}},
+              {merge:true}).catch(function(){});
+          }
+        }
+        localStorage.setItem(flag,"1");
+      }catch(e){}
+      return r;
+    };
+  }
+  /* enquanto a limpeza vale, camada antiga nao regrava numero inventado */
+  try{
+    var setItemAntes=localStorage.setItem.bind(localStorage);
+    localStorage.setItem=function(k,v){
+      try{
+        if(limpezaAtivaUid&&uidAtual()===limpezaAtivaUid&&posicoesVazias(limpezaAtivaUid)){
+          if(k==="arcus_lidas_"+limpezaAtivaUid){
+            var m=JSON.parse(v||"{}");
+            var s=Object.values(m||{}).reduce(function(a,n){return a+(Number(n)||0);},0);
+            if(s>0) v="{}";
+          }
+          if(k==="arcus_estante_"+limpezaAtivaUid&&v&&v!=="[]") v="[]";
+          if(k==="arcus_estante_qtd_"+limpezaAtivaUid) return;
+        }
+      }catch(e){}
+      return setItemAntes(k,v);
+    };
+  }catch(e){}
+
+  /* numeros do perfil sempre da conta logada */
+  function pintarNumerosConta(){
+    if(!appEl||!appEl.querySelector(".stat")) return;
+    var uid=uidAtual(); if(!uid) return;
+    var mapa=lerJ("arcus_lidas_"+uid,{});
+    var paginas=posicoesVazias(uid)&&limpezaAtivaUid===uid?0
+      :Object.values(mapa||{}).reduce(function(s,n){return s+(Number(n)||0);},0);
+    var ids=(typeof estanteIds!=="undefined"?estanteIds:[])||[];
+    var removidos=new Set((lerJ("arcus_estante_removidos_"+uid,[])||[]).map(String));
+    var naEstante=[...new Set(ids.map(String))].filter(function(id){return !removidos.has(id);}).length;
+    if(limpezaAtivaUid===uid&&posicoesVazias(uid)) naEstante=0;
+    appEl.querySelectorAll(".stat").forEach(function(st){
+      var rot=st.querySelector("small"),val=st.querySelector("b");
+      if(!rot||!val) return;
+      var t=rot.textContent.trim();
+      if(t==="páginas lidas"&&val.textContent!==String(paginas)) val.textContent=paginas;
+      if(t==="na estante"&&val.textContent!==String(naEstante)) val.textContent=naEstante;
+    });
+  }
+  if(typeof telaPerfil==="function"){
+    var telaPerfilAntesFinal=telaPerfil;
+    telaPerfil=async function(){
+      var r=await telaPerfilAntesFinal();
+      pintarNumerosConta();
+      setTimeout(pintarNumerosConta,300);
+      return r;
+    };
+  }
+
+  /* ---------- 5: estante pronta, sem "carregando" ---------- */
+  function catalogoDoCache(){
+    try{
+      if(typeof LIVROS==="undefined"||LIVROS.length) return;
+      var cacheCat=lerJ("arcus_catalogo",[])||[];
+      cacheCat.forEach(function(x){
+        var id=Number(x.id); if(!id) return;
+        LIVROS.push({id:id,nuvem:true,autorUid:x.catalogo?"":x.autorUid,
+          titulo:x.titulo||"",autora:x.autora||"",capa:x.capa||"",lombada:x.lombada||"",
+          genero:x.genero||"",area:x.area==="gratis"?"gratis":"paga",sinopse:x.sinopse||"",
+          total:Number(x.capitulos)||1,paginas:(Number(x.capitulos)||1)*5,
+          nota:0,likes:0,completo:!!x.completo,lidas:0,textos:{},
+          cor:"linear-gradient(160deg,#7c3aed,#db2777 60%,#f59e0b)",
+          data:new Date(Number(x.criadoEm)||Date.now()).toISOString()});
+      });
+    }catch(e){}
+  }
+  if(typeof telaEstante==="function"){
+    var telaEstanteAntesFinal=telaEstante;
+    telaEstante=function(){
+      catalogoDoCache();
+      var uid=uidAtual();
+      if(uid&&limpezaAtivaUid===uid&&posicoesVazias(uid)){ try{ estanteIds=[]; }catch(e){} }
+      var r=telaEstanteAntesFinal();
+      try{
+        var temLivro=!!appEl.querySelector(".lombada");
+        appEl.querySelectorAll("p").forEach(function(p){
+          var t=p.textContent.trim();
+          if(t.indexOf("Carregando sua estante")===0||t==="Sua estante está vazia. Comece um livro e ele aparece aqui.")
+            p.textContent=temLivro?"":"Você ainda não tem livro na estante.";
+          else if(t==="Carregando…"||t==="Nada por aqui ainda.")
+            p.textContent=temLivro?"":"Você ainda não leu nenhum livro.";
+        });
+      }catch(e){}
+      return r;
+    };
+  }
+
+  /* ---------- 1: curtida por conta ---------- */
+  function chaveVoto(id){ return "arcus_voto_"+uidAtual()+"_"+id; }
+  if(typeof votar==="function"){
+    votar=async function(dados){
+      var id=(typeof livroAberto!=="undefined")?livroAberto:null;
+      try{
+        var atual=lerJ(chaveVoto(id),{})||{};
+        localStorage.setItem(chaveVoto(id),JSON.stringify(Object.assign({},atual,dados)));
+        localStorage.removeItem("arcus_voto_"+id);
+      }catch(e){}
+      try{
+        if(typeof db!=="undefined"&&db&&uidAtual())
+          await social(id).collection("votos").doc(uidAtual()).set(dados,{merge:true});
+      }catch(e){ if(typeof falhou==="function") falhou(); }
+    };
+  }
+  if(typeof curtirLivro==="function"){
+    curtirLivro=function(btn){
+      var curtido=btn.classList.toggle("curtido");
+      btn.dataset.curtido=curtido?"1":"0";
+      var span=btn.querySelector("span");
+      var n=Number(String(span?span.textContent:"").replace(/\D/g,""))||0;
+      n=Math.max(0,n+(curtido?1:-1));
+      if(span) span.textContent=n;
+      var lk=document.getElementById("likes-obra");
+      if(lk&&/likes/.test(lk.textContent)) lk.textContent="♥ "+n+" likes";
+      else if(lk) lk.textContent="♥ "+n;
+      var l=(typeof LIVROS!=="undefined"?LIVROS:[]).find(function(x){
+        return x.id===(typeof livroAberto!=="undefined"?livroAberto:null); });
+      if(l) l.likes=n;
+      votar({curtiu:curtido,quando:Date.now()});
+    };
+  }
+  if(typeof telaLivro==="function"){
+    var telaLivroAntesFinal=telaLivro;
+    telaLivro=async function(id){
+      try{ localStorage.removeItem("arcus_voto_"+id); }catch(e){}
+      var r=await telaLivroAntesFinal(id);
+      /* estado exato da conta logada: marca E desmarca */
+      try{
+        var btn=document.getElementById("btn-curtir");
+        if(!btn) return r;
+        var meuVoto=lerJ(chaveVoto(id),null);
+        var curtidas=null;
+        if(typeof db!=="undefined"&&db&&navigator.onLine!==false){
+          var snap=await social(id).collection("votos").get();
+          curtidas=0; meuVoto=null;
+          snap.forEach(function(d){
+            var v=d.data()||{};
+            if(v.curtiu) curtidas++;
+            if(d.id===uidAtual()) meuVoto=v;
+          });
+          try{ localStorage.setItem(chaveVoto(id),JSON.stringify(meuVoto||{})); }catch(e){}
+        }
+        var curtiu=!!(meuVoto&&meuVoto.curtiu);
+        btn.classList.toggle("curtido",curtiu);
+        btn.dataset.curtido=curtiu?"1":"0";
+        if(curtidas!=null){
+          var span=btn.querySelector("span");
+          if(span) span.textContent=curtidas;
+          var l=(typeof LIVROS!=="undefined"?LIVROS:[]).find(function(x){return x.id===id;});
+          if(l) l.likes=curtidas;
+        }
+      }catch(e){}
+      return r;
+    };
+  }
+
+  /* ---------- 6: "Seguir de volta" tambem na lista ---------- */
+  function corrigirBotoesLista(){
+    if(!appEl) return;
+    var titulo=appEl.querySelector("[data-lista-seguir]");
+    if(!titulo) return;
+    var tipo=titulo.getAttribute("data-lista-seguir");
+    var uid=uidAtual();
+    var seguidoresCache=lerJ("arcus_seguidores_pessoas_"+uid,[])||[];
+    var seguidoresSet=new Set(seguidoresCache.map(function(p){return p.usuario;}));
+    appEl.querySelectorAll("[data-pessoa]").forEach(function(item){
+      var nick=item.getAttribute("data-pessoa");
+      item.querySelectorAll("button").forEach(function(btn){
+        if(btn.textContent.trim()!=="Seguir") return;
+        if(tipo==="seguidores"||seguidoresSet.has(nick))
+          btn.textContent="Seguir de volta";
+      });
+    });
+  }
+  ["telaListaSeguidores","telaListaSeguindo"].forEach(function(nome){
+    if(typeof window[nome]==="function"){
+      var antes=window[nome];
+      window[nome]=async function(){
+        var r=await antes();
+        corrigirBotoesLista();
+        setTimeout(corrigirBotoesLista,300);
+        return r;
+      };
+    }
+  });
+  if(window.MutationObserver&&appEl){
+    var corrigindo=false;
+    new MutationObserver(function(){
+      if(corrigindo) return; corrigindo=true;
+      try{ corrigirBotoesLista(); pintarNumerosConta(); }catch(e){}
+      corrigindo=false;
+    }).observe(appEl,{childList:true,subtree:true});
+  }
+
+  window.__arcusRodada0835Teste={mostrarLoadingFinal:mostrarLoadingFinal,
+    esconderLoadingFinal:esconderLoadingFinal,zerarEstadoConta:zerarEstadoConta,
+    corrigirBotoesLista:corrigirBotoesLista,pintarNumerosConta:pintarNumerosConta};
 })();
 </script>
 
