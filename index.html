@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#17102b">
-<script>window.ARCUS_VERSAO = "2026-12-15 02:15";</script>
+<script>window.ARCUS_VERSAO = "2026-12-15 07:30";</script>
 <script>
 /* ===== boot seguro: independe do app; nunca fica em carregando/preto ===== */
 (function(){
@@ -7320,6 +7320,415 @@ telaPerfilAutora = async nick => {
   /* exposicao p/ testes */
   window.__arcusEditorTeste={normalizarTexto:normalizarTexto,semDobro:semDobro,
     paginarLimpo:paginarLimpo,parseImgs:parseImgs,marcaImg:marcaImg,htmlComentario:htmlComentario};
+})();
+</script>
+
+<script>
+/* ===== rodada lapidacao + offline (2026-12-15) ===== */
+(function(){
+  "use strict";
+
+  /* ---------- estilo: spinner no compositor, pagina unica, tela cheia ---------- */
+  var st=document.createElement("style");
+  st.textContent=[
+    "@keyframes arcus-girar{to{transform:rotate(360deg) translateZ(0)}}",
+    "@keyframes gira{to{transform:rotate(360deg) translateZ(0)}}",
+    ".girando,.girando-btn,[style*='arcus-girar']{will-change:transform;transform:translateZ(0);backface-visibility:hidden;animation-timing-function:linear !important}",
+    /* mesma folha no rascunho e na leitura minimizada */
+    ":root{--arcus-pagina-h:calc(100dvh - 235px)}",
+    "#leitor-tela:not(.cheia) .pagina-livro{height:var(--arcus-pagina-h);min-height:380px;padding:30px 28px 44px}",
+    "#pagina-editor{height:var(--arcus-pagina-h) !important;min-height:380px !important;font-size:15px !important;line-height:1.65 !important;padding:30px 28px !important;text-align:justify !important;width:calc(100% + 32px) !important;margin-left:-16px}",
+    ".pagina-livro p{line-height:1.65}",
+    /* tela cheia de verdade: so a pagina, cobrindo a tela */
+    "#leitor-tela.cheia{position:fixed !important;inset:0 !important;z-index:95 !important;padding:0 !important;overflow:hidden !important;background:transparent !important;min-height:100dvh}",
+    "#leitor-tela.cheia .pagina-livro{height:100dvh !important;min-height:100dvh;width:100vw;border-radius:0;padding:44px 30px 54px}",
+    "#leitor-tela.cheia .linha,#leitor-tela.cheia .controles-pagina,#leitor-tela.cheia .card{display:none !important}",
+    "#leitor-tela.cheia .btn-minimizar{position:fixed;top:calc(8px + env(safe-area-inset-top));left:10px;z-index:96;display:flex !important;align-items:center;justify-content:center;width:38px;height:38px;margin:0;padding:0;border-radius:50%;background:rgba(36,21,71,.55);color:#fff;border:1px solid rgba(255,255,255,.35);font-size:20px;font-weight:800;backdrop-filter:blur(4px)}",
+    /* barra de baixo: so nas abas principais, nunca com teclado */
+    "body.arcus-sem-nav #nav{display:none !important}",
+    "body.arcus-teclado #nav{display:none !important}"
+  ].join("\n");
+  document.head.appendChild(st);
+
+  /* ---------- 1: barra de baixo so nas abas principais ---------- */
+  function ajustarNav(html){
+    try{
+      var sub = typeof html==="string" && (
+        html.indexOf('class="voltar"')>=0 ||
+        html.indexOf("leitor-tela")>=0 ||
+        html.indexOf("detalhe-topo")>=0 ||
+        html.indexOf("pagina-editor")>=0 ||
+        html.indexOf("Capa e lombada")>=0 ||
+        html.indexOf("carregando-perfil")>=0);
+      document.body.classList.toggle("arcus-sem-nav", !!sub);
+      var nav=document.getElementById("nav");
+      if(nav && sub) nav.style.display="none";
+      else if(nav && typeof dentroDoApp!=="undefined" && dentroDoApp) nav.style.display="";
+      try{ sessionStorage.setItem("arcus_nav", sub?"none":""); }catch(e){}
+    }catch(e){}
+  }
+  if(typeof mostrar==="function"){
+    var mostrarAntes=mostrar;
+    mostrar=function(html){ mostrarAntes(html); ajustarNav(html); };
+  }
+  document.addEventListener("focusin",function(e){
+    if(e.target && /^(TEXTAREA|INPUT)$/.test(e.target.tagName||""))
+      document.body.classList.add("arcus-teclado");
+  });
+  document.addEventListener("focusout",function(){
+    setTimeout(function(){
+      var a=document.activeElement;
+      if(!a || !/^(TEXTAREA|INPUT)$/.test(a.tagName||""))
+        document.body.classList.remove("arcus-teclado");
+    },80);
+  });
+
+  /* ---------- 2,3,5: paginacao medida unica ---------- */
+  function normalizarParagrafos(texto){
+    var t=String(texto||"").replace(/\r\n?/g,"\n").replace(/\t/g," ");
+    /* quebra simples de linha (Word colado, uma palavra por linha) vira espaco;
+       paragrafo de verdade e linha em branco; fala com travessao mantem quebra */
+    t=t.split(/\n{2,}/).map(function(bloco){
+      return bloco.split("\n").reduce(function(acc,linha){
+        linha=linha.trim();
+        if(!linha) return acc;
+        if(!acc) return linha;
+        if(/^[-—–]/.test(linha)) return acc+"\n"+linha;
+        return acc+" "+linha;
+      },"");
+    }).join("\n\n");
+    return t.replace(/ {2,}/g," ").trim();
+  }
+  function alturaPagina(){
+    var h=(window.innerHeight||700)-235;
+    return Math.max(380,h);
+  }
+  function larguraTexto(){
+    var w=Math.min(window.innerWidth||390,720)-32; /* padding do main */
+    return Math.max(220,w-56); /* padding da folha */
+  }
+  var medidor=null;
+  function medir(paragrafos){
+    if(!medidor){
+      medidor=document.createElement("div");
+      medidor.style.cssText="position:absolute;visibility:hidden;left:-9999px;top:0;font-family:Georgia,'Times New Roman',serif;font-size:15px;line-height:1.65;text-align:justify";
+      document.body.appendChild(medidor);
+    }
+    medidor.style.width=larguraTexto()+"px";
+    medidor.innerHTML=paragrafos.filter(Boolean).map(function(p){
+      return "<p style='margin:0 0 16px'>"+String(p).replace(/&/g,"&amp;").replace(/</g,"&lt;")+"</p>";
+    }).join("");
+    return medidor.scrollHeight;
+  }
+  /* pagina pelo limite real: palavra que passaria da margem abre a proxima;
+     nenhuma linha fica cortada pela metade (folga de meia linha) */
+  function paginarMedido(texto,medirFn,limiteFn){
+    var limpo=normalizarParagrafos(texto);
+    if(!limpo) return [[]];
+    var paragrafos=limpo.split(/\n\n+/);
+    var pags=[], atual=[];
+    function cabe(tentativa,primeira){
+      var limite=limiteFn(primeira);
+      return medirFn(tentativa)<=limite;
+    }
+    paragrafos.forEach(function(par){
+      /* falas separadas por travessao viram paragrafos proprios */
+      par.split("\n").forEach(function(trecho){
+        var palavras=trecho.split(/\s+/).filter(Boolean);
+        if(!palavras.length) return;
+        atual.push("");
+        palavras.forEach(function(palavra){
+          var antes=atual[atual.length-1];
+          atual[atual.length-1]=antes?antes+" "+palavra:palavra;
+          if(!cabe(atual,pags.length===0)){
+            atual[atual.length-1]=antes;
+            var pagina=atual.filter(Boolean);
+            if(pagina.length) pags.push(pagina);
+            atual=[palavra];
+            /* palavra sozinha maior que a pagina: fica mesmo assim */
+          }
+        });
+      });
+    });
+    var resto=atual.filter(Boolean);
+    if(resto.length) pags.push(resto);
+    return pags.length?pags:[[]];
+  }
+  function limiteReal(primeira){
+    /* altura da folha - margens (30+44) - titulo do capitulo - meia linha */
+    return alturaPagina()-74-(primeira?54:0)-13;
+  }
+  var cachePags={};
+  function paginarTexto(texto){
+    var chave=larguraTexto()+"x"+alturaPagina()+"|"+String(texto||"").length+"|"+String(texto||"").slice(0,60);
+    if(cachePags[chave]) return cachePags[chave];
+    var pags=paginarMedido(texto,medir,limiteReal);
+    if(Object.keys(cachePags).length>40) cachePags={};
+    cachePags[chave]=pags;
+    return pags;
+  }
+
+  var teste=(typeof window!=="undefined"&&window.__arcusEditorTeste)||null;
+  function parseImgsSeguro(texto){
+    if(teste&&teste.parseImgs) return teste.parseImgs(texto);
+    return {limpo:String(texto||""),imagens:[]};
+  }
+  function marcaSegura(img){
+    if(teste&&teste.marcaImg) return teste.marcaImg(img);
+    return "";
+  }
+
+  /* editor: mesma paginacao da leitura */
+  if(typeof dividirEmPaginas==="function"){
+    dividirEmPaginas=function(texto){
+      var r=parseImgsSeguro(texto);
+      var pags=paginarTexto(r.limpo);
+      return pags.map(function(pars,i){
+        var base=pars.join("\n\n");
+        var marcas=r.imagens.filter(function(img){
+          return Math.min(img.pagina||0,pags.length-1)===i;
+        }).map(function(img){
+          var copia=Object.assign({},img,{pagina:i});
+          return marcaSegura(copia);
+        }).filter(Boolean);
+        return [base].concat(marcas).filter(Boolean).join("\n\n");
+      });
+    };
+  }
+
+  /* leitura: mesma paginacao no catalogo e na nuvem, minimizada ou cheia */
+  if(typeof paginasDoCapitulo==="function"){
+    var paginasAntes=paginasDoCapitulo;
+    paginasDoCapitulo=function(l,cap){
+      var imagens=[], texto="";
+      if(l && l.nuvem){
+        var r=parseImgsSeguro((l.textos&&l.textos[cap])||"Capítulo indisponível.");
+        texto=r.limpo; imagens=r.imagens;
+      }else{
+        var base=paginasAntes(l,cap);
+        texto=base.map(function(pg){
+          return (pg.texto||[]).map(function(x){
+            return String(x).replace(/<[^>]+>/g,"");
+          }).join("\n\n");
+        }).join("\n\n");
+        var arte=base.some(function(pg){return pg.arte;});
+        var pagsCat=paginarTexto(texto).map(function(pars){
+          return {texto:pars.map(function(p){return esc(p);})};
+        });
+        pagsCat[0].titulo="Capítulo "+cap;
+        if(base[0]&&base[0].sub) pagsCat[0].sub=base[0].sub;
+        if(arte&&l.capa) pagsCat.forEach(function(pg,i){
+          pg.arte=(i===(l.id+cap)%pagsCat.length);
+        });
+        return pagsCat;
+      }
+      var pags=paginarTexto(texto).map(function(pars){
+        return {texto:pars.map(function(p){return esc(p);})};
+      });
+      imagens.forEach(function(img){
+        var idx=Math.min(pags.length-1,img.pagina||0);
+        pags[idx].texto.push('<img src="'+img.src+'" alt="" style="position:absolute;left:'+img.x
+          +'%;top:'+img.y+'%;width:'+img.largura+'%;opacity:'+((img.opacidade==null?100:img.opacidade)/100)
+          +';transform:translate(-50%,-50%);border-radius:10px;z-index:2;box-shadow:0 8px 20px rgba(0,0,0,.25)">');
+      });
+      pags[0].titulo="Capítulo "+cap;
+      return pags;
+    };
+  }
+
+  /* ---------- 6: tela cheia so a pagina + setinha; fonte escala p/ preencher ---------- */
+  if(typeof desenharPagina==="function"){
+    var desenharAntes=desenharPagina;
+    desenharPagina=function(){
+      desenharAntes();
+      try{
+        var tela=document.getElementById("leitor-tela");
+        if(!tela) return;
+        var btn=tela.querySelector(".btn-minimizar");
+        if(typeof telaCheiaLeitor!=="undefined"&&telaCheiaLeitor){
+          if(btn){ btn.textContent="←"; btn.title="Voltar"; btn.setAttribute("aria-label","Sair da tela cheia"); }
+          var folha=tela.querySelector(".pagina-livro");
+          if(folha){
+            var razao=Math.min(1.32,(window.innerHeight||700)/Math.max(380,alturaPagina()));
+            var corpo=folha.querySelector("div[style*='font-size']");
+            if(corpo) corpo.style.fontSize=(15*razao).toFixed(1)+"px";
+            folha.querySelectorAll("p").forEach(function(p){
+              p.style.fontSize=(15*razao).toFixed(1)+"px";
+            });
+          }
+          document.body.classList.add("arcus-sem-nav");
+        }
+      }catch(e){}
+    };
+  }
+
+  /* ---------- 7: escrevendo e enchendo, acompanha pra pagina nova ---------- */
+  if(typeof digitarPagina==="function"){
+    var digitarAntes=digitarPagina;
+    digitarPagina=function(campo){
+      var paginaAntes=(typeof paginaEditorAtual!=="undefined")?paginaEditorAtual:0;
+      var cursorAntes=campo?campo.selectionStart:0;
+      var tamanhoAntes=campo?campo.value.length:0;
+      var noFim=campo&&cursorAntes>=tamanhoAntes-1;
+      var qtdAntes=(typeof paginasEditor!=="undefined")?paginasEditor.length:0;
+      digitarAntes(campo);
+      var transbordou=campo&&document.contains(campo)
+        &&((typeof paginasEditor!=="undefined"&&paginasEditor.length>qtdAntes)
+           ||campo.value.length<tamanhoAntes);
+      try{
+        if(noFim&&transbordou&&typeof paginasEditor!=="undefined"
+           &&paginaEditorAtual===paginaAntes
+           &&paginasEditor.length>paginaAntes+1
+           &&campo&&campo.scrollHeight<=campo.clientHeight+4){
+          /* a sobra foi pra proxima pagina e o cursor estava no fim: acompanha */
+          var prox=parseImgsSeguro(paginasEditor[paginaAntes+1]||"");
+          /* so acompanha se a proxima pagina comecou agora (sobra curta) ou
+             se o texto digitado ja nao cabe nesta pagina */
+          if(prox.limpo.length<=400){
+            paginaEditorAtual=paginaAntes+1;
+            if(typeof desenharEditorPaginado==="function") desenharEditorPaginado();
+            var novo=document.getElementById("pagina-editor");
+            if(novo){
+              novo.focus();
+              var pos=novo.value.length;
+              try{ novo.setSelectionRange(pos,pos); }catch(e){}
+            }
+            if(typeof toast==="function") toast("Página "+(paginaEditorAtual+1)+" criada");
+          }
+        }
+      }catch(e){}
+    };
+  }
+
+  /* ---------- 8: offline / internet lenta ---------- */
+  var balaoOffline=null;
+  function avisarOffline(){
+    try{
+      if(balaoOffline) balaoOffline.remove();
+      balaoOffline=document.createElement("div");
+      balaoOffline.textContent="Você está offline";
+      balaoOffline.style.cssText="position:fixed;left:50%;bottom:104px;transform:translateX(-50%);z-index:300;background:#241547;color:#fff;border:1px solid rgba(167,139,250,.55);border-radius:999px;padding:12px 20px;font-weight:800;font-size:14px;box-shadow:0 14px 30px rgba(0,0,0,.45);pointer-events:none";
+      document.body.appendChild(balaoOffline);
+      setTimeout(function(){ if(balaoOffline){ balaoOffline.remove(); balaoOffline=null; } },2000);
+    }catch(e){}
+  }
+  window.addEventListener("offline",avisarOffline);
+  window.addEventListener("online",function(){
+    try{
+      document.dispatchEvent(new Event("visibilitychange"));
+      if(typeof carregarObras==="function"&&typeof usuarioAtual!=="undefined"&&usuarioAtual)
+        carregarObras().catch(function(){});
+      if(typeof carregarPerfil==="function"&&typeof usuarioAtual!=="undefined"&&usuarioAtual&&typeof db!=="undefined"&&db)
+        carregarPerfil(usuarioAtual).catch(function(){});
+    }catch(e){}
+  });
+  if(typeof navigator!=="undefined"&&navigator.onLine===false)
+    setTimeout(avisarOffline,600);
+
+  /* capitulos abertos ficam no aparelho pra ler offline */
+  if(typeof telaLeitor==="function"){
+    var leitorAntes=telaLeitor;
+    telaLeitor=async function(id){
+      var l=(typeof LIVROS!=="undefined"?LIVROS:[]).find(function(x){return x.id===id;});
+      try{
+        if(l){
+          l.textos=l.textos||{};
+          var salvo=JSON.parse(localStorage.getItem("arcus_capitulos_"+id)||"{}");
+          Object.keys(salvo).forEach(function(n){
+            if(!l.textos[n]) l.textos[n]=salvo[n];
+          });
+        }
+      }catch(e){}
+      var r=await leitorAntes(id);
+      try{
+        if(l&&l.textos&&Object.keys(l.textos).length)
+          localStorage.setItem("arcus_capitulos_"+id,JSON.stringify(l.textos));
+      }catch(e){}
+      return r;
+    };
+  }
+
+  /* guarda e-mail no cache do perfil pra entrada offline completa */
+  setInterval(function(){
+    try{
+      if(typeof usuarioAtual!=="undefined"&&usuarioAtual&&usuarioAtual.uid){
+        var chave="arcus_perfil_"+usuarioAtual.uid;
+        var c=JSON.parse(localStorage.getItem(chave)||"{}");
+        if(usuarioAtual.email&&c.email!==usuarioAtual.email){
+          c.email=usuarioAtual.email;
+          localStorage.setItem(chave,JSON.stringify(c));
+        }
+      }
+    }catch(e){}
+  },4000);
+
+  /* sem SDK/sem rede: entra com o que esta salvo no aparelho */
+  function entrarOfflineDoCache(){
+    try{
+      if(typeof dentroDoApp!=="undefined"&&dentroDoApp) return false;
+      var uid=null,perfil=null;
+      for(var i=0;i<localStorage.length;i++){
+        var k=localStorage.key(i);
+        if(k&&k.indexOf("arcus_perfil_")===0){
+          try{
+            var c=JSON.parse(localStorage.getItem(k)||"null");
+            if(c&&(c.nome||c.usuario)){ uid=k.slice("arcus_perfil_".length); perfil=c; break; }
+          }catch(e){}
+        }
+      }
+      if(!uid||!perfil) return false;
+      usuarioAtual={uid:uid,email:perfil.email||""};
+      meuNome=perfil.nome||meuNome;
+      meuUsuario=perfil.usuario||meuUsuario;
+      minhaFoto=perfil.foto||minhaFoto;
+      if(perfil.banner) meuBanner=perfil.banner;
+      premiumAte=perfil.premiumAte||0;
+      plano=(perfil.plano==="premium"&&(!premiumAte||premiumAte>Date.now()))?"premium":"gratis";
+      if(typeof carregarLocal==="function") carregarLocal(uid);
+      /* catalogo salvo */
+      try{
+        var cacheCat=JSON.parse(localStorage.getItem("arcus_catalogo")||"[]");
+        var salvo={};
+        try{ salvo=JSON.parse(localStorage.getItem("arcus_"+uid)||"{}").lidas||{}; }catch(e){}
+        cacheCat.forEach(function(x){
+          var id=Number(x.id);
+          if(!id||LIVROS.some(function(l){return l.id===id;})) return;
+          LIVROS.push({id:id,nuvem:true,atualizadoEm:x.atualizadoEm||0,
+            autorUid:x.catalogo?"":x.autorUid,titulo:x.titulo||"",autora:x.autora||"",
+            capa:/^(data:image\/|https:)[^'"<>\s]+$/.test(x.capa||"")?x.capa:"",
+            genero:x.genero||"",area:x.area==="gratis"?"gratis":"paga",
+            sinopse:x.sinopse||"",lombada:x.lombada||"",
+            total:Number(x.capitulos)||1,paginas:(Number(x.capitulos)||1)*5,
+            nota:0,likes:0,completo:!!x.completo,
+            cor:"linear-gradient(160deg,#7c3aed,#db2777 60%,#f59e0b)",
+            data:new Date(Number(x.criadoEm)||Date.now()).toISOString(),
+            lidas:salvo[id]||0,textos:{}});
+        });
+      }catch(e){}
+      var splash=document.getElementById("splash-arcus");
+      if(splash) splash.remove();
+      if(typeof entrarApp==="function") entrarApp();
+      avisarOffline();
+      return true;
+    }catch(e){ return false; }
+  }
+  /* se o Firebase nao carregou (offline) ou a sessao nao voltou, usa o cache */
+  setTimeout(function(){
+    try{
+      var semFirebase=(typeof auth==="undefined"||!auth||typeof db==="undefined"||!db);
+      var semSessao=typeof usuarioAtual==="undefined"||!usuarioAtual;
+      if((semFirebase||(navigator.onLine===false&&semSessao))
+         &&!(typeof dentroDoApp!=="undefined"&&dentroDoApp))
+        entrarOfflineDoCache();
+    }catch(e){}
+  },2500);
+
+  window.__arcusRodadaOfflineTeste={
+    normalizarParagrafos:normalizarParagrafos,
+    paginarMedido:paginarMedido,
+    ajustarNav:ajustarNav,
+    avisarOffline:avisarOffline
+  };
 })();
 </script>
 
