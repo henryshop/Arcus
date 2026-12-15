@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#17102b">
-<script>window.ARCUS_VERSAO = "2026-12-15 15:10";</script>
+<script>window.ARCUS_VERSAO = "2026-12-15 15:20";</script>
 <script>
 /* ===== boot seguro: independe do app; nunca fica em carregando/preto ===== */
 (function(){
@@ -100,10 +100,11 @@ h2:first-child{margin-top:2px}
 .btn.sec{background:var(--card2);color:var(--text);box-shadow:none;border:1px solid var(--line)}
 .btn.branco{background:#fff;color:#4c1d95;box-shadow:none}
 .btn:disabled{opacity:.4}
-.grade{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
-.livro{text-align:left;padding:0;min-width:0;width:100%}
+.grade{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;align-items:start}
+.livro{text-align:left;padding:0;margin:0;min-width:0;width:100%;align-self:start;display:block;height:auto;vertical-align:top}
 .capa img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center top;display:block}
-.capa{position:relative;overflow:hidden;width:100%;aspect-ratio:512/800;border-radius:12px;padding:12px;display:flex;flex-direction:column;justify-content:space-between;color:#fff;box-shadow:0 10px 22px rgba(0,0,0,.28);position:relative;overflow:hidden}
+.grade .capa img{transform:scale(1.29);transform-origin:center top}
+.capa{position:relative;overflow:hidden;width:100%;aspect-ratio:512/800;border-radius:12px;padding:12px;margin:0;flex:none;display:flex;flex-direction:column;justify-content:space-between;color:#fff;box-shadow:0 10px 22px rgba(0,0,0,.28)}
 .capa:before{content:"";position:absolute;inset:0;background:radial-gradient(circle at 80% 8%,rgba(255,255,255,.4),transparent 42%)}
 .capa b{position:relative;font-size:16px;line-height:1.18;text-shadow:0 2px 10px rgba(0,0,0,.35)}
 .capa small{position:relative;font-size:11px;opacity:.92}
