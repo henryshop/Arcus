@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#17102b">
-<script>window.ARCUS_VERSAO = "2026-12-15 12:00";</script>
+<script>window.ARCUS_VERSAO = "2026-12-15 12:10";</script>
 <script>
 /* ===== boot seguro: independe do app; nunca fica em carregando/preto ===== */
 (function(){
@@ -10613,6 +10613,9 @@ function arcusPodePersistirContagem(leituraCompleta){
   if(typeof telaPerfilAutora==="function"){
     var telaAutoraAntes1105=telaPerfilAutora;
     telaPerfilAutora=async function(nick){
+      /* carregamento INSTANTANEO ao clicar: antes esperava as contagens
+         (ate 2s) com a tela antiga congelada e so depois mostrava */
+      if(typeof telaCarregandoArcus==="function") telaCarregandoArcus();
       var contagens=null;
       var genAbertura=geracaoNav;
       try{
@@ -10756,7 +10759,31 @@ function arcusPodePersistirContagem(leituraCompleta){
   alternarSeguir=function(nick){ return alternarSeguir1105(nick,null); };
   seguirLista=function(nick,btn){ return alternarSeguir1105(nick,btn); };
   deixarDeSeguirLista=function(nick,btn){ return alternarSeguir1105(nick,btn); };
-  /* listas com pessoas deduplicadas + seguir de volta */
+  /* listas com pessoas deduplicadas + seguir de volta.
+     Refeito 12:07: a abertura registra a tela de ORIGEM (perfil) e o
+     voltar restaura ela direto, sem history.back() consumir a entrada
+     do perfil e cair na penultima tela; carregamento instantaneo ao
+     clicar, busca em paralelo e revela a lista completa. */
+  var origemLista1105=null;
+  window.voltarLista1105=function(){
+    var origem=origemLista1105; origemLista1105=null;
+    navegar(); /* cancela abertura pendente e limpa o carregamento */
+    if(!origem||!origem.html){
+      if(typeof irPara==="function") irPara("perfil");
+      return;
+    }
+    try{ if(typeof aba!=="undefined"&&origem.aba) aba=origem.aba; }catch(e){}
+    window.__arcusPermitirFallback=true; /* snapshot nao e abertura velha */
+    mostrar(origem.html);
+    var topo=document.getElementById("topo");
+    if(topo&&origem.topo!=null) topo.style.display=origem.topo;
+    var nav=document.getElementById("nav");
+    if(nav&&origem.nav!=null) nav.style.display=origem.nav;
+    try{ if(typeof marcarAba==="function"&&origem.aba) marcarAba(origem.aba); }
+    catch(e){}
+    setTimeout(function(){ try{ window.scrollTo(0,origem.y||0); }catch(e){} },0);
+    decorarSelo();
+  };
   function desenharLista1105(tipo,pessoas,seguidoresMeus){
     var seguindoSet={};
     (lerJ("arcus_seguindo_pessoas_"+uidAtual(),[])||[])
@@ -10765,7 +10792,11 @@ function arcusPodePersistirContagem(leituraCompleta){
     (seguidoresMeus||[]).forEach(function(p){ meSegue[p.usuario]=1; });
     var titulo=tipo==="seguindo"?"Seguindo":"Seguidores";
     var vazio=tipo==="seguindo"?"Você ainda não segue ninguém.":"Ninguém te segue ainda.";
-    mostrar('<button class="voltar" onclick="irPara(\'perfil\')">← Perfil</button>'
+    mostrar('<button class="voltar-lista1105" onclick="voltarLista1105()" '
+      +'style="display:inline-flex;align-items:center;gap:6px;padding:9px 15px;'
+      +'border-radius:999px;background:var(--card2);border:1px solid var(--line);'
+      +'font-weight:800;font-size:13.5px;margin-bottom:16px;cursor:pointer;'
+      +'color:inherit;font-family:inherit">← Perfil</button>'
       +'<h2 style="margin-top:0" data-lista-seguir="'+tipo+'">'+titulo+'</h2>'
       +'<div class="lista">'+(pessoas.length?pessoas.map(function(p){
         var segue=!!seguindoSet[p.usuario];
@@ -10788,8 +10819,19 @@ function arcusPodePersistirContagem(leituraCompleta){
   }
   async function abrirLista1105(tipo){
     if(!uidAtual()) return;
+    /* origem registrada ANTES do carregamento: e pra ela que volta */
+    var topo0=document.getElementById("topo");
+    var nav0=document.getElementById("nav");
+    origemLista1105={html:appEl?appEl.innerHTML:"",y:window.scrollY||0,
+      aba:(typeof aba!=="undefined"?aba:""),
+      topo:topo0?topo0.style.display:null,
+      nav:nav0?nav0.style.display:null};
+    var genAbertura=geracaoNav;
+    /* carregamento INSTANTANEO ao clicar; a busca vai em paralelo */
+    if(typeof telaCarregandoArcus==="function") telaCarregandoArcus();
     var c=await contagensDe(uidAtual(),
       typeof meuUsuario!=="undefined"?meuUsuario:"");
+    if(genAbertura!==geracaoNav) return; /* saiu da tela: nao pinta */
     if(!c){
       /* falha: mostra cache, nao zera */
       var cache=lerJ(tipo==="seguindo"
@@ -10810,6 +10852,7 @@ function arcusPodePersistirContagem(leituraCompleta){
   var oficialNick=lerJ("arcus_oficial_nick","arcus")||"arcus";
   var oficialCache=lerJ("arcus_oficial_perfil",null)||
     {nome:"Arcus",usuario:oficialNick,foto:"",banner:"",uid:"arcus-oficial"};
+  oficialCache.uid="arcus-oficial"; /* nunca herda uid de admin do cache */
   async function carregarOficial(criarSeAdmin){
     if(typeof db==="undefined"||!db) return oficialCache;
     try{
@@ -10823,9 +10866,15 @@ function arcusPodePersistirContagem(leituraCompleta){
       if(doc){
         var p=doc.data()||{};
         oficialNick=p.usuario||doc.id;
+        /* uid SEMPRE o oficial proprio: documento antigo guardava o uid
+           do admin (catalogo ligado ao perfil dele) e os numeros do
+           @arcus viravam espelho dos numeros do admin (2/2) */
         oficialCache={nome:p.nome||"Arcus",usuario:oficialNick,
-          foto:p.foto||"",banner:p.banner||"",uid:p.uid||"arcus-oficial",
+          foto:p.foto||"",banner:p.banner||"",uid:"arcus-oficial",
           emailVinculado:p.emailVinculado||"",authUid:p.authUid||""};
+        if(p.uid!=="arcus-oficial"&&souAdmin())
+          db.collection("perfis").doc(doc.id)
+            .set({uid:"arcus-oficial"},{merge:true}).catch(function(){});
         gravarJ("arcus_oficial_nick",oficialNick);
         gravarJ("arcus_oficial_perfil",oficialCache);
         return oficialCache;
@@ -11076,7 +11125,7 @@ function arcusPodePersistirContagem(leituraCompleta){
       .replace(/^@/,"").replace(/[^a-z0-9._]/g,"");
     if(!nick) throw new Error("usuario-invalido");
     var dados={nome:oficialCache.nome||"Arcus",usuario:nick,
-      uid:oficialCache.uid||"arcus-oficial",foto:oficialCache.foto||"",
+      uid:"arcus-oficial",foto:oficialCache.foto||"",
       banner:oficialCache.banner||"",oficial:true,verificado:true,
       atual:true,atualizadoEm:Date.now()};
     if(oficialCache.emailVinculado) dados.emailVinculado=oficialCache.emailVinculado;
@@ -11100,6 +11149,7 @@ function arcusPodePersistirContagem(leituraCompleta){
     }
     oficialNick=nick;
     oficialCache.usuario=nick;
+    oficialCache.uid="arcus-oficial";
     gravarJ("arcus_oficial_nick",nick);
     gravarJ("arcus_oficial_perfil",oficialCache);
     return nick;
@@ -11147,15 +11197,61 @@ function arcusPodePersistirContagem(leituraCompleta){
       else if(typeof toast==="function") toast("Não consegui vincular: "+(e.code||e.message));
     }
   };
+  async function contagensOficial1105(){
+    /* seguidores: seguir/{@oficial} + seguir/arcus-oficial, pessoas
+       deduplicadas; seguindo: so registros REAIS do oficial
+       (documentos seguir/* contendo arcus-oficial ou a conta vinculada),
+       deduplicados. Nunca usa contagensDe com uid de admin. */
+    var perfis=await lerPerfisCompleto();
+    if(!perfis||typeof db==="undefined"||!db) return null;
+    function comTeto(promessa){
+      return Promise.race([promessa,
+        new Promise(function(r){ setTimeout(function(){ r(null); },2000); })]);
+    }
+    try{
+      var idsSeguidores=[oficialNick,"arcus-oficial"];
+      var idsSeguindo=["arcus-oficial"];
+      if(oficialCache.authUid) idsSeguindo.push(oficialCache.authUid);
+      var leituras=await Promise.all(
+        idsSeguidores.map(function(id){
+          return comTeto(db.collection("seguir").doc(id).get()); })
+        .concat(idsSeguindo.map(function(id){
+          return comTeto(db.collection("seguir")
+            .where("seguidores","array-contains",id).get()); })));
+      if(leituras.some(function(s){ return !s; })) return null;
+      var porUid={};
+      perfis.forEach(function(p){
+        if(!p.uid||p.atual===false) return;
+        var ant=porUid[p.uid];
+        if(!ant||(p.atualizadoEm||0)>(ant.atualizadoEm||0)) porUid[p.uid]=p;
+      });
+      var seguidores={};
+      leituras.slice(0,idsSeguidores.length).forEach(function(s){
+        ((s.data()||{}).seguidores||[]).forEach(function(u){
+          if(u&&u!=="arcus-oficial"&&u!==oficialCache.authUid&&porUid[u])
+            seguidores[u]=1; });
+      });
+      var docsSeguindo=[];
+      leituras.slice(idsSeguidores.length).forEach(function(q){
+        q.forEach(function(d){ docsSeguindo.push(d.id); }); });
+      var seguindo=arcusDedupePessoas(docsSeguindo,perfis,"arcus-oficial",
+        autoresCatalogo()).filter(function(p){
+          return p.usuario!==oficialNick; });
+      return {seguidores:Object.keys(seguidores).length,
+        seguindo:seguindo.length};
+    }catch(e){ return null; }
+  }
   window.telaPerfilArcusGestao=async function(){
     if(!souAdmin()) return;
     navegar();
     await carregarOficial(true);
-    var contagens=await contagensDe(oficialCache.uid||"arcus-oficial",oficialNick);
-    var nSeguidores=contagens?contagens.seguidores.length
-      :(lerJ("arcus_contagens_"+oficialNick,{})||{}).seguidores||0;
-    var nSeguindo=contagens?contagens.seguindoPessoas.length
-      :(lerJ("arcus_contagens_"+oficialNick,{})||{}).seguindo||0;
+    var contagens=await contagensOficial1105();
+    var cacheOficial=lerJ("arcus_contagens_oficial",null);
+    if(contagens) gravarJ("arcus_contagens_oficial",contagens);
+    var nSeguidores=contagens?contagens.seguidores
+      :(cacheOficial?cacheOficial.seguidores:0);
+    var nSeguindo=contagens?contagens.seguindo
+      :(cacheOficial?cacheOficial.seguindo:0);
     var obras=(typeof LIVROS!=="undefined"?LIVROS:[])
       .filter(function(l){ return l.autora===oficialNick; });
     var registro=[];
