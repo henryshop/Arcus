@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#17102b">
-<script>window.ARCUS_VERSAO = "2026-12-15 14:55";</script>
+<script>window.ARCUS_VERSAO = "2026-12-15 15:05";</script>
 <script>
 /* ===== boot seguro: independe do app; nunca fica em carregando/preto ===== */
 (function(){
@@ -3256,19 +3256,38 @@ telaPerfilAutora = async nick => {
   let nome = "", foto = "", banner = "", uidDela = "";
   try{ const c=JSON.parse(localStorage.getItem("arcus_perfil_publico_"+nick)||"null");
     if(c){ nome=c.nome||""; foto=c.foto||""; banner=c.banner||""; uidDela=c.uid||""; } }catch(e){}
-  try{ const d=(await db.collection("perfis").doc(nick).get()).data()||{};
-    nome=d.nome||nome; foto=d.foto||foto; banner=d.banner||banner; uidDela=d.uid||uidDela;
-    try{ localStorage.setItem("arcus_perfil_publico_"+nick, JSON.stringify({nome, foto, banner, uid:uidDela})); }catch(e){} }catch(e){}
+  /* leituras em PARALELO e todas com teto: antes eram em fila e a do
+     documento do perfil nao tinha teto nenhum, entao a soma das esperas
+     passava do watchdog de 6s e o aviso de conexao aparecia em todo
+     perfil mesmo com internet boa */
+  const comTeto=(promessa,ms,fallback)=>Promise.race([
+    Promise.resolve(promessa).catch(()=>fallback),
+    new Promise(r=>setTimeout(()=>r(fallback),ms))]);
+  const contCache=(()=>{ try{ return JSON.parse(
+    localStorage.getItem("arcus_contagens_"+nick)||"null")||{}; }
+    catch(e){ return {}; } })();
+  const [docPerfil,totalSeguidoresLido]=await Promise.all([
+    db?comTeto(db.collection("perfis").doc(nick).get().then(d=>d.data()||{}),2500,null)
+      :Promise.resolve(null),
+    comTeto(contarSeguidores(nick),2500,null)]);
+  if(docPerfil){
+    nome=docPerfil.nome||nome; foto=docPerfil.foto||foto;
+    banner=docPerfil.banner||banner; uidDela=docPerfil.uid||uidDela;
+    try{ localStorage.setItem("arcus_perfil_publico_"+nick, JSON.stringify({nome, foto, banner, uid:uidDela})); }catch(e){}
+  }
   if(nick===meuUsuario){ nome=meuNome; foto=minhaFoto; banner=meuBanner; }
-  const totalSeguidores = await contarSeguidores(nick);
-  let totalSeguindo = 0, segueVoce = false;
-  try{
-    if(uidDela){ const _q=await Promise.race([db.collection("seguir").where("seguidores","array-contains",uidDela).get(),new Promise(r=>setTimeout(()=>r(null),2000))]); totalSeguindo=_q?_q.size:0; }
-    if(nick!==meuUsuario && uidDela){
-      const _ms=await Promise.race([db.collection("seguir").doc(meuUsuario).get(),new Promise(r=>setTimeout(()=>r(null),2000))]); const meu=(_ms&&_ms.data())||{};
-      segueVoce = (meu.seguidores||[]).includes(uidDela);
-    }
-  }catch(e){}
+  const totalSeguidores = totalSeguidoresLido!=null
+    ? totalSeguidoresLido : (contCache.seguidores||0);
+  let totalSeguindo = contCache.seguindo||0, segueVoce = false;
+  if(db&&uidDela){
+    const [qSeguindo,docMeu]=await Promise.all([
+      comTeto(db.collection("seguir").where("seguidores","array-contains",uidDela).get(),2000,null),
+      nick!==meuUsuario
+        ? comTeto(db.collection("seguir").doc(meuUsuario).get(),2000,null)
+        : Promise.resolve(null)]);
+    if(qSeguindo) totalSeguindo=qSeguindo.size;
+    if(docMeu) segueVoce=((docMeu.data()||{}).seguidores||[]).includes(uidDela);
+  }
   const obras = LIVROS.filter(l=>l.autora===nick);
   const pagas = obras.filter(l=>l.area!=="gratis");
   const gratis = obras.filter(l=>l.area==="gratis");
@@ -6044,51 +6063,11 @@ telaPerfilAutora = async nick => {
   };
   const telaPerfilAutora13=telaPerfilAutora;
   telaPerfilAutora=async nick=>{
-    let nSeguidores=null,nSeguindo=null,parar=null;
-    if(db){
-      try{
-        const mapa=await Promise.race([mapaContas13(),
-          new Promise(r=>setTimeout(()=>r(null),900))]);
-        if(!mapa) throw new Error("contagens-lentas");
-        const uidDela=mapa.nickParaUid.get(nick)||"";
-        if(uidDela){
-          const [seguidores,seguindoPessoas]=await Promise.race([Promise.all([
-            seguidoresDe13(uidDela,nick,mapa), seguindoDe13(uidDela,mapa)]),
-            new Promise(r=>setTimeout(()=>r([null,null]),900))]);
-          if(!seguidores) throw new Error("contagens-lentas");
-          nSeguidores=seguidores.length; nSeguindo=seguindoPessoas.length;
-          if(usuarioAtual&&uidDela===usuarioAtual.uid) guardarContagens13(seguidores,seguindoPessoas);
-        }
-      }catch(e){}
-    }
-    if(nSeguidores!=null&&window.MutationObserver){
-      let pintando=false;
-      const obs=new MutationObserver(()=>{
-        if(pintando) return; pintando=true; obs.disconnect();
-        try{
-          [...app.querySelectorAll("div div")].forEach(e=>{
-            const t=e.textContent.trim();
-            const alvo=e.previousElementSibling, valor=String(t==="seguidores"?nSeguidores:nSeguindo);
-            if((t==="seguidores"||t==="seguindo")&&alvo&&alvo.textContent!==valor)
-              alvo.textContent=valor;
-          });
-        }catch(err){}
-        pintando=false;
-        obs.observe(app,{subtree:true,childList:true,characterData:true});
-      });
-      obs.observe(app,{subtree:true,childList:true,characterData:true});
-      const tetoObs=setTimeout(()=>obs.disconnect(),6000);
-      parar=()=>{ clearTimeout(tetoObs); obs.disconnect(); };
-    }
-    try{ await telaPerfilAutora13(nick); }finally{ if(parar) parar(); }
-    if(nSeguidores!=null){
-      [...app.querySelectorAll("div div")].forEach(e=>{
-        const t=e.textContent.trim();
-        const alvo=e.previousElementSibling, valor=String(t==="seguidores"?nSeguidores:nSeguindo);
-        if((t==="seguidores"||t==="seguindo")&&alvo&&alvo.textContent!==valor)
-          alvo.textContent=valor;
-      });
-    }
+    /* contagem duplicada removida: ela esperava mapa+contagens (ate 1,8s)
+       ANTES de pintar, somando com as outras camadas ate passar do
+       watchdog. Quem conta e pinta os numeros certos juntos e a fonte
+       canonica da rodada 11:05. */
+    await telaPerfilAutora13(nick);
   };
   function desenharLista13(tipo,pessoas){
     const seguindoSet=new Set(seguindo||[]);
@@ -8682,8 +8661,10 @@ telaPerfilAutora = async nick => {
   if(typeof telaPerfilAutora==="function"){
     var telaAutoraAntes=telaPerfilAutora;
     telaPerfilAutora=async function(nick){
-      var mapa=await carregarMapaPerfis();
-      var atual=nickAtualDe("",nick,mapa);
+      /* mapa lento nao segura o perfil: 700ms e abre com o @ clicado */
+      var mapa=await Promise.race([carregarMapaPerfis(),
+        new Promise(function(r){ setTimeout(function(){ r(null); },700); })]);
+      var atual=mapa?nickAtualDe("",nick,mapa):"";
       return telaAutoraAntes(atual||nick);
     };
   }
@@ -12138,18 +12119,42 @@ function arcusPodePersistirContagem(leituraCompleta){
       var resultado;
       try{ resultado=telaAutoraAntes1120(nick); }
       catch(e){ resultado=Promise.reject(e); }
-      var vigia=setTimeout(function(){
-        if(perfilPintado(nick)) return;
+      /* aviso so em falha REAL: antes o teto fixo de 6s disparava mesmo
+         com internet boa, porque as esperas das camadas somavam mais
+         que isso. Agora, online e ainda carregando, continua esperando;
+         o salvo com Tentar de novo so aparece offline, se a abertura
+         terminar/errar sem pintar, ou travada de verdade (24s). */
+      var inicio=Date.now(), encerrado=false, vigia=null;
+      function presoNaAbertura(){
         var ov=document.getElementById("arcus-loading-final");
-        var preso=(appEl&&appEl.querySelector(".carregando-perfil"))
+        return (appEl&&appEl.querySelector(".carregando-perfil"))
           ||(ov&&ov.style.display==="flex")
           ||(appEl&&appEl.innerHTML===htmlAntes);
-        if(!preso) return; /* pessoa ja foi pra outra tela */
-        try{ fallbackPerfil(nick); }catch(e){}
-      },6000);
+      }
+      function conferir(){
+        if(perfilPintado(nick)) return;
+        if(!presoNaAbertura()) return; /* pessoa ja foi pra outra tela */
+        var semConexao=(typeof navigator!=="undefined"
+          &&navigator.onLine===false);
+        if(semConexao||encerrado||Date.now()-inicio>=24000){
+          try{ fallbackPerfil(nick); }catch(e){}
+          return;
+        }
+        vigia=setTimeout(conferir,Math.max(500,
+          Math.min(4000,24000-(Date.now()-inicio))));
+      }
+      vigia=setTimeout(conferir,6000);
       return Promise.resolve(resultado).then(function(r){
-        clearTimeout(vigia); return r;
-      },function(e){ clearTimeout(vigia); throw e; });
+        encerrado=true;
+        if(perfilPintado(nick)||!presoNaAbertura()) clearTimeout(vigia);
+        else conferir(); /* terminou sem pintar: falha real */
+        return r;
+      },function(e){
+        encerrado=true;
+        if(!perfilPintado(nick)&&presoNaAbertura()) conferir();
+        else clearTimeout(vigia);
+        throw e;
+      });
     };
   }
   window.__arcusRodada1120Teste={perfilPintado:perfilPintado,
