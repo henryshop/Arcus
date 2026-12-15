@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#17102b">
-<script>window.ARCUS_VERSAO = "2026-12-15 08:40";</script>
+<script>window.ARCUS_VERSAO = "2026-12-15 09:15";</script>
 <script>
 /* ===== boot seguro: independe do app; nunca fica em carregando/preto ===== */
 (function(){
@@ -219,8 +219,8 @@ body.claro .tag{color:#6d28d9}
 #editor-capitulo.cheia{position:fixed;inset:0;z-index:70;background:var(--bg);overflow-y:auto;padding:16px;border-radius:0}
 #editor-capitulo.cheia .ferramentas{display:flex}
 #editor-capitulo.cheia textarea#texto-capitulo{min-height:52vh}
-.girando{width:44px;height:44px;margin:42vh auto 0;border-radius:50%;border:4px solid var(--line);border-top-color:var(--roxo);animation:gira .8s linear infinite}
-@keyframes gira{to{transform:rotate(360deg)}}
+.girando{width:44px;height:44px;margin:42vh auto 0;border-radius:50%;border:4px solid var(--line);border-top-color:var(--roxo);animation:gira .8s linear infinite !important;will-change:transform}
+@keyframes gira{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
 #app{animation:none}
 
 button,label{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
@@ -8231,6 +8231,388 @@ telaPerfilAutora = async nick => {
   window.__arcusRodada0835Teste={mostrarLoadingFinal:mostrarLoadingFinal,
     esconderLoadingFinal:esconderLoadingFinal,zerarEstadoConta:zerarEstadoConta,
     corrigirBotoesLista:corrigirBotoesLista,pintarNumerosConta:pintarNumerosConta};
+})();
+</script>
+
+<script>
+/* ===== rodada 2026-12-15 09:15: numeros juntos, tirar avaliacao,
+   @ sincronizado, bolinhas girando, na estante real ===== */
+(function(){
+  "use strict";
+  var appEl=document.getElementById("app");
+  function uidAtual(){ try{ return (typeof usuarioAtual!=="undefined"&&usuarioAtual&&usuarioAtual.uid)||""; }catch(e){ return ""; } }
+  function lerJ(k,d){ try{ var v=JSON.parse(localStorage.getItem(k)||"null"); return v==null?d:v; }catch(e){ return d; } }
+  function esc2(s){ return String(s==null?"":s).replace(/[&<>"']/g,function(c){
+    return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]; }); }
+  var fmtK=function(n){ n=Number(n)||0; if(n<1000) return String(n);
+    return (Math.round(n/100)/10).toString().replace(".",",").replace(/,0$/,"")+"k"; };
+
+  /* ---------- 4+6: toda bolinha gira (CSS forcado + WAAPI no compositor) ---------- */
+  var st=document.createElement("style");
+  st.textContent=
+    "@keyframes arcus-spin-0911{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}"
+    +".girando,.girando-btn,.arcus-spin-final,[style*='arcus-girar']{"
+    +"animation:arcus-spin-0911 .8s linear infinite !important;will-change:transform}"
+    +"#arcus-loading-final{z-index:10002 !important}";
+  document.head.appendChild(st);
+  function girar(el){
+    if(!el||el.dataset.arcusGirando) return;
+    el.dataset.arcusGirando="1";
+    try{ if(el.animate) el.animate(
+      [{transform:"rotate(0deg)"},{transform:"rotate(360deg)"}],
+      {duration:800,iterations:Infinity,easing:"linear"}); }catch(e){}
+  }
+  function girarTodas(raiz){
+    try{
+      (raiz||document).querySelectorAll(
+        ".girando,.girando-btn,.arcus-spin-final").forEach(girar);
+    }catch(e){}
+  }
+  girarTodas(document);
+  if(window.MutationObserver){
+    new MutationObserver(function(muts){
+      muts.forEach(function(m){
+        m.addedNodes&&m.addedNodes.forEach(function(n){
+          if(n.nodeType!==1) return;
+          if(n.matches&&n.matches(".girando,.girando-btn,.arcus-spin-final")) girar(n);
+          girarTodas(n);
+        });
+      });
+    }).observe(document.body,{childList:true,subtree:true});
+  }
+
+  /* ---------- 3: @ atual da conta em tudo ---------- */
+  var mapaPerfis=null, mapaQuando=0;
+  async function carregarMapaPerfis(forcar){
+    if(mapaPerfis&&!forcar&&Date.now()-mapaQuando<60000) return mapaPerfis;
+    var porUid={}, antigoParaAtual={};
+    try{
+      if(typeof db!=="undefined"&&db){
+        var snap=await db.collection("perfis").get();
+        var candidatos={};
+        snap.forEach(function(d){
+          var p=d.data()||{}; if(!p.uid) return;
+          var nick=p.usuario||d.id;
+          (candidatos[p.uid]=candidatos[p.uid]||[]).push(
+            {nick:nick,atual:p.atual!==false,quando:Number(p.atualizadoEm)||0});
+        });
+        Object.keys(candidatos).forEach(function(uid){
+          var lista=candidatos[uid].sort(function(a,b){
+            return (b.atual-a.atual)||(b.quando-a.quando); });
+          porUid[uid]=lista[0].nick;
+          lista.forEach(function(x){
+            if(x.nick!==lista[0].nick) antigoParaAtual[x.nick]=lista[0].nick; });
+        });
+      }
+    }catch(e){}
+    /* minha conta: o @ atual e o que esta no perfil, sempre */
+    try{
+      if(uidAtual()&&typeof meuUsuario!=="undefined"&&meuUsuario)
+        porUid[uidAtual()]=meuUsuario;
+    }catch(e){}
+    mapaPerfis={porUid:porUid,antigoParaAtual:antigoParaAtual};
+    mapaQuando=Date.now();
+    return mapaPerfis;
+  }
+  function nickAtualDe(uid,nick,mapa){
+    if(uid&&mapa&&mapa.porUid[uid]) return mapa.porUid[uid];
+    if(nick&&mapa&&mapa.antigoParaAtual[nick]) return mapa.antigoParaAtual[nick];
+    return nick||"";
+  }
+  function aplicarNickNosLivros(mapa){
+    try{
+      if(typeof LIVROS==="undefined") return;
+      LIVROS.forEach(function(l){
+        if(l.autorUid&&mapa.porUid[l.autorUid]) l.autora=mapa.porUid[l.autorUid];
+      });
+    }catch(e){}
+  }
+  function varrerNicksAntigos(mapa){
+    if(!appEl||!mapa) return;
+    var antigos=Object.keys(mapa.antigoParaAtual);
+    if(!antigos.length) return;
+    appEl.querySelectorAll("b,span,p,small,button,h2,h3,h4").forEach(function(el){
+      if(el.children.length) return;
+      var t=el.textContent.trim();
+      antigos.forEach(function(velho){
+        if(t==="@"+velho) el.textContent="@"+mapa.antigoParaAtual[velho];
+        else if(t===velho) el.textContent=mapa.antigoParaAtual[velho];
+      });
+    });
+    appEl.querySelectorAll("[onclick]").forEach(function(el){
+      var oc=el.getAttribute("onclick")||"";
+      antigos.forEach(function(velho){
+        if(oc.indexOf("'"+velho+"'")>=0)
+          oc=oc.split("'"+velho+"'").join("'"+mapa.antigoParaAtual[velho]+"'");
+      });
+      el.setAttribute("onclick",oc);
+    });
+  }
+  async function corrigirComentarios(id){
+    try{
+      if(typeof db==="undefined"||!db) return;
+      var mapa=await carregarMapaPerfis();
+      var snap=await social(id).collection("comentarios").get();
+      snap.forEach(function(d){
+        var c=d.data()||{};
+        var atual=nickAtualDe(c.uid,c.nome,mapa);
+        if(!atual||atual===c.nome) return;
+        var caixa=document.getElementById("comentario-"+d.id);
+        if(!caixa) return;
+        caixa.querySelectorAll("b").forEach(function(b){
+          if(b.textContent.trim()==="@"+c.nome) b.textContent="@"+atual;
+        });
+        caixa.querySelectorAll("[onclick]").forEach(function(el){
+          var oc=el.getAttribute("onclick")||"";
+          if(oc.indexOf("'"+c.nome+"'")>=0)
+            el.setAttribute("onclick",oc.split("'"+c.nome+"'").join("'"+atual+"'"));
+        });
+      });
+      varrerNicksAntigos(mapa);
+    }catch(e){}
+  }
+  if(typeof carregarObras==="function"){
+    var carregarObrasAntes=carregarObras;
+    carregarObras=async function(){
+      var r=await carregarObrasAntes();
+      aplicarNickNosLivros(await carregarMapaPerfis());
+      return r;
+    };
+  }
+  if(typeof carregarComentariosLivro==="function"){
+    var carregarComAntes=carregarComentariosLivro;
+    carregarComentariosLivro=async function(id){
+      var r=await carregarComAntes(id);
+      await corrigirComentarios(id);
+      return r;
+    };
+  }
+  if(typeof telaComentarios==="function"){
+    var telaComAntes=telaComentarios;
+    telaComentarios=async function(id){
+      var r=await telaComAntes(id);
+      await corrigirComentarios(id);
+      return r;
+    };
+  }
+  if(typeof telaPerfilAutora==="function"){
+    var telaAutoraAntes=telaPerfilAutora;
+    telaPerfilAutora=async function(nick){
+      var mapa=await carregarMapaPerfis();
+      var atual=nickAtualDe("",nick,mapa);
+      return telaAutoraAntes(atual||nick);
+    };
+  }
+  if(typeof salvarPerfil==="function"){
+    var salvarPerfilAntes=salvarPerfil;
+    salvarPerfil=async function(){
+      var r=await salvarPerfilAntes();
+      try{
+        var mapa=await carregarMapaPerfis(true);
+        aplicarNickNosLivros(mapa);
+        varrerNicksAntigos(mapa);
+        /* obra publicada acompanha o @ novo tambem no banco */
+        if(typeof db!=="undefined"&&db&&uidAtual()
+           &&typeof meuUsuario!=="undefined"&&meuUsuario){
+          var snap=await db.collection("obras")
+            .where("autorUid","==",uidAtual()).get();
+          snap.forEach(function(d){
+            if((d.data()||{}).autora!==meuUsuario)
+              d.ref.set({autora:meuUsuario},{merge:true}).catch(function(){});
+          });
+        }
+      }catch(e){}
+      return r;
+    };
+  }
+
+  /* ---------- 5: "na estante" = estante real ---------- */
+  function contarEstanteValida(ids,livros,removidos){
+    var validos=new Set((livros||[]).map(function(l){return String(l.id);}));
+    var rem=new Set((removidos||[]).map(String));
+    return [...new Set((ids||[]).map(String))]
+      .filter(function(id){ return !rem.has(id)&&(!validos.size||validos.has(id)); })
+      .length;
+  }
+  function corrigirNaEstante(){
+    if(!appEl||!appEl.querySelector(".stat")) return;
+    var uid=uidAtual(); if(!uid) return;
+    var n=contarEstanteValida(
+      (typeof estanteIds!=="undefined"?estanteIds:[])||[],
+      (typeof LIVROS!=="undefined"?LIVROS:[])||[],
+      lerJ("arcus_estante_removidos_"+uid,[])||[]);
+    appEl.querySelectorAll(".stat").forEach(function(s){
+      var rot=s.querySelector("small"),val=s.querySelector("b");
+      if(rot&&val&&rot.textContent.trim()==="na estante"
+         &&val.textContent!==String(n)) val.textContent=n;
+    });
+    try{
+      if(n>0) localStorage.setItem("arcus_estante_qtd_"+uid,String(n));
+      else localStorage.removeItem("arcus_estante_qtd_"+uid);
+    }catch(e){}
+  }
+  if(typeof telaPerfil==="function"){
+    var telaPerfilAntes=telaPerfil;
+    telaPerfil=async function(){
+      var r=await telaPerfilAntes();
+      corrigirNaEstante();
+      setTimeout(corrigirNaEstante,350);
+      setTimeout(corrigirNaEstante,1200);
+      return r;
+    };
+  }
+  if(window.MutationObserver&&appEl){
+    var corrigindoEstante=false;
+    new MutationObserver(function(){
+      if(corrigindoEstante) return; corrigindoEstante=true;
+      try{ corrigirNaEstante(); }catch(e){}
+      corrigindoEstante=false;
+    }).observe(appEl,{childList:true,subtree:true,characterData:true});
+  }
+
+  /* ---------- 1+2: numeros juntos + tirar avaliacao ---------- */
+  var votosObraAtual=[];
+  function mediaDe(votos){
+    var notas=(votos||[]).map(function(v){return Number(v.nota)||0;})
+      .filter(function(n){return n>0;});
+    if(!notas.length) return 0;
+    return notas.reduce(function(s,n){return s+n;},0)/notas.length;
+  }
+  function pintarEstrelas(minha){
+    var caixa=document.getElementById("avaliacao");
+    if(!caixa) return;
+    var html=[1,2,3,4,5].map(function(i){
+      return '<span onclick="avaliar('+i+')" style="cursor:pointer">'
+        +(i<=minha?"★":"☆")+"</span>";
+    }).join("");
+    if(minha>0)
+      html+='<span onclick="tirarAvaliacao()" title="Tirar minha avaliação" '
+        +'style="cursor:pointer;font-size:17px;color:#c4b5fd;vertical-align:6px;'
+        +'margin-left:2px;padding:4px">✕</span>';
+    caixa.innerHTML=html;
+  }
+  function pintarMedia(){
+    var notaEl=appEl&&appEl.querySelector(".barra-social .nota");
+    if(notaEl) notaEl.textContent=mediaDe(votosObraAtual).toFixed(1).replace(".",",");
+    var l=(typeof LIVROS!=="undefined"?LIVROS:[]).find(function(x){
+      return x.id===(typeof livroAberto!=="undefined"?livroAberto:null); });
+    if(l) l.nota=mediaDe(votosObraAtual);
+  }
+  function registrarMinhaNota(nota){
+    var uid=uidAtual(), achou=false;
+    votosObraAtual.forEach(function(v){
+      if(v.uid===uid){ v.nota=nota; achou=true; } });
+    if(!achou&&uid) votosObraAtual.push({uid:uid,nota:nota,curtiu:false});
+    pintarMedia();
+  }
+  if(typeof avaliar==="function"){
+    avaliar=function(n){
+      pintarEstrelas(n);
+      registrarMinhaNota(n);
+      if(typeof votar==="function") votar({nota:n});
+    };
+  }
+  window.tirarAvaliacao=function(){
+    if(!confirm("Você deseja tirar a sua avaliação?")) return;
+    pintarEstrelas(0);
+    registrarMinhaNota(0);
+    if(typeof votar==="function") votar({nota:0});
+    if(typeof toast==="function") toast("Avaliação retirada");
+  };
+
+  function pintarNumerosObra(d){
+    var btn=document.getElementById("btn-curtir");
+    if(btn){
+      var s=btn.querySelector("span");
+      if(s) s.textContent=d.likes;
+      btn.classList.toggle("curtido",!!d.curtiu);
+      btn.dataset.curtido=d.curtiu?"1":"0";
+    }
+    var lk=document.getElementById("likes-obra");
+    if(lk) lk.textContent=/likes/.test(lk.textContent)?"♥ "+d.likes+" likes":"♥ "+d.likes;
+    var q=document.getElementById("qtd-comentarios");
+    if(q) q.textContent=d.comentarios;
+    var v=document.getElementById("views-obra");
+    if(v) v.textContent=fmtK(d.views);
+    votosObraAtual=d.votos||[];
+    pintarMedia();
+    pintarEstrelas(d.minhaNota||0);
+  }
+  if(typeof telaLivro==="function"){
+    var telaLivroAntes=telaLivro;
+    telaLivro=async function(id){
+      var teste=window.__arcusRodada0835Teste;
+      if(teste&&teste.mostrarLoadingFinal) teste.mostrarLoadingFinal();
+      var cache=lerJ("arcus_obra_nums_"+id,null);
+      var dados=cache||{likes:0,comentarios:0,views:0,curtiu:false,minhaNota:0,votos:[]};
+      try{
+        if(typeof db!=="undefined"&&db&&navigator.onLine!==false){
+          var uid=uidAtual();
+          var busca=Promise.allSettled([
+            db.collection("visualizacoes").doc(String(id)).get(),
+            uid?db.collection("visualizacoes").doc(String(id))
+                  .collection("pessoas").doc(uid).get()
+                :Promise.resolve(null),
+            social(id).collection("votos").get(),
+            social(id).collection("comentarios").get(),
+            carregarMapaPerfis()
+          ]);
+          var res=await Promise.race([busca,
+            new Promise(function(r){ setTimeout(function(){r(null);},7000); })]);
+          if(res){
+            var views=dados.views||0;
+            if(res[0].status==="fulfilled")
+              views=(res[0].value.data()||{}).total||0;
+            /* primeira visita conta +1: ja nasce com o numero final */
+            if(res[1].status==="fulfilled"&&res[1].value&&!res[1].value.exists)
+              views+=1;
+            var votos=[],likes=0,curtiu=false,minhaNota=0;
+            if(res[2].status==="fulfilled"){
+              res[2].value.forEach(function(doc){
+                var v=doc.data()||{};
+                votos.push({uid:doc.id,nota:Number(v.nota)||0,curtiu:!!v.curtiu});
+                if(v.curtiu) likes++;
+                if(doc.id===uid){ curtiu=!!v.curtiu; minhaNota=Number(v.nota)||0; }
+              });
+            }
+            dados={
+              likes:res[2].status==="fulfilled"?likes:(dados.likes||0),
+              comentarios:res[3].status==="fulfilled"?res[3].value.size:(dados.comentarios||0),
+              views:views,curtiu:curtiu,minhaNota:minhaNota,votos:votos
+            };
+            try{ localStorage.setItem("arcus_obra_nums_"+id,JSON.stringify(dados)); }catch(e){}
+            if(res[4].status==="fulfilled") aplicarNickNosLivros(res[4].value);
+          }
+        }
+      }catch(e){}
+      var r=await telaLivroAntes(id);
+      /* tudo de uma vez, ainda atras do carregamento */
+      pintarNumerosObra(dados);
+      try{
+        var l=(typeof LIVROS!=="undefined"?LIVROS:[]).find(function(x){return x.id===id;});
+        var mapa=await carregarMapaPerfis();
+        if(l&&l.autorUid&&mapa.porUid[l.autorUid]){
+          var atual=mapa.porUid[l.autorUid];
+          if(l.autora!==atual){
+            appEl.querySelectorAll(".detalhe-topo b").forEach(function(b){
+              if(b.textContent.trim()==="@"+l.autora) b.textContent="@"+atual;
+            });
+            l.autora=atual;
+          }
+        }
+        varrerNicksAntigos(mapa);
+      }catch(e){}
+      await Promise.race([corrigirComentarios(id),
+        new Promise(function(r){ setTimeout(r,3000); })]);
+      pintarNumerosObra(dados);
+      if(teste&&teste.esconderLoadingFinal) teste.esconderLoadingFinal();
+      return r;
+    };
+  }
+
+  window.__arcusRodada0911Teste={mediaDe:mediaDe,
+    contarEstanteValida:contarEstanteValida,nickAtualDe:nickAtualDe,
+    pintarEstrelas:pintarEstrelas};
 })();
 </script>
 
