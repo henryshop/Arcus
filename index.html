@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#17102b">
-<script>window.ARCUS_VERSAO = "2026-12-15 14:30";</script>
+<script>window.ARCUS_VERSAO = "2026-12-15 14:40";</script>
 <script>
 /* ===== boot seguro: independe do app; nunca fica em carregando/preto ===== */
 (function(){
@@ -5538,15 +5538,53 @@ telaPerfilAutora = async nick => {
     return m?m[1]:null;
   }
 
+  /* aviso de atualizacao: cartao central no padrao aprovado */
+  function mostrarAvisoAtualizacao(nova){
+    if(document.getElementById("aviso-atualizacao-arcus")) return;
+    var fundo=document.createElement("div");
+    fundo.id="aviso-atualizacao-arcus";
+    fundo.setAttribute("role","dialog");
+    fundo.setAttribute("aria-modal","true");
+    fundo.setAttribute("aria-label","Nova versão disponível");
+    fundo.style.cssText="position:fixed;inset:0;z-index:99999;display:flex;align-items:center;justify-content:center;padding:24px;background:rgba(10,5,25,.72);backdrop-filter:blur(3px)";
+    fundo.innerHTML=
+      '<div style="width:100%;max-width:340px;text-align:center;color:#fff;border-radius:28px;padding:30px 26px 24px;'+
+      'background:linear-gradient(160deg,#3b1d6e 0%,#241243 55%,#180b33 100%);border:1px solid rgba(196,160,255,.35);'+
+      'box-shadow:0 24px 60px rgba(0,0,0,.55)">'+
+        '<svg width="52" height="52" viewBox="0 0 24 24" fill="none" aria-hidden="true" style="display:block;margin:0 auto 14px">'+
+          '<path d="M12 5.2C10.2 3.8 7.6 3.2 4.5 3.6v14.2c3.1-.4 5.7.2 7.5 1.6 1.8-1.4 4.4-2 7.5-1.6V3.6c-3.1-.4-5.7.2-7.5 1.6Z" fill="rgba(196,160,255,.22)" stroke="#c4a0ff" stroke-width="1.5" stroke-linejoin="round"/>'+
+          '<path d="M12 5.2v14.2" stroke="#c4a0ff" stroke-width="1.5"/>'+
+        '</svg>'+
+        '<h2 style="margin:0 0 10px;font-size:23px;line-height:1.2;font-weight:800">Nova versão disponível</h2>'+
+        '<p style="margin:0 0 22px;font-size:15px;line-height:1.5;color:#d9ccf5">Atualizamos o Arcus pra você. Toque para atualizar e continuar lendo.</p>'+
+        '<button type="button" id="aviso-atualizar-agora" style="display:block;width:100%;border:0;cursor:pointer;color:#fff;'+
+        'font-size:16px;font-weight:800;padding:15px 18px;border-radius:999px;'+
+        'background:linear-gradient(90deg,#f59e0b,#ec4899 55%,#7c3aed);box-shadow:0 10px 24px rgba(236,72,153,.35)">Atualizar agora</button>'+
+        '<button type="button" id="aviso-atualizar-depois" style="display:block;width:100%;border:0;cursor:pointer;background:transparent;'+
+        'color:#cbbcf2;font-size:15px;font-weight:600;padding:13px 18px 2px">Agora não</button>'+
+      '</div>';
+    document.body.appendChild(fundo);
+    fundo.querySelector("#aviso-atualizar-agora").addEventListener("click",function(){
+      fundo.remove();
+      recarregarNovaVersao(nova);
+    });
+    fundo.querySelector("#aviso-atualizar-depois").addEventListener("click",function(){
+      try{ sessionStorage.setItem("arcus_versao_adiada",nova); }catch(e){}
+      fundo.remove();
+    });
+  }
+
   async function checarVersao(manual){
     if(checando) return "ocupado";
     checando=true;
     try{
       var nova=await versaoPublicada();
       if(nova && nova!==VERSAO){
-        if(typeof toast==="function") toast("Nova versão encontrada, atualizando...");
-        if(recarregarNovaVersao(nova)) return "nova";
-        return "ja-tentou";
+        var adiada=null;
+        try{ adiada=sessionStorage.getItem("arcus_versao_adiada"); }catch(e){}
+        if(!manual && adiada===nova) return "adiada";
+        mostrarAvisoAtualizacao(nova);
+        return "nova";
       }
       if(manual && typeof toast==="function")
         toast("Você já está na versão mais nova ("+VERSAO+")");
