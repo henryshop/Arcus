@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#17102b">
-<script>window.ARCUS_VERSAO = "2026-12-15 09:15";</script>
+<script>window.ARCUS_VERSAO = "2026-12-15 09:55";</script>
 <script>
 /* ===== boot seguro: independe do app; nunca fica em carregando/preto ===== */
 (function(){
@@ -8613,6 +8613,668 @@ telaPerfilAutora = async nick => {
   window.__arcusRodada0911Teste={mediaDe:mediaDe,
     contarEstanteValida:contarEstanteValida,nickAtualDe:nickAtualDe,
     pintarEstrelas:pintarEstrelas};
+})();
+</script>
+
+<script>
+/* ===== rodada 2026-12-15 09:35: limite gratis 5x5, obra pronta sem pipocar,
+   @ firme, X da avaliacao harmonico, perfil sem congelar ===== */
+(function(){
+  "use strict";
+  var appEl=document.getElementById("app");
+  function uidAtual(){ try{ return (typeof usuarioAtual!=="undefined"&&usuarioAtual&&usuarioAtual.uid)||""; }catch(e){ return ""; } }
+  function lerJ(k,d){ try{ var v=JSON.parse(localStorage.getItem(k)||"null"); return v==null?d:v; }catch(e){ return d; } }
+  function espera(ms){ return new Promise(function(r){ setTimeout(r,ms); }); }
+
+  /* ---------- 4: X da avaliacao menor, centralizado ao lado das estrelas ---------- */
+  var st=document.createElement("style");
+  st.textContent=
+    "#avaliacao{display:flex;align-items:center;gap:2px;line-height:1}"
+    +"#avaliacao span[onclick='tirarAvaliacao()']{font-size:13px !important;"
+    +"vertical-align:middle !important;margin-left:6px !important;padding:2px 4px !important;"
+    +"color:#a78bfa !important;opacity:.85;line-height:1}";
+  document.head.appendChild(st);
+
+  /* ---------- 1: limite da obra gratis 5 capitulos x 5 paginas ---------- */
+  function validarLimiteGratis(capitulos,paginasPorCapitulo){
+    var caps=Number(capitulos)||0;
+    var pags=(paginasPorCapitulo||[]).map(function(n){ return Number(n)||0; });
+    var total=pags.reduce(function(s,n){ return s+n; },0);
+    if(caps>5) return {ok:false,motivo:"capitulos",caps:caps,total:total};
+    for(var i=0;i<pags.length;i++)
+      if(pags[i]>5) return {ok:false,motivo:"paginas",capitulo:i+1,caps:caps,total:total};
+    if(total>25) return {ok:false,motivo:"total",caps:caps,total:total};
+    return {ok:true,caps:caps,total:total};
+  }
+  var AVISO_LIMITE="Obra grátis: no máximo 5 capítulos, 5 páginas cada. Obra paga/Premium: sem limite.";
+  if(typeof telaNovaObra==="function"){
+    var telaNovaAntes=telaNovaObra;
+    telaNovaObra=function(){
+      var r=telaNovaAntes();
+      try{
+        if(appEl&&document.getElementById("nova-obra-titulo")
+           &&!document.getElementById("aviso-limite-gratis")){
+          var p=document.createElement("p");
+          p.id="aviso-limite-gratis";
+          p.className="aviso";
+          p.style.cssText="margin:14px 2px 0;line-height:1.55";
+          p.textContent=AVISO_LIMITE;
+          var card=appEl.querySelector(".card");
+          if(card) card.insertAdjacentElement("afterend",p);
+          else appEl.appendChild(p);
+        }
+      }catch(e){}
+      return r;
+    };
+  }
+  if(typeof publicarRascunho==="function"){
+    var publicarAntes=publicarRascunho;
+    publicarRascunho=async function(id){
+      try{
+        var o=(typeof OBRAS!=="undefined"?OBRAS:[]).find(function(x){ return x.id===id; });
+        if(o&&o.area==="gratis"){
+          var caps=Number(o.capitulos)||0;
+          if(caps>5){
+            if(typeof toast==="function")
+              toast("Não dá pra publicar grátis: são "+caps+" capítulos. "+AVISO_LIMITE);
+            return;
+          }
+          var pags=[];
+          if(typeof db!=="undefined"&&db&&typeof capRef==="function"){
+            var docs=await Promise.all(Array.from({length:caps},function(_,i){
+              return capRef(id,i+1).get().catch(function(){ return null; });
+            }));
+            pags=docs.map(function(c){
+              if(!c||!c.exists) return 0;
+              var d=c.data()||{};
+              return Number(d.paginas)||Math.max(1,Math.ceil(String(d.texto||"").length/1100));
+            });
+          }
+          var v=validarLimiteGratis(caps,pags);
+          if(!v.ok){
+            if(typeof toast==="function")
+              toast(v.motivo==="paginas"
+                ? "Não dá pra publicar grátis: o capítulo "+v.capitulo+" passou de 5 páginas. "+AVISO_LIMITE
+                : "Não dá pra publicar grátis: passou do limite. "+AVISO_LIMITE);
+            return;
+          }
+        }
+      }catch(e){ /* erro na checagem nao trava a publicacao paga */ }
+      return publicarAntes(id);
+    };
+  }
+
+  /* ---------- 5: perfil sem congelar ----------
+     Causa raiz: dois observadores escreviam valores diferentes no mesmo
+     numero "na estante" (um contava os ids crus = 6, outro so os livros
+     que existem = 1); cada escrita disparava o outro, em loop infinito,
+     congelando a tela. Correcao: podar os ids mortos da estante (ids de
+     livros que nao existem mais no catalogo) para as duas contas baterem
+     no mesmo numero e o loop nunca comecar. */
+  function podarEstante(){
+    try{
+      if(typeof estanteIds==="undefined"||typeof LIVROS==="undefined"||!LIVROS.length)
+        return 0;
+      var validos=new Set(LIVROS.map(function(l){ return String(l.id); }));
+      var uid=uidAtual();
+      var removidos=new Set((uid?lerJ("arcus_estante_removidos_"+uid,[]):[]).map(String));
+      var antes=estanteIds.length;
+      var podados=[...new Set(estanteIds.map(String))]
+        .filter(function(id){ return validos.has(id)&&!removidos.has(id); })
+        .map(function(id){ return isNaN(Number(id))?id:Number(id); });
+      if(podados.length!==antes){
+        estanteIds=podados;
+        if(uid){
+          try{
+            localStorage.setItem("arcus_estante_"+uid,JSON.stringify(podados));
+            if(podados.length)
+              localStorage.setItem("arcus_estante_qtd_"+uid,String(podados.length));
+            else localStorage.removeItem("arcus_estante_qtd_"+uid);
+            var legado=lerJ("arcus_"+uid,{})||{};
+            legado.estanteIds=podados;
+            localStorage.setItem("arcus_"+uid,JSON.stringify(legado));
+          }catch(e){}
+        }
+      }
+      return podados.length;
+    }catch(e){ return 0; }
+  }
+  if(typeof telaPerfil==="function"){
+    var telaPerfilAntes=telaPerfil;
+    telaPerfil=async function(){
+      podarEstante();
+      var r=await telaPerfilAntes();
+      podarEstante();
+      /* numero final unico: as camadas antigas agora concordam */
+      try{
+        var n=podarEstante();
+        if(appEl) appEl.querySelectorAll(".stat").forEach(function(s){
+          var rot=s.querySelector("small"),val=s.querySelector("b");
+          if(rot&&val&&rot.textContent.trim()==="na estante"
+             &&val.textContent!==String(n)) val.textContent=String(n);
+        });
+      }catch(e){}
+      return r;
+    };
+  }
+  if(typeof carregarObras==="function"){
+    var carregarObrasAntes2=carregarObras;
+    carregarObras=async function(){
+      var r=await carregarObrasAntes2();
+      podarEstante();
+      return r;
+    };
+  }
+  podarEstante();
+
+  /* ---------- 3: @ so o novo, firme ----------
+     Mapa antigo->atual em cache; varredura corrige qualquer camada que
+     repinte o @ antigo, escrevendo so quando o texto e o antigo (sem loop:
+     depois da correcao o texto e o novo e nada mais escreve). */
+  function mapaCache(){ return lerJ("arcus_mapa_nicks",{antigoParaAtual:{}})||{antigoParaAtual:{}}; }
+  function corrigirNicksNaTela(mapa){
+    if(!appEl||!mapa) return 0;
+    var antigos=Object.keys(mapa.antigoParaAtual||{});
+    if(!antigos.length) return 0;
+    var trocas=0;
+    appEl.querySelectorAll("b,span,p,small,button,h2,h3,h4").forEach(function(el){
+      if(el.children&&el.children.length) return;
+      var t=el.textContent.trim();
+      antigos.forEach(function(velho){
+        var novo=mapa.antigoParaAtual[velho];
+        if(t==="@"+velho){ el.textContent="@"+novo; trocas++; }
+        else if(t===velho){ el.textContent=novo; trocas++; }
+      });
+    });
+    appEl.querySelectorAll("[onclick]").forEach(function(el){
+      var oc=el.getAttribute("onclick")||"", mudou=false;
+      antigos.forEach(function(velho){
+        if(oc.indexOf("'"+velho+"'")>=0){
+          oc=oc.split("'"+velho+"'").join("'"+mapa.antigoParaAtual[velho]+"'");
+          mudou=true;
+        }
+      });
+      if(mudou) el.setAttribute("onclick",oc);
+    });
+    return trocas;
+  }
+  async function atualizarMapaNicks(){
+    try{
+      if(typeof db==="undefined"||!db) return mapaCache();
+      var snap=await db.collection("perfis").get();
+      var candidatos={};
+      snap.forEach(function(d){
+        var p=d.data()||{}; if(!p.uid) return;
+        (candidatos[p.uid]=candidatos[p.uid]||[]).push(
+          {nick:p.usuario||d.id,atual:p.atual!==false,quando:Number(p.atualizadoEm)||0});
+      });
+      var antigoParaAtual={};
+      Object.keys(candidatos).forEach(function(uid){
+        var lista=candidatos[uid].sort(function(a,b){
+          return (b.atual-a.atual)||(b.quando-a.quando); });
+        lista.forEach(function(x){
+          if(x.nick!==lista[0].nick) antigoParaAtual[x.nick]=lista[0].nick; });
+      });
+      try{
+        if(uidAtual()&&typeof meuUsuario!=="undefined"&&meuUsuario){
+          Object.keys(antigoParaAtual).forEach(function(velho){
+            /* meu @ antigo aponta sempre pro meu @ atual */
+          });
+        }
+      }catch(e){}
+      var mapa={antigoParaAtual:antigoParaAtual,quando:Date.now()};
+      try{ localStorage.setItem("arcus_mapa_nicks",JSON.stringify(mapa)); }catch(e){}
+      return mapa;
+    }catch(e){ return mapaCache(); }
+  }
+  var guardaNick=null, guardaNickTimer=null;
+  function armarGuardaNick(mapa){
+    corrigirNicksNaTela(mapa);
+    if(!window.MutationObserver||!appEl) return;
+    if(guardaNick) guardaNick.disconnect();
+    var corrigindo=false;
+    guardaNick=new MutationObserver(function(){
+      if(corrigindo) return;
+      corrigindo=true;
+      guardaNick.disconnect();
+      try{ corrigirNicksNaTela(mapaCache()); }catch(e){}
+      guardaNick.observe(appEl,{childList:true,subtree:true,characterData:true});
+      corrigindo=false;
+    });
+    guardaNick.observe(appEl,{childList:true,subtree:true,characterData:true});
+    clearTimeout(guardaNickTimer);
+    guardaNickTimer=setTimeout(function(){
+      if(guardaNick) guardaNick.disconnect();
+    },30000);
+  }
+  atualizarMapaNicks().then(function(mapa){ armarGuardaNick(mapa); });
+
+  /* ---------- 2: obra abre com tudo pronto, nada pipocando ----------
+     A tela da obra e montada escondida atras do carregamento; so aparece
+     quando numeros/comentarios/progresso param de mudar (estabilizou),
+     com teto de seguranca. Camadas antigas que atualizam depois do
+     render nao sao mais vistas pipocando. */
+  function fotoObra(){
+    if(!appEl) return "";
+    function txt(sel){ var e=appEl.querySelector(sel); return e?e.textContent.trim():""; }
+    var com=document.getElementById("comentarios-reais");
+    var btnLer=[].slice.call(appEl.querySelectorAll("button")).find(function(b){
+      return (b.getAttribute("onclick")||"").indexOf("telaLeitor(")>=0; });
+    return [txt("#likes-obra"),txt("#qtd-comentarios"),txt("#views-obra"),
+      txt(".barra-social .nota"),
+      (document.getElementById("avaliacao")||{}).innerHTML||"",
+      btnLer?btnLer.textContent.trim():"",
+      com?com.innerHTML.length:0,
+      txt(".detalhe-topo b")].join("|");
+  }
+  async function esperarEstabilizar(tetoMs){
+    var inicio=Date.now(), anterior=fotoObra(), estavelDesde=Date.now();
+    while(Date.now()-inicio<tetoMs){
+      await espera(120);
+      var atual=fotoObra();
+      if(atual!==anterior){ anterior=atual; estavelDesde=Date.now(); }
+      else if(Date.now()-estavelDesde>=420) return true;
+    }
+    return false;
+  }
+  if(typeof telaLivro==="function"){
+    var telaLivroAntes=telaLivro;
+    telaLivro=async function(id){
+      var teste=window.__arcusRodada0835Teste;
+      if(teste&&teste.mostrarLoadingFinal) teste.mostrarLoadingFinal();
+      if(appEl) appEl.style.visibility="hidden";
+      try{
+        var r=await telaLivroAntes(id);
+        /* espera as camadas antigas terminarem de pintar, ainda escondido */
+        await esperarEstabilizar(6000);
+        corrigirNicksNaTela(mapaCache());
+        atualizarMapaNicks().then(function(mapa){ armarGuardaNick(mapa); });
+        return r;
+      }finally{
+        if(appEl) appEl.style.visibility="";
+        if(teste&&teste.esconderLoadingFinal) teste.esconderLoadingFinal();
+      }
+    };
+  }
+
+  window.__arcusRodada0928Teste={validarLimiteGratis:validarLimiteGratis,
+    podarEstante:podarEstante,corrigirNicksNaTela:corrigirNicksNaTela,
+    fotoObra:fotoObra,esperarEstabilizar:esperarEstabilizar,AVISO_LIMITE:AVISO_LIMITE};
+})();
+</script>
+
+<script>
+/* ===== limite diario do plano gratis + indicacao (2026-12-15) ===== */
+/*LIMITE-PURO-INICIO*/
+window.__arcusLimitePuro=(function(){
+  function diaLocal(agora){
+    var d=agora?new Date(agora):new Date();
+    return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
+  }
+  function normalizar(estado,dia){
+    estado=estado||{};
+    if(estado.dia!==dia) return {dia:dia,contos:[]};
+    var vistos={},contos=[];
+    (Array.isArray(estado.contos)?estado.contos:[]).forEach(function(id){
+      id=String(id); if(!vistos[id]){ vistos[id]=1; contos.push(id); }
+    });
+    return {dia:dia,contos:contos};
+  }
+  function mesclar(a,b,dia){
+    var ea=normalizar(a,dia),eb=normalizar(b,dia),vistos={},contos=[];
+    ea.contos.concat(eb.contos).forEach(function(id){
+      if(!vistos[id]){ vistos[id]=1; contos.push(id); }
+    });
+    return {dia:dia,contos:contos};
+  }
+  function limite(bonusHoje){ return bonusHoje?4:3; }
+  function podeLer(o){
+    if(!o||o.ehAdmin||o.plano==="premium") return true;
+    if(!o.livro||o.livro.area!=="gratis") return true; /* 1o capitulo de obra paga: sem limite */
+    if(o.livro.autorUid&&o.uid&&o.livro.autorUid===o.uid) return true; /* obra propria */
+    var estado=normalizar(o.estado,o.dia);
+    if(estado.contos.indexOf(String(o.livro.id))>=0) return true; /* ja contado hoje: reabrir nao conta de novo */
+    return estado.contos.length<limite(o.bonusHoje);
+  }
+  function concluir(estado,id,dia){
+    var e=normalizar(estado,dia);
+    if(e.contos.indexOf(String(id))>=0) return {estado:e,contou:false};
+    e.contos.push(String(id));
+    return {estado:e,contou:true};
+  }
+  return {diaLocal:diaLocal,normalizar:normalizar,mesclar:mesclar,limite:limite,podeLer:podeLer,concluir:concluir};
+})();
+/*LIMITE-PURO-FIM*/
+</script>
+
+<script>
+(function(){
+  "use strict";
+  var P=window.__arcusLimitePuro;
+  function uidAtual(){ try{ return (typeof usuarioAtual!=="undefined"&&usuarioAtual&&usuarioAtual.uid)||""; }catch(e){ return ""; } }
+  function lerJ(k,d){ try{ var v=JSON.parse(localStorage.getItem(k)||"null"); return v==null?d:v; }catch(e){ return d; } }
+  function gravarJ(k,v){ try{ localStorage.setItem(k,JSON.stringify(v)); }catch(e){} }
+  function escHtml(s){ return String(s==null?"":s).replace(/[&<>"']/g,function(c){
+    return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]; }); }
+
+  /* ---------- estado do limite (conta, nao so aparelho) ---------- */
+  var cache=null; /* {uid,dia,estado,bonusHoje,convitesHoje,totalConvites} */
+  var carregando=null;
+  function cacheLocal(uid,dia){
+    var c=lerJ("arcus_limite_"+uid,null);
+    if(!c) return {estado:{dia:dia,contos:[]},bonusHoje:false,convitesHoje:0,totalConvites:0};
+    return {estado:P.normalizar(c,dia),bonusHoje:c.bonusDia===dia,
+      convitesHoje:c.bonusDia===dia?1:0,totalConvites:c.totalConvites||0};
+  }
+  function salvarCacheLocal(){
+    if(!cache||!cache.uid) return;
+    gravarJ("arcus_limite_"+cache.uid,{dia:cache.estado.dia,contos:cache.estado.contos,
+      bonusDia:cache.bonusHoje?cache.dia:"",totalConvites:cache.totalConvites||0});
+  }
+  function avisarBonusSeNovo(){
+    if(!cache||!cache.bonusHoje||!cache.uid) return;
+    var chave="arcus_bonus_aviso_"+cache.uid+"_"+cache.dia;
+    try{
+      if(localStorage.getItem(chave)) return;
+      localStorage.setItem(chave,"1");
+    }catch(e){}
+    if(typeof toast==="function") toast("Indicação confirmada! +1 conto desbloqueado hoje");
+  }
+  async function carregarLimite(forcar){
+    var uid=uidAtual(),dia=P.diaLocal();
+    if(!uid){ cache=null; return null; }
+    if(cache&&cache.uid===uid&&cache.dia===dia&&!forcar) return cache;
+    if(carregando&&!forcar) return carregando;
+    var local=cacheLocal(uid,dia);
+    cache={uid:uid,dia:dia,estado:local.estado,bonusHoje:local.bonusHoje,
+      convitesHoje:local.convitesHoje,totalConvites:local.totalConvites};
+    carregando=(async function(){
+      try{
+        if(typeof db!=="undefined"&&db){
+          var resultados=await Promise.all([
+            db.collection("usuarios").doc(uid).get().catch(function(){return null;}),
+            db.collection("indicacoes").where("deUid","==",uid).get().catch(function(){return null;})
+          ]);
+          var docUs=resultados[0],snapInd=resultados[1];
+          if(docUs&&docUs.exists){
+            var dados=docUs.data()||{};
+            cache.estado=P.mesclar(cache.estado,dados.limiteDiario,dia);
+          }
+          if(snapInd){
+            var hoje=0,total=0;
+            snapInd.forEach(function(d){ total++; if((d.data()||{}).dia===dia) hoje++; });
+            cache.totalConvites=total;
+            cache.convitesHoje=Math.min(1,hoje);
+            cache.bonusHoje=hoje>0;
+          }
+        }
+      }catch(e){}
+      salvarCacheLocal();
+      atualizarSecaoLimite();
+      avisarBonusSeNovo();
+      carregando=null;
+      return cache;
+    })();
+    return carregando;
+  }
+  function salvarContadorNuvem(){
+    salvarCacheLocal();
+    try{
+      if(typeof db!=="undefined"&&db&&cache&&cache.uid)
+        db.collection("usuarios").doc(cache.uid)
+          .set({limiteDiario:{dia:cache.estado.dia,contos:cache.estado.contos}},{merge:true})
+          .catch(function(){});
+    }catch(e){}
+  }
+  function linkConvite(){
+    return location.origin+location.pathname+"#convite="+uidAtual();
+  }
+
+  /* ---------- balao do limite ---------- */
+  function fecharModalLimite(){
+    var m=document.getElementById("arcus-limite-modal");
+    if(m) m.remove();
+  }
+  window.fecharLimiteDiario=fecharModalLimite;
+  window.assinarDoLimite=function(){
+    fecharModalLimite();
+    if(typeof telaAssinar==="function") telaAssinar();
+  };
+  window.mostrarCaixaConvite=function(){
+    var caixa=document.getElementById("caixa-convite-limite");
+    if(caixa) caixa.style.display="block";
+    var campo=document.getElementById("link-convite-limite");
+    if(campo){ campo.value=linkConvite(); }
+  };
+  window.copiarLinkConvite=function(idCampo){
+    var campo=document.getElementById(idCampo);
+    var texto=campo?campo.value:linkConvite();
+    function ok(){ if(typeof toast==="function") toast("Link copiado!"); }
+    if(navigator.clipboard&&navigator.clipboard.writeText){
+      navigator.clipboard.writeText(texto).then(ok).catch(function(){
+        if(campo){ campo.select(); try{document.execCommand("copy");}catch(e){} ok(); }
+      });
+    }else if(campo){
+      campo.select(); try{document.execCommand("copy");}catch(e){} ok();
+    }
+  };
+  function mostrarBalaoLimite(){
+    fecharModalLimite();
+    var bonusUsado=cache&&cache.bonusHoje;
+    var lidos=cache?cache.estado.contos.length:3;
+    var total=P.limite(bonusUsado);
+    var fundo=document.createElement("div");
+    fundo.id="arcus-limite-modal";
+    fundo.style.cssText="position:fixed;inset:0;z-index:10002;background:rgba(10,6,24,.82);display:flex;align-items:center;justify-content:center;padding:18px";
+    fundo.innerHTML=
+      '<div style="width:100%;max-width:420px;max-height:92dvh;overflow:auto;background:linear-gradient(180deg,#2a1454,#1d1038);border:1px solid rgba(167,139,250,.45);border-radius:22px;padding:22px;color:#fff;box-shadow:0 24px 60px rgba(0,0,0,.55)">'
+      +'<div style="display:flex;align-items:flex-start;gap:12px">'
+      +'<h3 style="flex:1;margin:0;font-size:20px;line-height:1.25">Limite diário de contos grátis atingido — '+lidos+' de '+total+'</h3>'
+      +'<button aria-label="Fechar" onclick="fecharLimiteDiario()" style="border:0;background:rgba(255,255,255,.12);color:#fff;width:34px;height:34px;border-radius:50%;font-size:17px;cursor:pointer">×</button>'
+      +'</div>'
+      +'<button class="btn" style="width:100%;margin-top:18px;text-align:left" onclick="assinarDoLimite()">Assine o Premium — R$10<br><small style="font-weight:600;opacity:.9">e leia sem limite</small></button>'
+      +(bonusUsado?""
+        :'<button class="btn sec" style="width:100%;margin-top:12px;text-align:left" onclick="mostrarCaixaConvite()">Desbloqueie mais um conto<br><small style="font-weight:600;opacity:.85">compartilhe seu link de indicação</small></button>'
+         +'<div id="caixa-convite-limite" style="display:none;margin-top:12px">'
+         +'<div style="display:flex;gap:8px"><input id="link-convite-limite" readonly value="'+escHtml(linkConvite())+'" style="flex:1;min-width:0;border:1px solid rgba(167,139,250,.5);background:rgba(255,255,255,.08);color:#fff;border-radius:12px;padding:11px 12px;font-size:13px">'
+         +'<button class="btn" style="padding:11px 16px" onclick="copiarLinkConvite(\'link-convite-limite\')">Copiar</button></div>'
+         +'<p style="margin:8px 2px 0;font-size:12.5px;line-height:1.45;color:#d8ccff">O conto é liberado quando a pessoa criar a conta pelo seu link.</p>'
+         +'</div>')
+      +'<p style="margin:18px 2px 0;font-size:14px;line-height:1.5;color:#e9e2ff"><b>Volte amanhã</b> — seu limite renova depois da meia-noite.</p>'
+      +'</div>';
+    fundo.addEventListener("click",function(e){ if(e.target===fundo) fecharModalLimite(); });
+    document.body.appendChild(fundo);
+  }
+
+  /* ---------- bloqueio ao tentar ler o conto alem do limite ---------- */
+  if(typeof telaLeitor==="function"){
+    var leitorAntesLimite=telaLeitor;
+    telaLeitor=async function(id){
+      try{
+        var livro=(typeof LIVROS!=="undefined"?LIVROS:[]).find(function(x){return x.id===id;});
+        var premium=(typeof plano!=="undefined"&&plano==="premium")
+          ||(typeof ehAdmin!=="undefined"&&ehAdmin);
+        if(livro&&livro.area==="gratis"&&!premium&&uidAtual()
+           &&!(livro.autorUid&&livro.autorUid===uidAtual())){
+          var estado=await Promise.race([
+            carregarLimite(false),
+            new Promise(function(r){ setTimeout(function(){ r(cache); },2500); })
+          ]);
+          if(estado&&!P.podeLer({livro:livro,plano:plano,ehAdmin:ehAdmin,
+              uid:uidAtual(),estado:estado.estado,bonusHoje:estado.bonusHoje,dia:P.diaLocal()})){
+            mostrarBalaoLimite();
+            return;
+          }
+        }
+      }catch(e){}
+      return leitorAntesLimite(id);
+    };
+  }
+
+  /* ---------- conta so ao chegar na ultima pagina do ultimo capitulo ---------- */
+  if(typeof desenharPagina==="function"){
+    var desenharAntesLimite=desenharPagina;
+    desenharPagina=function(){
+      var r=desenharAntesLimite();
+      try{
+        var l=(typeof livroAtual!=="undefined")?livroAtual:null;
+        var premium=(typeof plano!=="undefined"&&plano==="premium")
+          ||(typeof ehAdmin!=="undefined"&&ehAdmin);
+        if(l&&l.area==="gratis"&&!premium&&uidAtual()
+           &&!(l.autorUid&&l.autorUid===uidAtual())){
+          var totalCap=l.total||l.capitulos||1;
+          if(typeof capituloAtual!=="undefined"&&capituloAtual>=totalCap
+             &&typeof paginasDoCapitulo==="function"){
+            var pags=paginasDoCapitulo(l,capituloAtual);
+            if(typeof paginaAtual!=="undefined"&&paginaAtual>=pags.length-1){
+              carregarLimite(false).then(function(estado){
+                if(!estado) return;
+                var res=P.concluir(estado.estado,l.id,P.diaLocal());
+                if(res.contou){
+                  estado.estado=res.estado;
+                  salvarContadorNuvem();
+                  atualizarSecaoLimite();
+                }
+              }).catch(function(){});
+            }
+          }
+        }
+      }catch(e){}
+      return r;
+    };
+  }
+
+  /* ---------- secao Limite diario nas Configuracoes ---------- */
+  function htmlSecaoLimite(){
+    var premium=(typeof plano!=="undefined"&&plano==="premium")
+      ||(typeof ehAdmin!=="undefined"&&ehAdmin);
+    var dia=P.diaLocal();
+    var c=(cache&&cache.uid===uidAtual()&&cache.dia===dia)?cache:null;
+    var lidos=c?c.estado.contos.length:0;
+    var total=P.limite(c&&c.bonusHoje);
+    var convites=c?c.convitesHoje:0;
+    return '<div class="item" id="secao-limite-diario" style="flex-direction:column;align-items:stretch;gap:10px">'
+      +'<div><h4>Limite diário</h4><p id="limite-diario-valor">'
+      +(premium?"Premium: leitura sem limite."
+        :"Contos grátis hoje: <b>"+lidos+" de "+total+"</b> · renova depois da meia-noite.")
+      +'</p></div>'
+      +'<p style="margin:0;font-size:14px">Convites confirmados hoje: '
+      +'<b id="convites-confirmados" style="color:'+(convites>=1?"#4ade80":"#f87171")+'">'+convites+'/1</b>'
+      +(c&&c.totalConvites?' <span style="opacity:.75">(total: '+c.totalConvites+')</span>':"")
+      +'</p>'
+      +'<div style="display:flex;gap:8px"><input id="link-convite-config" readonly value="'+escHtml(linkConvite())+'" style="flex:1;min-width:0;border:1px solid rgba(167,139,250,.5);background:rgba(255,255,255,.06);color:inherit;border-radius:12px;padding:11px 12px;font-size:13px">'
+      +'<button class="btn" style="padding:11px 16px" onclick="copiarLinkConvite(\'link-convite-config\')">Copiar</button></div>'
+      +'<p style="margin:0;font-size:12.5px;line-height:1.45;opacity:.8">Indique um amigo: quando ele criar a conta pelo seu link, você desbloqueia +1 conto grátis no dia.</p>'
+      +'</div>';
+  }
+  function atualizarSecaoLimite(){
+    var secao=document.getElementById("secao-limite-diario");
+    if(secao) secao.outerHTML=htmlSecaoLimite();
+  }
+  function garantirSecaoLimite(){
+    try{
+      if(document.getElementById("secao-limite-diario")){ atualizarSecaoLimite(); return; }
+      var titulos=document.querySelectorAll("#app h2");
+      for(var i=0;i<titulos.length;i++){
+        if(titulos[i].textContent.trim()==="Configurações"){
+          titulos[i].insertAdjacentHTML("afterend",htmlSecaoLimite());
+          carregarLimite(false).then(atualizarSecaoLimite).catch(function(){});
+          return;
+        }
+      }
+    }catch(e){}
+  }
+  if(typeof telaPerfil==="function"){
+    var perfilAntesLimite=telaPerfil;
+    telaPerfil=async function(){
+      var r=await perfilAntesLimite();
+      garantirSecaoLimite();
+      return r;
+    };
+  }
+
+  /* ---------- indicacao: link, captura e confirmacao no cadastro ---------- */
+  try{
+    var mConvite=location.hash.match(/^#convite=(.+)$/);
+    if(mConvite){
+      var quem=decodeURIComponent(mConvite[1]).trim();
+      if(quem) localStorage.setItem("arcus_convite_pendente",quem);
+      history.replaceState(history.state,"",location.pathname);
+    }
+  }catch(e){}
+  async function resolverIndicador(quem){
+    quem=String(quem||"").trim();
+    if(!quem) return "";
+    if(quem.charAt(0)!=="@"&&quem.indexOf(".")<0&&quem.length>=20) return quem; /* uid */
+    var nick=quem.replace(/^@/,"");
+    try{
+      var d=await db.collection("perfis").doc(nick).get();
+      if(d.exists) return (d.data()||{}).uid||"";
+    }catch(e){}
+    return quem.length>=20?quem:"";
+  }
+  async function confirmarIndicacao(novoUid){
+    try{
+      var pendente=localStorage.getItem("arcus_convite_pendente");
+      if(!pendente||!novoUid||typeof db==="undefined"||!db) return;
+      var deUid=await resolverIndicador(pendente);
+      if(!deUid||deUid===novoUid){ localStorage.removeItem("arcus_convite_pendente"); return; }
+      await db.collection("indicacoes").doc(novoUid).set({
+        deUid:deUid,dia:P.diaLocal(),
+        quando:firebase.firestore.FieldValue.serverTimestamp()
+      });
+      localStorage.removeItem("arcus_convite_pendente");
+      if(typeof toast==="function") toast("Você entrou pelo convite de um amigo. Boa leitura!");
+    }catch(e){
+      /* ja existe (mesma pessoa nunca conta 2x) ou regra ainda nao publicada:
+         mantem pendente so se foi falha de rede/regra, nao se ja confirmou */
+      try{
+        var ref=await db.collection("indicacoes").doc(novoUid).get();
+        if(ref.exists) localStorage.removeItem("arcus_convite_pendente");
+      }catch(e2){}
+    }
+  }
+  if(typeof criarContaEmail==="function"){
+    var criarAntesLimite=criarContaEmail;
+    criarContaEmail=async function(destino){
+      var uidAntes=uidAtual();
+      var r=await criarAntesLimite(destino);
+      var uidDepois=uidAtual();
+      if(uidDepois&&uidDepois!==uidAntes) await confirmarIndicacao(uidDepois);
+      return r;
+    };
+  }
+  if(typeof entrarGoogle==="function"){
+    var googleAntesLimite=entrarGoogle;
+    entrarGoogle=async function(destino){
+      var r=await googleAntesLimite(destino);
+      try{
+        var uid=uidAtual();
+        if(uid&&localStorage.getItem("arcus_convite_pendente")
+           &&typeof db!=="undefined"&&db){
+          var d=await db.collection("usuarios").doc(uid).get();
+          var criado=d.exists?(d.data()||{}).criadoEm:null;
+          var ms=criado&&criado.toMillis?criado.toMillis():0;
+          if(ms&&Date.now()-ms<10*60*1000) await confirmarIndicacao(uid);
+          else localStorage.removeItem("arcus_convite_pendente"); /* conta existente nao conta */
+        }
+      }catch(e){}
+      return r;
+    };
+  }
+
+  /* carrega ao entrar e confere bonus novo a cada minuto */
+  setTimeout(function(){ carregarLimite(false).catch(function(){}); },1500);
+  setInterval(function(){
+    try{
+      if(uidAtual()&&typeof dentroDoApp!=="undefined"&&dentroDoApp)
+        carregarLimite(true).catch(function(){});
+    }catch(e){}
+  },60000);
+
+  window.__arcusLimiteTeste={carregarLimite:carregarLimite,
+    mostrarBalaoLimite:mostrarBalaoLimite,linkConvite:linkConvite,
+    confirmarIndicacao:confirmarIndicacao};
 })();
 </script>
 
