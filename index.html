@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#17102b">
-<script>window.ARCUS_VERSAO = "2026-12-15 19:45";</script>
+<script>window.ARCUS_VERSAO = "2026-12-15 20:30";</script>
 <script>
 /* ===== boot seguro: independe do app; nunca fica em carregando/preto ===== */
 (function(){
@@ -2429,7 +2429,7 @@ function desenharEditorPaginado(){
         <button class="btn sec" style="padding:8px 14px" onclick="mudarPaginaNova(1)">Próxima →</button>
       </div>
       <div class="campo"><label>Texto</label>
-        <textarea id="pagina-editor" oninput="digitarPagina(this)" style="font-family:Georgia,serif;font-size:16px;line-height:1.7;background:linear-gradient(105deg,#efe3c8 0%,#fffdf5 12%,#fffdf5 88%,#f3e8cf 100%);color:#33261a;border-radius:6px 16px 16px 6px;padding:30px 28px;box-shadow:inset 16px 0 26px rgba(120,84,40,.20);height:calc(100dvh - 330px);min-height:340px;width:100%;overflow:hidden;resize:none"></textarea>
+        <textarea id="pagina-editor" oninput="digitarPagina(this,event)" style="font-family:Georgia,serif;font-size:16px;line-height:1.7;background:linear-gradient(105deg,#efe3c8 0%,#fffdf5 12%,#fffdf5 88%,#f3e8cf 100%);color:#33261a;border-radius:6px 16px 16px 6px;padding:30px 28px;box-shadow:inset 16px 0 26px rgba(120,84,40,.20);height:calc(100dvh - 330px);min-height:340px;width:100%;overflow:hidden;resize:none"></textarea>
       </div>
       <button class="btn" style="width:100%" onclick="salvarCapituloPaginado()">Salvar capítulo</button>
     </div>`);
@@ -7410,7 +7410,7 @@ telaPerfilAutora = async nick => {
       +'<b id="contador-pagina-editor">Página '+(paginaEditorAtual+1)+' de '+paginasEditor.length+'</b>'
       +'<button class="btn sec" style="padding:8px 14px" onclick="mudarPaginaNova(1)">Próxima →</button></div>'
       +'<div class="campo"><label>Texto</label>'
-      +'<textarea id="pagina-editor" oninput="digitarPagina(this)" style="font-family:Georgia,serif;font-size:16px;line-height:1.7;text-align:left;background:linear-gradient(105deg,#efe3c8 0%,#fffdf5 12%,#fffdf5 88%,#f3e8cf 100%);color:#33261a;border-radius:6px 16px 16px 6px;padding:30px 28px;box-shadow:inset 16px 0 26px rgba(120,84,40,.20);height:calc(100dvh - 330px);min-height:340px;width:100%;overflow:hidden;resize:none"></textarea></div>'
+      +'<textarea id="pagina-editor" oninput="digitarPagina(this,event)" style="font-family:Georgia,serif;font-size:16px;line-height:1.7;text-align:left;background:linear-gradient(105deg,#efe3c8 0%,#fffdf5 12%,#fffdf5 88%,#f3e8cf 100%);color:#33261a;border-radius:6px 16px 16px 6px;padding:30px 28px;box-shadow:inset 16px 0 26px rgba(120,84,40,.20);height:calc(100dvh - 330px);min-height:340px;width:100%;overflow:hidden;resize:none"></textarea></div>'
       +'<button class="btn" style="width:100%" onclick="salvarCapituloPaginado()">Salvar capítulo</button></div>');
     const campo=campoEditor();
     const r=parseImgs(paginasEditor[paginaEditorAtual]||"");
@@ -7436,35 +7436,70 @@ telaPerfilAutora = async nick => {
       if(alvo<=acumulado+len+2){ paginaEditorAtual=i; break; }
       acumulado+=len+2; paginaEditorAtual=i;
     }
-    desenharEditorPaginado();
-    const novo=campoEditor();
-    if(novo){ novo.focus(); const pos=Math.min(novo.value.length,organizado.length);
-      try{ novo.setSelectionRange(pos,pos); }catch(err){} }
+    /* reflow no lugar: mesmo textarea, sem redesenhar a tela */
+    const r=parseImgs(paginasEditor[paginaEditorAtual]||"");
+    imagensAtual=r.imagens; imagemSel=-1;
+    campo.value=r.limpo; ultimoTamanho=campo.value.length;
+    renderImgs(); atualizarContador();
+    campo.focus();
+    const pos=Math.min(campo.value.length,organizado.length);
+    try{ campo.setSelectionRange(pos,pos); }catch(err){}
     salvarRascunho(); toast("Texto organizado em "+paginasEditor.length+" página(s)");
   }
-  digitarPagina=function(campo){
+  digitarPagina=function(campo,evento){
     const salto=campo.value.length-ultimoTamanho;
+    const tipo=(evento&&evento.inputType)||(window.event&&window.event.inputType)||"";
     ultimoTamanho=campo.value.length;
-    if(salto>300){ /* colagem sem evento paste (teclado do celular) */
+    /* exclusao (letra, traco, selecao): nunca reflui nem redesenha;
+       mesmo textarea, selecao e foco ficam onde estao */
+    if(/^delete/.test(tipo)||salto<0){
+      sincronizar(); salvarRascunho();
+      return;
+    }
+    if(salto>300){ /* colagem sem evento paste (teclado do celular):
+       normalizacao so na colagem, reflow no lugar sem redesenhar */
+      const ini=campo.selectionStart, fim=campo.selectionEnd;
       campo.value=normalizarTexto(campo.value);
-      sincronizar(); refluirPaginas(); desenharEditorPaginado(); salvarRascunho();
+      sincronizar(); refluirPaginas();
+      const r=parseImgs(paginasEditor[paginaEditorAtual]||"");
+      imagensAtual=r.imagens; imagemSel=-1;
+      campo.value=r.limpo; ultimoTamanho=campo.value.length;
+      renderImgs(); atualizarContador();
+      try{ campo.setSelectionRange(Math.min(ini,campo.value.length),
+        Math.min(fim,campo.value.length)); }catch(e){}
+      salvarRascunho();
       return;
     }
     sincronizar();
-    /* encheu: reflui o capitulo inteiro de uma vez (antes empurrava uma
-       palavra por vez com quebra dupla, e a pagina seguinte ficava uma
-       palavra por linha, de tras pra frente) */
-    if(campo.scrollHeight>campo.clientHeight+4){
-      const cursor=campo.selectionStart, noFim=cursor>=campo.value.length-1;
-      refluirPaginas();
-      desenharEditorPaginado();
-      const novo=campoEditor();
-      if(novo){
-        novo.focus();
-        const pos=noFim?novo.value.length:Math.min(cursor,novo.value.length);
-        try{ novo.setSelectionRange(pos,pos); }catch(e){}
-        ultimoTamanho=novo.value.length;
+    /* encheu digitando: a sobra vai pra proxima pagina atualizando o
+       value no lugar, preservando selecao/foco, sem redesenhar a tela
+       e sem normalizar o texto que ja estava escrito */
+    if(campo.scrollHeight>campo.clientHeight){
+      const ini=campo.selectionStart, fim=campo.selectionEnd;
+      const completo=campo.value;
+      let texto=campo.value;
+      while(campo.scrollHeight>campo.clientHeight&&texto.length>1){
+        const corte=texto.lastIndexOf(" ",texto.length-2);
+        const quebra=texto.lastIndexOf("\n",texto.length-2);
+        const c=Math.max(corte,quebra);
+        if(c<1) break;
+        texto=texto.slice(0,c);
+        campo.value=texto;
       }
+      const resto=completo.slice(texto.length).replace(/^\s+/,"");
+      sincronizar();
+      if(resto){
+        if(paginaEditorAtual===paginasEditor.length-1) paginasEditor.push(resto);
+        else{
+          const prox=parseImgs(paginasEditor[paginaEditorAtual+1]||"");
+          paginasEditor[paginaEditorAtual+1]=[resto+(prox.limpo?"\n\n"+prox.limpo:"")]
+            .concat(prox.imagens.map(marcaImg)).filter(Boolean).join("\n\n");
+        }
+        atualizarContador();
+      }
+      ultimoTamanho=campo.value.length;
+      try{ campo.setSelectionRange(Math.min(ini,campo.value.length),
+        Math.min(fim,campo.value.length)); }catch(e){}
       salvarRascunho();
       return;
     }
@@ -7882,25 +7917,40 @@ telaPerfilAutora = async nick => {
     }).join("\n\n");
     return t.replace(/ {2,}/g," ").trim();
   }
+  /* regua = clone da folha real: mesmo textarea do editor (fonte, padding,
+     largura e altura da folha), texto montado como vai pra folha
+     (paragrafos separados por linha em branco). Nada de div com margem
+     menor que a folha: o que a regua mede e o que a pagina mostra, no
+     rascunho, no editor e na leitura (minimizada ou tela cheia). */
+  function folhaReal(){
+    return document.getElementById("pagina-editor");
+  }
   function alturaPagina(){
-    var h=(window.innerHeight||700)-235;
+    var folha=folhaReal();
+    if(folha&&folha.clientHeight) return folha.clientHeight;
+    var vv=window.visualViewport;
+    var h=((vv&&vv.height)||window.innerHeight||700)-235;
     return Math.max(380,h);
   }
+  function larguraFolha(){
+    var folha=folhaReal();
+    if(folha&&folha.clientWidth) return folha.clientWidth;
+    return Math.max(276,Math.min(window.innerWidth||390,720)-32);
+  }
   function larguraTexto(){
-    var w=Math.min(window.innerWidth||390,720)-32; /* padding do main */
-    return Math.max(220,w-56); /* padding da folha */
+    return Math.max(220,larguraFolha()-56); /* padding da folha */
   }
   var medidor=null;
   function medir(paragrafos){
     if(!medidor){
-      medidor=document.createElement("div");
-      medidor.style.cssText="position:absolute;visibility:hidden;left:-9999px;top:0;font-family:Georgia,'Times New Roman',serif;font-size:15px;line-height:1.65;text-align:justify";
+      medidor=document.createElement("textarea");
+      medidor.setAttribute("aria-hidden","true");
+      medidor.style.cssText="position:absolute;visibility:hidden;left:-9999px;top:0;box-sizing:border-box;font-family:Georgia,'Times New Roman',serif;font-size:15px;line-height:1.65;text-align:justify;padding:30px 28px;border:0;overflow:hidden;resize:none";
       document.body.appendChild(medidor);
     }
-    medidor.style.width=larguraTexto()+"px";
-    medidor.innerHTML=paragrafos.filter(Boolean).map(function(p){
-      return "<p style='margin:0 0 16px'>"+String(p).replace(/&/g,"&amp;").replace(/</g,"&lt;")+"</p>";
-    }).join("");
+    medidor.style.width=larguraFolha()+"px";
+    medidor.style.height=alturaPagina()+"px";
+    medidor.value=paragrafos.filter(Boolean).join("\n\n");
     return medidor.scrollHeight;
   }
   /* pagina pelo limite real: palavra que passaria da margem abre a proxima;
@@ -7938,12 +7988,11 @@ telaPerfilAutora = async nick => {
     return pags.length?pags:[[]];
   }
   function limiteReal(primeira,comTitulo){
-    /* leitura: margens 30+44 + titulo na 1a pagina. Editor: folha sem
-       titulo dentro e padding 30+30, entao a pagina enche de verdade
-       (antes reservava titulo+folga que nao existem no editor e sobrava
-       branco embaixo, pulando pra pagina 2). */
-    if(comTitulo===false) return alturaPagina()-60-4;
-    return alturaPagina()-74-(primeira?54:0)-4;
+    /* a regua ja inclui o padding 30+30 da folha: no editor cabe e
+       scrollHeight<=clientHeight da folha real. Na leitura o padding de
+       baixo e 44 (14 a mais) e a 1a pagina tem o titulo do capitulo. */
+    if(comTitulo===false) return alturaPagina();
+    return alturaPagina()-14-(primeira?54:0);
   }
   var cachePags={};
   function paginarTexto(texto,comTitulo){
@@ -8045,44 +8094,6 @@ telaPerfilAutora = async nick => {
             });
           }
           document.body.classList.add("arcus-sem-nav");
-        }
-      }catch(e){}
-    };
-  }
-
-  /* ---------- 7: escrevendo e enchendo, acompanha pra pagina nova ---------- */
-  if(typeof digitarPagina==="function"){
-    var digitarAntes=digitarPagina;
-    digitarPagina=function(campo){
-      var paginaAntes=(typeof paginaEditorAtual!=="undefined")?paginaEditorAtual:0;
-      var cursorAntes=campo?campo.selectionStart:0;
-      var tamanhoAntes=campo?campo.value.length:0;
-      var noFim=campo&&cursorAntes>=tamanhoAntes-1;
-      var qtdAntes=(typeof paginasEditor!=="undefined")?paginasEditor.length:0;
-      digitarAntes(campo);
-      var transbordou=campo&&document.contains(campo)
-        &&((typeof paginasEditor!=="undefined"&&paginasEditor.length>qtdAntes)
-           ||campo.value.length<tamanhoAntes);
-      try{
-        if(noFim&&transbordou&&typeof paginasEditor!=="undefined"
-           &&paginaEditorAtual===paginaAntes
-           &&paginasEditor.length>paginaAntes+1
-           &&campo&&campo.scrollHeight<=campo.clientHeight+4){
-          /* a sobra foi pra proxima pagina e o cursor estava no fim: acompanha */
-          var prox=parseImgsSeguro(paginasEditor[paginaAntes+1]||"");
-          /* so acompanha se a proxima pagina comecou agora (sobra curta) ou
-             se o texto digitado ja nao cabe nesta pagina */
-          if(prox.limpo.length<=400){
-            paginaEditorAtual=paginaAntes+1;
-            if(typeof desenharEditorPaginado==="function") desenharEditorPaginado();
-            var novo=document.getElementById("pagina-editor");
-            if(novo){
-              novo.focus();
-              var pos=novo.value.length;
-              try{ novo.setSelectionRange(pos,pos); }catch(e){}
-            }
-            if(typeof toast==="function") toast("Página "+(paginaEditorAtual+1)+" criada");
-          }
         }
       }catch(e){}
     };
