@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#17102b">
-<script>window.ARCUS_VERSAO = "2026-12-15 20:30";</script>
+<script>window.ARCUS_VERSAO = "2026-12-15 22:40";</script>
 <script>
 /* ===== boot seguro: independe do app; nunca fica em carregando/preto ===== */
 (function(){
@@ -2941,15 +2941,11 @@ telaLeitor = async id => {
 const esperas = {};
 const depois = (k,f) => { clearTimeout(esperas[k]); esperas[k] = setTimeout(()=>Promise.resolve(f()).catch(falhou),700); };
 const rascRef = () => obraRef(obraEditorAtual).collection("privado").doc("cap_"+capituloEditorAtual);
-const guardarRascunho = () => { const ref = rascRef(), texto = paginasEditor.join("\n\n").trim(); depois(ref.id, ()=>ref.set({texto})); };
 const editorPag = telaEditorCapitulo, digitarBase = digitarPagina, formatarBase = formatarPagina, salvarPagBase = salvarCapituloPaginado;
 telaEditorCapitulo = async (id,n) => {
   await editorPag(id,n);
   try{ const d = (await rascRef().get()).data(); if(d?.texto){ paginasEditor = dividirEmPaginas(d.texto); paginaEditorAtual = 0; desenharEditorPaginado(); } }catch(e){}
 };
-digitarPagina = c => { digitarBase(c); guardarRascunho(); };
-formatarPagina = t => { formatarBase(t); guardarRascunho(); };
-app.addEventListener("click", ()=>{ if(document.getElementById("pagina-editor")) setTimeout(()=>{ const c=document.getElementById("pagina-editor"); if(c && c.value.includes("[imagem:")) guardarRascunho(); },1500); });
 salvarCapituloPaginado = async () => {
   const id = obraEditorAtual, num = capituloEditorAtual, o = OBRAS.find(x=>x.id===id), ref = rascRef();
   const volta = o.real==="publicado" && !ehAdmin && num<=o.capitulos;
@@ -6449,7 +6445,7 @@ telaPerfilAutora = async nick => {
         const dist=Math.hypot(a.x-b.x,a.y-b.y);
         img.largura=Math.min(100,Math.max(15,larguraInicial*dist/distInicial));
       }else if(ponteiros.size===1){
-        const r=caixa.getBoundingClientRect();
+        const r=(document.getElementById("overlay-imagens-editor")||caixa).getBoundingClientRect();
         img.x=Math.min(95,Math.max(5,(e.clientX-r.left)/r.width*100));
         img.y=Math.min(95,Math.max(5,(e.clientY-r.top)/r.height*100));
       }
@@ -7374,7 +7370,7 @@ telaPerfilAutora = async nick => {
         const v=Array.from(ponteiros.values());
         img.largura=Math.min(100,Math.max(15,larg0*Math.hypot(v[0].x-v[1].x,v[0].y-v[1].y)/dist0));
       }else if(ponteiros.size===1){
-        const r=caixa.getBoundingClientRect();
+        const r=(document.getElementById("overlay-imagens-editor")||caixa).getBoundingClientRect();
         img.x=Math.min(95,Math.max(5,(e.clientX-r.left)/r.width*100));
         img.y=Math.min(95,Math.max(5,(e.clientY-r.top)/r.height*100));
       }
@@ -7852,14 +7848,19 @@ telaPerfilAutora = async nick => {
     "@keyframes arcus-girar{to{transform:rotate(360deg) translateZ(0)}}",
     "@keyframes gira{to{transform:rotate(360deg) translateZ(0)}}",
     ".girando,.girando-btn,[style*='arcus-girar']{will-change:transform;transform:translateZ(0);backface-visibility:hidden;animation-timing-function:linear !important}",
-    /* mesma folha no rascunho e na leitura minimizada */
-    ":root{--arcus-pagina-h:calc(100dvh - 235px)}",
-    "#leitor-tela:not(.cheia) .pagina-livro{height:var(--arcus-pagina-h);min-height:380px;padding:30px 28px 44px}",
-    "#pagina-editor{height:var(--arcus-pagina-h) !important;min-height:380px !important;font-size:15px !important;line-height:1.65 !important;padding:30px 28px !important;text-align:justify !important;width:100% !important;margin-left:0}",
+    /* PAGINA FIXA UNICA 360x560 em qualquer aparelho: minimo=maximo.
+       A folha visual so escala (transform) pra caber na tela; a
+       paginacao nunca muda com celular/computador/teclado. */
+    ":root{--arcus-pagina-w:360px;--arcus-pagina-h:560px}",
+    ".arcus-folha-caixa{position:relative;width:100%;margin:0 auto;overflow:hidden}",
+    "#leitor-tela .pagina-livro{width:360px !important;height:560px !important;min-height:560px !important;max-height:560px !important;padding:30px 28px 44px;flex:none}",
+    "#pagina-editor{width:360px !important;height:560px !important;min-height:560px !important;max-height:560px !important;font-size:15px !important;line-height:1.65 !important;padding:30px 28px !important;text-align:justify !important;margin-left:0;flex:none}",
+    "#caixa-pagina-editor{position:relative;width:100%;overflow:hidden}",
+    "#overlay-imagens-editor{width:360px !important;height:560px !important;inset:auto !important}",
     ".pagina-livro p{line-height:1.65}",
     /* tela cheia de verdade: so a pagina, cobrindo a tela */
     "#leitor-tela.cheia{position:fixed !important;inset:0 !important;z-index:95 !important;padding:0 !important;overflow:hidden !important;background:transparent !important;min-height:100dvh}",
-    "#leitor-tela.cheia .pagina-livro{height:100dvh !important;min-height:100dvh;width:100vw;border-radius:0;padding:44px 30px 54px}",
+    "#leitor-tela.cheia .pagina-livro{width:360px !important;height:560px !important;min-height:560px !important;border-radius:6px 16px 16px 6px;padding:30px 28px 44px}",
     "#leitor-tela.cheia .linha,#leitor-tela.cheia .controles-pagina,#leitor-tela.cheia .card{display:none !important}",
     "#leitor-tela.cheia .btn-minimizar{position:fixed;top:calc(8px + env(safe-area-inset-top));left:10px;z-index:96;display:flex !important;align-items:center;justify-content:center;width:38px;height:38px;margin:0;padding:0;border-radius:50%;background:rgba(36,21,71,.55);color:#fff;border:1px solid rgba(255,255,255,.35);font-size:20px;font-weight:800;backdrop-filter:blur(4px)}",
     /* barra de baixo: so nas abas principais, nunca com teclado */
@@ -7887,7 +7888,8 @@ telaPerfilAutora = async nick => {
   }
   if(typeof mostrar==="function"){
     var mostrarAntes=mostrar;
-    mostrar=function(html){ mostrarAntes(html); ajustarNav(html); };
+    mostrar=function(html){ mostrarAntes(html); ajustarNav(html);
+      requestAnimationFrame(function(){ try{ ajustarFolhasFixas(); }catch(e){} }); };
   }
   document.addEventListener("focusin",function(e){
     if(e.target && /^(TEXTAREA|INPUT)$/.test(e.target.tagName||""))
@@ -7922,24 +7924,66 @@ telaPerfilAutora = async nick => {
      (paragrafos separados por linha em branco). Nada de div com margem
      menor que a folha: o que a regua mede e o que a pagina mostra, no
      rascunho, no editor e na leitura (minimizada ou tela cheia). */
-  function folhaReal(){
-    return document.getElementById("pagina-editor");
+  /* PAGINA FIXA: 360x560 sempre (minimo = maximo), em qualquer
+     aparelho. Nada de folha da tela ou teclado na
+     regua: celular e computador paginam identico, mesma contagem. */
+  var PAGINA_W=360, PAGINA_H=560;
+  function alturaPagina(){ return PAGINA_H; }
+  function larguraFolha(){ return PAGINA_W; }
+  function larguraTexto(){ return PAGINA_W-56; } /* padding da folha */
+  /* folha visual escala pra caber na tela sem mudar a paginacao:
+     a folha continua 360x560 por dentro, so o transform encolhe/
+     aumenta. Caixa reserva a altura ja escalada. */
+  function ajustarFolhaFixa(folha,alturaDisp){
+    if(!folha||!folha.parentNode) return;
+    var caixa=folha.parentNode;
+    if(!caixa.classList||!caixa.classList.contains("arcus-folha-caixa")){
+      caixa=document.createElement("div");
+      caixa.className="arcus-folha-caixa";
+      folha.parentNode.insertBefore(caixa,folha);
+      caixa.appendChild(folha);
+    }
+    var dispW=caixa.clientWidth||window.innerWidth||PAGINA_W;
+    var dispH=alturaDisp||0;
+    var escala=dispW/PAGINA_W;
+    if(dispH>0) escala=Math.min(escala,dispH/PAGINA_H);
+    escala=Math.max(0.5,Math.min(1.25,escala));
+    caixa.style.height=(PAGINA_H*escala)+"px";
+    folha.style.position="absolute";
+    folha.style.left="50%";
+    folha.style.top="0";
+    folha.style.transformOrigin="top center";
+    folha.style.transform="translateX(-50%) scale("+escala+")";
+    return escala;
   }
-  function alturaPagina(){
-    var folha=folhaReal();
-    if(folha&&folha.clientHeight) return folha.clientHeight;
-    var vv=window.visualViewport;
-    var h=((vv&&vv.height)||window.innerHeight||700)-235;
-    return Math.max(380,h);
+  function ajustarFolhasFixas(){
+    try{
+      var editor=document.getElementById("pagina-editor");
+      if(editor){
+        var caixaEd=document.getElementById("caixa-pagina-editor");
+        var escalaEd=ajustarFolhaFixa(editor,0);
+        /* overlay de imagens acompanha a mesma escala da folha */
+        var overlay=document.getElementById("overlay-imagens-editor");
+        if(overlay&&caixaEd&&escalaEd){
+          overlay.style.position="absolute";
+          overlay.style.left="50%";
+          overlay.style.top="0";
+          overlay.style.transformOrigin="top center";
+          overlay.style.transform="translateX(-50%) scale("+escalaEd+")";
+        }
+        if(caixaEd&&escalaEd) caixaEd.style.height=(PAGINA_H*escalaEd)+"px";
+      }
+      var tela=document.getElementById("leitor-tela");
+      var folha=tela?tela.querySelector(".pagina-livro"):null;
+      if(folha){
+        var cheia=tela.classList.contains("cheia");
+        ajustarFolhaFixa(folha,cheia?(window.innerHeight||PAGINA_H):0);
+      }
+    }catch(e){}
   }
-  function larguraFolha(){
-    var folha=folhaReal();
-    if(folha&&folha.clientWidth) return folha.clientWidth;
-    return Math.max(276,Math.min(window.innerWidth||390,720)-32);
-  }
-  function larguraTexto(){
-    return Math.max(220,larguraFolha()-56); /* padding da folha */
-  }
+  window.addEventListener("resize",function(){
+    requestAnimationFrame(ajustarFolhasFixas);
+  });
   var medidor=null;
   function medir(paragrafos){
     if(!medidor){
@@ -7995,11 +8039,39 @@ telaPerfilAutora = async nick => {
     return alturaPagina()-14-(primeira?54:0);
   }
   var cachePags={};
+  /* trava de sanidade: media absurda de caracteres/pagina (ex.: uma
+     palavra por pagina) nunca vai pra tela nem pro cache; repagina
+     pela referencia fixa de ~850 caracteres/pagina */
+  function paginarReferencia(texto){
+    var limpo=normalizarParagrafos(texto);
+    if(!limpo) return [[]];
+    var pags=[],atual=[],tam=0;
+    limpo.split(/\n\n+/).forEach(function(par){
+      par.split("\n").forEach(function(trecho){
+        var palavras=trecho.split(/\s+/).filter(Boolean);
+        if(!palavras.length) return;
+        var linha="";
+        palavras.forEach(function(palavra){
+          if(tam+linha.length+palavra.length+1>850&&(atual.length||linha)){
+            if(linha){ atual.push(linha); linha=""; }
+            pags.push(atual); atual=[]; tam=0;
+          }
+          linha=linha?linha+" "+palavra:palavra;
+        });
+        if(linha){ atual.push(linha); tam+=linha.length+2; }
+      });
+    });
+    if(atual.length) pags.push(atual);
+    return pags.length?pags:[[]];
+  }
   function paginarTexto(texto,comTitulo){
-    var chave=(comTitulo===false?"ed|":"")+"|"+larguraTexto()+"x"+alturaPagina()+"|"+String(texto||"").length+"|"+String(texto||"").slice(0,60);
+    var chave=(comTitulo===false?"ed|":"")+"|fixa"+PAGINA_W+"x"+PAGINA_H+"|"+String(texto||"").length+"|"+String(texto||"").slice(0,60);
     if(cachePags[chave]) return cachePags[chave];
     var pags=paginarMedido(texto,medir,function(primeira){
       return limiteReal(primeira,comTitulo); });
+    var totalChars=normalizarParagrafos(texto).length;
+    if(totalChars>1000&&pags.length>2&&totalChars/pags.length<200)
+      pags=paginarReferencia(texto);
     if(Object.keys(cachePags).length>40) cachePags={};
     cachePags[chave]=pags;
     return pags;
@@ -8084,15 +8156,9 @@ telaPerfilAutora = async nick => {
         var btn=tela.querySelector(".btn-minimizar");
         if(typeof telaCheiaLeitor!=="undefined"&&telaCheiaLeitor){
           if(btn){ btn.textContent="←"; btn.title="Voltar"; btn.setAttribute("aria-label","Sair da tela cheia"); }
-          var folha=tela.querySelector(".pagina-livro");
-          if(folha){
-            var razao=Math.min(1.32,(window.innerHeight||700)/Math.max(380,alturaPagina()));
-            var corpo=folha.querySelector("div[style*='font-size']");
-            if(corpo) corpo.style.fontSize=(15*razao).toFixed(1)+"px";
-            folha.querySelectorAll("p").forEach(function(p){
-              p.style.fontSize=(15*razao).toFixed(1)+"px";
-            });
-          }
+          /* folha fixa 360x560 escalada pra caber na tela cheia;
+             fonte e paginacao nao mudam */
+          ajustarFolhasFixas();
           document.body.classList.add("arcus-sem-nav");
         }
       }catch(e){}
@@ -8242,6 +8308,9 @@ telaPerfilAutora = async nick => {
   window.__arcusRodadaOfflineTeste={
     normalizarParagrafos:normalizarParagrafos,
     paginarMedido:paginarMedido,
+    paginarTexto:paginarTexto,
+    paginarReferencia:paginarReferencia,
+    PAGINA_W:PAGINA_W,PAGINA_H:PAGINA_H,
     ajustarNav:ajustarNav,
     avisarOffline:avisarOffline
   };
