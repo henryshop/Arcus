@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#17102b">
-<script>window.ARCUS_VERSAO = "2026-12-15 22:40";</script>
+<script>window.ARCUS_VERSAO = "2026-12-15 22:50";</script>
 <script>
 /* ===== boot seguro: independe do app; nunca fica em carregando/preto ===== */
 (function(){
@@ -1014,7 +1014,7 @@ function desenharPagina(){
       <button class="btn sec" onclick="virarPagina(1)">${ultima ? "Continuar" : "Próxima"}</button>
     </div>
     ${ultima && gratis && capituloAtual < (livroAtual.total||5) ? `
-    <button class="btn" style="width:100%;margin-top:18px" onclick="capituloAtual++;paginaAtual=0;desenharPagina()">Ler o capítulo ${capituloAtual+1}</button>` : ""}
+    <button class="btn btn-proximo-capitulo" style="width:100%;margin-top:18px" onclick="virarPagina(1)">Ler o capítulo ${capituloAtual+1}</button>` : ""}
     ${ultima && gratis && capituloAtual >= (l.total||5) ? `
     <div class="paywall"><h3>Fim da história</h3><p>Você chegou ao fim do que foi publicado. Tem muito mais esperando por você no Arcus.</p>
     <button class="btn branco" style="margin-top:12px" onclick="irPara('inicio')">Descobrir outros livros</button></div>` : ""}
@@ -1130,8 +1130,8 @@ function telaEstante(){
         <div class="item">
           <div style="flex:1">
             <h4>${l.titulo}</h4>
-            <p>${l.lidas} de ${l.paginas} páginas lidas ${l.lidas>=l.paginas ? "· terminado" : ""}</p>
-            <div class="progresso"><i style="width:${Math.round(l.lidas/l.paginas*100)}%"></i></div>
+            <p>${(window.arcusTotalPaginasObra?arcusTotalPaginasObra(l):l.paginas) ? `${l.lidas||0} de ${arcusTotalPaginasObra(l)} páginas lidas ${(l.lidas||0)>=arcusTotalPaginasObra(l) ? "· terminado" : ""}` : `${l.lidas||0} páginas lidas`}</p>
+            <div class="progresso"><i style="width:${(window.arcusTotalPaginasObra&&arcusTotalPaginasObra(l))?Math.min(100,Math.round((l.lidas||0)/arcusTotalPaginasObra(l)*100)):0}%"></i></div>
           </div>
           <button class="btn sec" onclick="telaLivro(${l.id})">Continuar</button>
         </div>`).join("")
@@ -1966,7 +1966,7 @@ async function carregarObras(){
             e so reescreve se algo mudou */
       const enxuto = pub.docs.map(d=>{ const x=d.data(); return {id:d.id,titulo:x.titulo,genero:x.genero,
         area:x.area,autora:x.autora,autorUid:x.autorUid,catalogo:!!x.catalogo,capitulos:x.capitulos,
-        sinopse:x.sinopse,capa:x.capa,cor:x.cor,completo:!!x.completo,criadoEm:x.criadoEm,
+        sinopse:x.sinopse,capa:x.capa,cor:x.cor,completo:!!x.completo,criadoEm:x.criadoEm,paginasCaps:x.paginasCaps||null,paginasTotal:x.paginasTotal||0,
         atualizadoEm:x.atualizadoEm||0}; });
       const assinatura = enxuto.map(x=>x.id+":"+(x.atualizadoEm||0)).join("|");
       if(localStorage.getItem("arcus_catalogo_assinatura")!==assinatura){
@@ -1976,7 +1976,7 @@ async function carregarObras(){
     }catch(e){}
     pub.docs.forEach(d=>{ const x=d.data(), id=Number(d.id); if(!id) return;
       LIVROS.push({id, nuvem:true, atualizadoEm:x.atualizadoEm||0, autorUid:x.catalogo?"":x.autorUid, catalogo:!!x.catalogo, titulo:limpo(x.titulo), autora:x.catalogo?"arcus":limpo(x.autora), capa:/^(data:image\/|https:)[^'"<>\s]+$/.test(x.capa||"")?x.capa:"", genero:limpo(x.genero), area:x.area==="gratis"?"gratis":"paga",
-        sinopse:esc(x.sinopse), lombada:x.lombada||"", total:Number(x.capitulos)||1, paginas:(Number(x.capitulos)||1)*5, nota:0, likes:0, completo:!!x.completo,
+        sinopse:esc(x.sinopse), lombada:x.lombada||"", total:Number(x.capitulos)||1, paginasCaps:Array.isArray(x.paginasCaps)?x.paginasCaps:null, paginas:Array.isArray(x.paginasCaps)?x.paginasCaps.reduce((a,b)=>a+(Number(b)||0),0):(Number(x.paginasTotal)||0), nota:0, likes:0, completo:!!x.completo,
         cor:/^[#\w\s(),.%-]+$/.test(x.cor||"")?x.cor:COR, data:new Date(Number(x.criadoEm)||Date.now()).toISOString(), lidas:salvo[id]||0, textos:{}}); });
     return true;
   }catch(e){ toast("Não consegui carregar as obras. Publique as regras novas"); return false; }
@@ -1987,7 +1987,7 @@ carregarPerfil = async u => {
     let salvoC = {}; try{ salvoC = JSON.parse(localStorage.getItem("arcus_"+u.uid)).lidas || {}; }catch(e){}
     cacheCat.forEach(x=>{ const id=Number(x.id); if(!id || LIVROS.some(l=>l.id===id)) return;
       LIVROS.push({id, nuvem:true, atualizadoEm:x.atualizadoEm||0, autorUid:x.catalogo?"":x.autorUid, catalogo:!!x.catalogo, titulo:limpo(x.titulo), autora:x.catalogo?"arcus":limpo(x.autora), capa:/^(data:image\/|https:)[^'"<>\s]+$/.test(x.capa||"")?x.capa:"", genero:limpo(x.genero), area:x.area==="gratis"?"gratis":"paga",
-        sinopse:esc(x.sinopse), lombada:x.lombada||"", total:Number(x.capitulos)||1, paginas:(Number(x.capitulos)||1)*5, nota:0, likes:0, completo:!!x.completo,
+        sinopse:esc(x.sinopse), lombada:x.lombada||"", total:Number(x.capitulos)||1, paginasCaps:Array.isArray(x.paginasCaps)?x.paginasCaps:null, paginas:Array.isArray(x.paginasCaps)?x.paginasCaps.reduce((a,b)=>a+(Number(b)||0),0):(Number(x.paginasTotal)||0), nota:0, likes:0, completo:!!x.completo,
         cor:/^[#\w\s(),.%-]+$/.test(x.cor||"")?x.cor:COR, data:new Date(Number(x.criadoEm)||Date.now()).toISOString(), lidas:salvoC[id]||0, textos:{}}); });
     if(cacheCat.length && dentroDoApp && window.__aposCarregarDados) __aposCarregarDados();
   }catch(e){}
@@ -2926,15 +2926,20 @@ carregarPerfil = async u => {
     pronto = true;
   }catch(e){}
 };
-const leitorNuvem = telaLeitor, desenharBase = desenharPagina;
+const leitorNuvem = telaLeitor;
 let abrindo = false;
-desenharPagina = () => { desenharBase(); if(!abrindo){ progresso[livroAtual.id]=[capituloAtual,paginaAtual]; progresso._ultimo=livroAtual.id; salvarLocal(); } };
+/* posicao NAO salva ao desenhar/abrir: so avanca junto com pagina
+   contada (20s), no virarPagina da camada de paginas lidas */
 telaLeitor = async id => {
   const g = progresso[id]; abrindo = true;
   try{ await leitorNuvem(id); }finally{ abrindo = false; }
   if(g && livroAtual?.id===id && document.getElementById("pagina-livro")){
-    const l = livroAtual; capituloAtual = l.area==="gratis"||plano==="premium" ? Math.min(g[0], l.total||1) : 1; paginaAtual = g[1];
-    desenharPagina();
+    const l = livroAtual;
+    /* 0 paginas contadas = Capitulo 1, posicao velha nao vale */
+    if((l.lidas||0)>0){
+      capituloAtual = l.area==="gratis"||plano==="premium" ? Math.min(g[0], l.total||1) : 1; paginaAtual = g[1];
+      desenharPagina();
+    }
   }
 };
 /* ===== rascunhos salvos na conta enquanto digita ===== */
@@ -4805,12 +4810,13 @@ telaPerfilAutora = async nick => {
         if(!d.resetPaginasV1){
           /* migracao unica: zera paginas falsas de antes da trava de 20s (estante/obras intactas) */
           mapa = {}; LIVROS.forEach(l=>l.lidas=0);
+          try{ for(const k in progresso) delete progresso[k]; }catch(e){}
           window.__paginasLidasCacheN = 0; window.__livrosLidosCacheN = 0;
           try{ localStorage.setItem("arcus_lidas_"+u.uid,"{}");
                localStorage.removeItem("arcus_livros_lidos_"+u.uid);
                localStorage.setItem("arcus_reset_paginas_v1_"+u.uid,"1"); }catch(e){}
           await db.collection("usuarios").doc(u.uid)
-            .set({progresso:{}, estado:{lidas:{}}, resetPaginasV1:true}, {merge:true}).catch(()=>{});
+            .set({progresso:{}, estado:{lidas:{}, progresso:{}}, resetPaginasV1:true}, {merge:true}).catch(()=>{});
         } else {
           try{ localStorage.setItem("arcus_reset_paginas_v1_"+u.uid,"1"); }catch(e){}
           mesclar(d.progresso);
@@ -4904,7 +4910,13 @@ telaPerfilAutora = async nick => {
         return;
       }
       virarPaginaPag(dir);
+      /* estado unico: posicao avanca SO junto com a pagina contada */
+      try{
+        progresso[livroAtual.id]=[capituloAtual,paginaAtual,Date.now()];
+        progresso._ultimo=livroAtual.id;
+      }catch(e){}
       sincronizar(); /* pagina contada entra no mapa/cache/nuvem na hora */
+      try{ salvarLocal(); }catch(e){}
       return;
     }
     virarPaginaPag(dir);
@@ -5350,8 +5362,10 @@ telaPerfilAutora = async nick => {
     try{ if(localStorage.getItem(chave)) return; }catch(e){ return; }
     try{
       localStorage.setItem("arcus_lidas_"+usuarioAtual.uid,"{}");
+      localStorage.setItem("arcus_posicoes_"+usuarioAtual.uid,"{}");
       localStorage.removeItem("arcus_livros_lidos_"+usuarioAtual.uid);
-      const d=lerJ("arcus_"+usuarioAtual.uid,{}); d.lidas={};
+      const d=lerJ("arcus_"+usuarioAtual.uid,{}); d.lidas={}; d.progresso={};
+      try{ for(const k in progresso) delete progresso[k]; }catch(e){}
       localStorage.setItem("arcus_"+usuarioAtual.uid,JSON.stringify(d));
       localStorage.setItem(chave,"1");
     }catch(e){}
@@ -6805,8 +6819,12 @@ telaPerfilAutora = async nick => {
       if(!idValido14(id)) continue;
       const p=fonte[id];
       if(Array.isArray(p)&&p.length>=2){
+        /* sem uniao por maximo: vale a posicao mais recente (carimbo),
+           e posicao sem pagina contada nao entra */
+        if(!(mapaLidas14[id]>0)) { delete posicoes14[id]; continue; }
         const atual=posicoes14[id];
-        if(!atual||p[0]>atual[0]||(p[0]===atual[0]&&p[1]>=atual[1])) posicoes14[id]=[p[0],p[1]];
+        if(!atual||(Number(p[2])||0)>=(Number(atual[2])||0))
+          posicoes14[id]=[p[0],p[1],Number(p[2])||0];
       }
     }
   }
@@ -6823,7 +6841,13 @@ telaPerfilAutora = async nick => {
       if(n>(l.lidas||0)) l.lidas=n;
     });
     if(typeof progresso!=="undefined"){
-      for(const id in posicoes14) progresso[id]=posicoes14[id];
+      for(const id in posicoes14){
+        if(mapaLidas14[id]>0) progresso[id]=posicoes14[id];
+        else { delete posicoes14[id]; delete progresso[id]; }
+      }
+      if(posicoes14._ultimo!=null&&!(mapaLidas14[posicoes14._ultimo]>0)){
+        delete posicoes14._ultimo; delete progresso._ultimo;
+      }
     }
     podarProgresso14();
     const total=Object.values(mapaLidas14).reduce((s,n)=>s+(Number(n)||0),0);
@@ -6922,15 +6946,7 @@ telaPerfilAutora = async nick => {
     guardarProgressoLocal14();
     enviarProgressoNuvem14(false);
   };
-  const desenharPagina14=desenharPagina;
-  desenharPagina=()=>{
-    desenharPagina14();
-    if(typeof livroAtual!=="undefined"&&livroAtual&&document.getElementById("pagina-livro")){
-      posicoes14[livroAtual.id]=[capituloAtual,paginaAtual];
-      posicoes14._ultimo=livroAtual.id;
-      guardarProgressoLocal14();
-    }
-  };
+  /* desenhar/abrir nao salva posicao: so pagina contada avanca */
   const telaEstante14=telaEstante;
   telaEstante=()=>{ carregarProgressoLocal14(); telaEstante14(); aplicarProgresso14(); };
   document.addEventListener("visibilitychange",()=>{
@@ -7596,7 +7612,12 @@ telaPerfilAutora = async nick => {
       const pags=dividirEmPaginas(texto).filter(p=>p.trim()).length;
       await capRef(id,n).set({numero:n,texto:texto,paginas:pags});
       const total=Math.max(o?o.capitulos||0:0,n);
-      await obraRef(id).update({capitulos:total,atualizadoEm:Date.now()});
+      const capsAtuais=Array.isArray(o&&o.paginasCaps)?o.paginasCaps.slice():[];
+      capsAtuais[n-1]=pags;
+      await obraRef(id).update({capitulos:total,paginasCaps:capsAtuais,
+        paginasTotal:capsAtuais.reduce((a,b)=>a+(Number(b)||0),0),
+        atualizadoEm:Date.now()});
+      if(o){ o.paginasCaps=capsAtuais; }
       if(o) o.capitulos=total;
       try{ await obraRef(id).collection("privado").doc("cap_"+n).delete(); }catch(e){}
     }catch(e){ falhou(); return; }
@@ -7859,9 +7880,13 @@ telaPerfilAutora = async nick => {
     "#overlay-imagens-editor{width:360px !important;height:560px !important;inset:auto !important}",
     ".pagina-livro p{line-height:1.65}",
     /* tela cheia de verdade: so a pagina, cobrindo a tela */
-    "#leitor-tela.cheia{position:fixed !important;inset:0 !important;z-index:95 !important;padding:0 !important;overflow:hidden !important;background:transparent !important;min-height:100dvh}",
-    "#leitor-tela.cheia .pagina-livro{width:360px !important;height:560px !important;min-height:560px !important;border-radius:6px 16px 16px 6px;padding:30px 28px 44px}",
-    "#leitor-tela.cheia .linha,#leitor-tela.cheia .controles-pagina,#leitor-tela.cheia .card{display:none !important}",
+    "#leitor-tela.cheia{position:fixed !important;inset:0 !important;width:100vw !important;height:100dvh !important;z-index:95 !important;padding:0 !important;margin:0 !important;overflow:hidden !important;background:linear-gradient(105deg,#efe3c8 0%,#fffdf5 12%,#fffdf5 88%,#f3e8cf 100%) !important;min-height:100dvh}",
+    "#leitor-tela.cheia .arcus-folha-caixa{width:100vw !important;height:100dvh !important;margin:0 !important}",
+    /* papel 100vw x 100dvh ate as bordas, SEM transform scale; a coluna
+       de texto continua na medida fixa (304px = 360 - paddings),
+       centralizada, mesma paginacao. Respiro no topo pra setinha. */
+    "#leitor-tela.cheia .pagina-livro{width:100vw !important;height:100dvh !important;min-height:100dvh !important;max-height:100dvh !important;border-radius:0 !important;transform:none !important;position:relative !important;left:auto !important;top:auto !important;padding:calc(64px + env(safe-area-inset-top)) max(28px,calc((100vw - 304px)/2)) 44px !important;box-shadow:none !important}",
+    "#leitor-tela.cheia .linha,#leitor-tela.cheia .controles-pagina,#leitor-tela.cheia .card,#leitor-tela.cheia .btn-proximo-capitulo{display:none !important}",
     "#leitor-tela.cheia .btn-minimizar{position:fixed;top:calc(8px + env(safe-area-inset-top));left:10px;z-index:96;display:flex !important;align-items:center;justify-content:center;width:38px;height:38px;margin:0;padding:0;border-radius:50%;background:rgba(36,21,71,.55);color:#fff;border:1px solid rgba(255,255,255,.35);font-size:20px;font-weight:800;backdrop-filter:blur(4px)}",
     /* barra de baixo: so nas abas principais, nunca com teclado */
     "body.arcus-sem-nav #nav{display:none !important}",
@@ -7977,7 +8002,17 @@ telaPerfilAutora = async nick => {
       var folha=tela?tela.querySelector(".pagina-livro"):null;
       if(folha){
         var cheia=tela.classList.contains("cheia");
-        ajustarFolhaFixa(folha,cheia?(window.innerHeight||PAGINA_H):0);
+        if(cheia){
+          /* tela cheia: papel ate as bordas, sem scale nenhum */
+          folha.style.transform=""; folha.style.position="";
+          folha.style.left=""; folha.style.top="";
+          var caixaCheia=folha.parentNode;
+          if(caixaCheia&&caixaCheia.classList
+             &&caixaCheia.classList.contains("arcus-folha-caixa"))
+            caixaCheia.style.height="";
+        }else{
+          ajustarFolhaFixa(folha,0);
+        }
       }
     }catch(e){}
   }
@@ -8145,7 +8180,61 @@ telaPerfilAutora = async nick => {
     };
   }
 
-  /* ---------- 6: tela cheia so a pagina + setinha; fonte escala p/ preencher ---------- */
+  /* total real da obra: soma da paginacao fixa de todos os capitulos.
+     Com textos carregados calcula de verdade e guarda no aparelho;
+     sem textos usa paginasCaps da obra/cache, nunca capitulos*5. */
+  window.arcusTotalPaginasObra=function(l){
+    if(!l) return 0;
+    try{
+      var totalCaps=l.total||l.capitulos||0;
+      var textos=l.textos||{};
+      var temTodos=totalCaps>0;
+      for(var i=1;i<=totalCaps;i++) if(!textos[i]){ temTodos=false; break; }
+      if(temTodos&&typeof paginasDoCapitulo==="function"){
+        var caps=[];
+        for(var c=1;c<=totalCaps;c++) caps.push(paginasDoCapitulo(l,c).length);
+        l.paginasCaps=caps;
+        l.paginas=caps.reduce(function(a,b){return a+b;},0);
+        try{ localStorage.setItem("arcus_paginas_caps_"+l.id,JSON.stringify(caps)); }catch(e){}
+        return l.paginas;
+      }
+      if(Array.isArray(l.paginasCaps)&&l.paginasCaps.length){
+        l.paginas=l.paginasCaps.reduce(function(a,b){return a+(Number(b)||0);},0);
+        return l.paginas;
+      }
+      var cache=JSON.parse(localStorage.getItem("arcus_paginas_caps_"+l.id)||"null");
+      if(Array.isArray(cache)&&cache.length){
+        l.paginasCaps=cache;
+        l.paginas=cache.reduce(function(a,b){return a+(Number(b)||0);},0);
+        return l.paginas;
+      }
+    }catch(e){}
+    /* total ainda desconhecido (catalogo antigo sem paginasCaps):
+       busca os textos dos capitulos uma vez, calcula de verdade e
+       repinta a estante; nunca inventa capitulos*5 */
+    try{
+      if(l.nuvem&&typeof db!=="undefined"&&db&&typeof capRef==="function"
+         &&!(window.__buscandoTotalPaginas||{})[l.id]){
+        window.__buscandoTotalPaginas=window.__buscandoTotalPaginas||{};
+        window.__buscandoTotalPaginas[l.id]=true;
+        var totalCaps2=l.total||l.capitulos||0;
+        Promise.all(Array.from({length:totalCaps2},function(_,i){
+          return (l.textos&&l.textos[i+1])?Promise.resolve()
+            :capRef(l.id,i+1).get().then(function(c){
+              if(c.exists){ l.textos=l.textos||{}; l.textos[i+1]=c.data().texto; }
+            }).catch(function(){});
+        })).then(function(){
+          delete window.__buscandoTotalPaginas[l.id];
+          if(window.arcusTotalPaginasObra(l)>0
+             &&/Gerenciamento de livros lidos/.test(document.getElementById("app").textContent||"")
+             &&typeof telaEstante==="function") telaEstante();
+        }).catch(function(){ delete window.__buscandoTotalPaginas[l.id]; });
+      }
+    }catch(e){}
+    return Number(l.paginas)||0;
+  };
+
+  /* ---------- 6: tela cheia so a pagina + setinha ---------- */
   if(typeof desenharPagina==="function"){
     var desenharAntes=desenharPagina;
     desenharPagina=function(){
@@ -8280,7 +8369,7 @@ telaPerfilAutora = async nick => {
             capa:/^(data:image\/|https:)[^'"<>\s]+$/.test(x.capa||"")?x.capa:"",
             genero:x.genero||"",area:x.area==="gratis"?"gratis":"paga",
             sinopse:x.sinopse||"",lombada:x.lombada||"",
-            total:Number(x.capitulos)||1,paginas:(Number(x.capitulos)||1)*5,
+            total:Number(x.capitulos)||1,paginasCaps:Array.isArray(x.paginasCaps)?x.paginasCaps:null, paginas:Array.isArray(x.paginasCaps)?x.paginasCaps.reduce((a,b)=>a+(Number(b)||0),0):(Number(x.paginasTotal)||0),
             nota:0,likes:0,completo:!!x.completo,
             cor:"linear-gradient(160deg,#7c3aed,#db2777 60%,#f59e0b)",
             data:new Date(Number(x.criadoEm)||Date.now()).toISOString(),
@@ -8559,7 +8648,7 @@ telaPerfilAutora = async nick => {
         LIVROS.push({id:id,nuvem:true,autorUid:x.catalogo?"":x.autorUid,
           titulo:x.titulo||"",autora:x.autora||"",capa:x.capa||"",lombada:x.lombada||"",
           genero:x.genero||"",area:x.area==="gratis"?"gratis":"paga",sinopse:x.sinopse||"",
-          total:Number(x.capitulos)||1,paginas:(Number(x.capitulos)||1)*5,
+          total:Number(x.capitulos)||1,paginasCaps:Array.isArray(x.paginasCaps)?x.paginasCaps:null, paginas:Array.isArray(x.paginasCaps)?x.paginasCaps.reduce((a,b)=>a+(Number(b)||0),0):(Number(x.paginasTotal)||0),
           nota:0,likes:0,completo:!!x.completo,lidas:0,textos:{},
           cor:"linear-gradient(160deg,#7c3aed,#db2777 60%,#f59e0b)",
           data:new Date(Number(x.criadoEm)||Date.now()).toISOString()});
@@ -10421,12 +10510,18 @@ window.__arcusLimitePuro=(function(){
         var id=item.id, textos=item.textos||[];
         delete item.id; delete item.textos;
         if(typeof toast==="function") toast("Enviando "+item.titulo);
+        var paginasCaps=textos.map(function(t){
+          return (typeof dividirEmPaginas==="function")
+            ? dividirEmPaginas(t).filter(function(p){return p.trim();}).length : 0;
+        });
         await obraRef(id).set(Object.assign({},item,{
           autorUid:"",autora:"arcus",status:"publicado",
           catalogo:true,capitulos:textos.length,
+          paginasCaps:paginasCaps,
+          paginasTotal:paginasCaps.reduce(function(a,b){return a+b;},0),
           lote:lote,loteNome:loteNome,loteEm:agora}));
         for(var n=0;n<textos.length;n++)
-          await capRef(id,n+1).set({numero:n+1,texto:textos[n]});
+          await capRef(id,n+1).set({numero:n+1,texto:textos[n],paginas:paginasCaps[n]});
       }
       try{ localStorage.removeItem("arcus_catalogo");
            localStorage.removeItem("arcus_catalogo_assinatura"); }catch(e){}
@@ -10687,11 +10782,17 @@ window.__arcusLimitePuro=(function(){
    tres telas leem dela. Livro tirado da estante de proposito (lista de
    removidos) nao volta; o registro de leitura dele continua salvo. */
 /*FONTE-UNICA-PURO-INICIO*/
+/* total real da obra: soma das paginas de cada capitulo na paginacao
+   fixa (nunca capitulos*5) */
+function arcusTotalPaginasCaps(paginasCaps){
+  if(!Array.isArray(paginasCaps)||!paginasCaps.length) return 0;
+  return paginasCaps.reduce(function(a,b){ return a+(Number(b)||0); },0);
+}
 function arcusFonteUnica(fontes, livros, removidos, catalogoPronto){
   fontes = fontes || {};
   var rem = new Set((removidos||[]).map(String));
-  var tipoId = {}; /* String(id) -> id no tipo real do catalogo */
-  (livros||[]).forEach(function(l){ if(l&&l.id!=null) tipoId[String(l.id)] = l.id; });
+  var tipoId = {}, porId = {};
+  (livros||[]).forEach(function(l){ if(l&&l.id!=null){ tipoId[String(l.id)] = l.id; porId[String(l.id)]=l; } });
   var temCatalogo = Object.keys(tipoId).length > 0 || catalogoPronto===true;
   function valido(id){ return !temCatalogo || Object.prototype.hasOwnProperty.call(tipoId,String(id)); }
   function idReal(id){ return Object.prototype.hasOwnProperty.call(tipoId,String(id)) ? tipoId[String(id)] : (isNaN(Number(id))?id:Number(id)); }
@@ -10704,26 +10805,51 @@ function arcusFonteUnica(fontes, livros, removidos, catalogoPronto){
       if(n>0 && valido(id)) lidas[String(id)] = Math.max(lidas[String(id)]||0, n);
     });
   });
+  /* posicao: estado unico por obra, SEM uniao por maximo. Vale a
+     posicao mais recente (carimbo) e ela so existe junto com pagina
+     contada: 0 lidas = Capitulo 1, posicao velha e descartada. Com
+     paginas por capitulo conhecidas, a posicao nao passa das paginas
+     contadas (indice global <= lidas). */
   (fontes.posicoes||[]).forEach(function(mapa){
     if(!mapa||typeof mapa!=="object") return;
     Object.keys(mapa).forEach(function(id){
-      if(id==="_ultimo"){ if(mapa[id]!=null && valido(mapa[id])) posicoes._ultimo = idReal(mapa[id]); return; }
+      if(id==="_ultimo") return;
       var p = mapa[id];
-      if(Array.isArray(p) && p.length>=2 && valido(id)){
-        var cap = Math.max(1, Number(p[0])||1), pag = Math.max(0, Number(p[1])||0);
-        var atual = posicoes[String(id)];
-        if(!atual || cap>atual[0] || (cap===atual[0] && pag>=atual[1]))
-          posicoes[String(id)] = [cap,pag];
+      if(!(Array.isArray(p) && p.length>=2 && valido(id))) return;
+      if(!(lidas[String(id)]>0)) return;
+      var cap = Math.max(1, Number(p[0])||1), pag = Math.max(0, Number(p[1])||0);
+      var quando = Number(p[2])||0;
+      var livro = porId[String(id)];
+      var caps = livro && Array.isArray(livro.paginasCaps) ? livro.paginasCaps : null;
+      if(caps && caps.length){
+        cap = Math.min(cap, caps.length);
+        pag = Math.min(pag, Math.max(0,(Number(caps[cap-1])||1)-1));
+        var indice = pag;
+        for(var i=0;i<cap-1;i++) indice += Number(caps[i])||0;
+        if(indice > lidas[String(id)]){
+          /* recua pra pagina seguinte a ultima contada */
+          var resto = lidas[String(id)]; cap = 1;
+          while(cap < caps.length && resto >= (Number(caps[cap-1])||0)){
+            resto -= Number(caps[cap-1])||0; cap++;
+          }
+          pag = Math.min(resto, Math.max(0,(Number(caps[cap-1])||1)-1));
+        }
       }
+      var atual = posicoes[String(id)];
+      if(!atual || quando >= (Number(atual[2])||0))
+        posicoes[String(id)] = [cap,pag,quando];
     });
+  });
+  /* _ultimo so vale se aquela obra tem posicao valida */
+  (fontes.posicoes||[]).forEach(function(mapa){
+    if(mapa && mapa._ultimo!=null && posicoes[String(mapa._ultimo)])
+      posicoes._ultimo = idReal(mapa._ultimo);
   });
   (fontes.estante||[]).forEach(function(lista){
     (Array.isArray(lista)?lista:[]).forEach(function(id){
       if(id!=null && valido(id) && !rem.has(String(id))) estante.add(String(id));
     });
   });
-  /* comecou a ler (posicao salva ou pagina contada) = esta na estante,
-     salvo se tirou de proposito */
   Object.keys(posicoes).forEach(function(id){
     if(id!=="_ultimo" && !rem.has(id)) estante.add(id);
   });
@@ -10734,8 +10860,8 @@ function arcusFonteUnica(fontes, livros, removidos, catalogoPronto){
   var paginas = Object.keys(lidas).reduce(function(s,id){ return s+lidas[id]; },0);
   var lidos = 0;
   (livros||[]).forEach(function(l){
-    if(estante.has(String(l.id)) && (lidas[String(l.id)]||0) >= (Number(l.paginas)||Infinity)
-       && Number(l.paginas)>0) lidos++;
+    var total = arcusTotalPaginasCaps(l.paginasCaps) || Number(l.paginas)||0;
+    if(estante.has(String(l.id)) && total>0 && (lidas[String(l.id)]||0) >= total) lidos++;
   });
   return {estante:ids, lidas:lidas, posicoes:posicoes, paginas:paginas, lidos:lidos};
 }
@@ -10775,6 +10901,8 @@ function arcusFonteUnica(fontes, livros, removidos, catalogoPronto){
     (typeof LIVROS!=="undefined"?LIVROS:[]).forEach(function(l){
       var n=c.lidas[String(l.id)]||0;
       if(n!==(Number(l.lidas)||0)) l.lidas=n;
+      var total=arcusTotalPaginasCaps(l.paginasCaps);
+      if(total>0) l.paginas=total;
     });
     window.__paginasLidasCacheN=c.paginas;
     window.__estanteCacheN=c.estante.length;
@@ -10829,8 +10957,10 @@ function arcusFonteUnica(fontes, livros, removidos, catalogoPronto){
       var pos=Object.assign({},legado.progresso||{});
       var posNuvem=d.estado&&d.estado.progresso;
       if(posNuvem) Object.keys(posNuvem).forEach(function(id){
+        if(id==="_ultimo"){ pos._ultimo=posNuvem[id]; return; }
         var p=posNuvem[id], a=pos[id];
-        if(Array.isArray(p)&&(!a||p[0]>a[0]||(p[0]===a[0]&&p[1]>=a[1]))) pos[id]=p;
+        /* mais recente vence, nunca a maior posicao */
+        if(Array.isArray(p)&&(!a||(Number(p[2])||0)>=(Number(a[2])||0))) pos[id]=p;
       });
       legado.progresso=pos;
       var rem=new Set((lerJ("arcus_estante_removidos_"+uid,[])||[]).map(String));
