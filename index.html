@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#17102b">
-<script>window.ARCUS_VERSAO = "2026-12-16 19:25";</script>
+<script>window.ARCUS_VERSAO = "2026-12-16 19:55";</script>
 <script>
 /* ===== boot seguro: independe do app; nunca fica em carregando/preto ===== */
 (function(){
@@ -354,9 +354,14 @@ async function criarContaEmail(destino){
     const cred = await auth.createUserWithEmailAndPassword(email, senha);
     await db.collection("usuarios").doc(cred.user.uid).set({
       email, nome: meuNome, usuario: meuUsuario, plano: "gratis",
-      criadoEm: firebase.firestore.FieldValue.serverTimestamp()
+      criadoEm: firebase.firestore.FieldValue.serverTimestamp(),
+      ultimoAcesso: Date.now()
     }, {merge:true});
-    toast("Conta criada! Bem-vindo(a) ao Arcus");
+    let confirmacaoEnviada = false;
+    try{ await cred.user.sendEmailVerification(); confirmacaoEnviada = true; }catch(e2){}
+    toast(confirmacaoEnviada
+      ? "Conta criada! E-mail de confirmação enviado — verifique sua caixa de e-mail e o spam também"
+      : "Conta criada! Bem-vindo(a) ao Arcus");
     entrarApp(); if(destino==="premium") telaAssinar();
   }catch(e){ erroAuth(e); }
 }
@@ -366,7 +371,8 @@ async function entrarGoogle(destino){
     const ref = db.collection("usuarios").doc(cred.user.uid);
     if(!(await ref.get()).exists) await ref.set({
       email: cred.user.email, nome: cred.user.displayName || "Leitor(a)",
-      plano: "gratis", criadoEm: firebase.firestore.FieldValue.serverTimestamp()
+      plano: "gratis", criadoEm: firebase.firestore.FieldValue.serverTimestamp(),
+      ultimoAcesso: Date.now()
     });
     await carregarPerfil(cred.user);
     entrarApp(); if(destino==="premium") telaAssinar();
@@ -392,6 +398,11 @@ if(auth) auth.onAuthStateChanged(async u=>{
   }
   sessaoRestaurada = true;
   ehAdmin = ADMINS.includes(u.email);
+  if(db && !window.__ultimoAcessoGravado){
+    window.__ultimoAcessoGravado = u.uid;
+    db.collection("usuarios").doc(u.uid)
+      .set({email:u.email || "", ultimoAcesso:Date.now()}, {merge:true}).catch(()=>{});
+  }
   carregarLocal(u.uid);
   let cache = null;
   try{ cache = JSON.parse(localStorage.getItem("arcus_perfil_"+u.uid)); }catch(e){}
@@ -1702,10 +1713,57 @@ async function carregarDenuncias(){
     if(el) el.innerHTML = q.docs.map(d=>{ const x=d.data(); return `<div class="item"><div style="flex:1;overflow-wrap:anywhere"><h4>${esc(x.livro)}</h4><p>${esc(x.motivo)} · ${esc(x.email)}<br>${esc(x.texto)}</p></div></div>`; }).join("") || '<p class="muted">Nenhuma denúncia.</p>';
   }catch(e){}
 }
-function alternarSecaoGestao(id, botao){
-  const el = document.getElementById(id); if(!el) return;
-  el.hidden = !el.hidden;
-  if(botao) botao.setAttribute("aria-expanded", String(!el.hidden));
+/* ===== Gestao: contas em tela propria (busca + filtro + datas) ===== */
+let gestaoContasDados = [], gestaoContasBusca = "", gestaoContasOrdem = "recentes";
+function tempoGestao(v){
+  if(!v) return 0;
+  if(typeof v.toMillis === "function") return v.toMillis();
+  if(v.seconds) return v.seconds*1000;
+  return Number(v) || 0;
+}
+function dataGestao(ms){
+  if(!ms) return "sem registro";
+  return new Date(ms).toLocaleString("pt-BR", {day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit"});
+}
+function normalizarBuscaGestao(t){
+  return String(t||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
+}
+function filtrarContasGestao(lista, busca, ordem){
+  const q = normalizarBuscaGestao(busca).replace(/^@/,"").trim();
+  const filtradas = (lista||[]).filter(c => !q ||
+    normalizarBuscaGestao(c.nome+" @"+c.usuario+" "+c.email).includes(q));
+  return filtradas.sort((a,b)=>{
+    if(!a.criadoEm && b.criadoEm) return 1;
+    if(a.criadoEm && !b.criadoEm) return -1;
+    return ordem === "antigas" ? a.criadoEm-b.criadoEm : b.criadoEm-a.criadoEm;
+  });
+}
+function renderGestaoContasLista(){
+  const el = document.getElementById("g-contas-lista"); if(!el) return;
+  const lista = filtrarContasGestao(gestaoContasDados.slice(), gestaoContasBusca, gestaoContasOrdem);
+  el.innerHTML = lista.map(c => `<div class="item"><div style="flex:1;min-width:0;overflow-wrap:anywhere">
+      <h4>${esc(c.nome)}</h4>
+      <p>${c.usuario ? "@"+esc(c.usuario)+" · " : ""}${esc(c.email || "sem e-mail")}<br>
+      Criada em ${dataGestao(c.criadoEm)}<br>Última entrada: ${dataGestao(c.ultimoAcesso)}</p>
+      <span class="tag">${c.plano==="premium" ? "Premium fixo" : "Conta"}</span></div>
+      ${c.plano==="premium" ? `<button class="btn sec" style="padding:9px 14px;color:#fca5a5" onclick="tirarPremium('${c.uid}')">Tirar Premium</button>` : ""}
+    </div>`).join("") || '<p class="muted">Nenhuma conta encontrada.</p>';
+}
+function telaGestaoContas(){
+  mostrar(`
+    <button class="voltar" onclick="telaGestao()">← Gestão</button>
+    <h2 style="margin-top:0">Contas cadastradas: <span id="g-contas-total">${gestaoContasDados.length || "…"}</span></h2>
+    <div class="campo"><label>🔎 Buscar por nome, @ ou e-mail</label>
+      <input id="g-contas-busca" placeholder="Ex.: Maria, @maria ou maria@email.com" value="${esc(gestaoContasBusca)}"
+        oninput="gestaoContasBusca=this.value;renderGestaoContasLista()"></div>
+    <div class="campo"><label>Ordenar</label>
+      <select onchange="gestaoContasOrdem=this.value;renderGestaoContasLista()">
+        <option value="recentes" ${gestaoContasOrdem==="recentes"?"selected":""}>Mais recentes primeiro</option>
+        <option value="antigas" ${gestaoContasOrdem==="antigas"?"selected":""}>Mais antigas primeiro</option>
+      </select></div>
+    <div class="lista" id="g-contas-lista"><div class="girando" style="margin:10px auto"></div></div>`);
+  renderGestaoContasLista();
+  carregarGestao();
 }
 async function carregarGestao(){
   carregarDenuncias(); if(window.carregarPagamentos) carregarPagamentos();
@@ -1717,31 +1775,33 @@ async function carregarGestao(){
     ps.forEach(d=>{ const p=d.data()||{}; if(p.uid && p.atual!==false) perfilPorUid[p.uid]=p; });
     const linha = (titulo, texto, tag, acao) => `<div class="item"><div style="flex:1;min-width:0;overflow-wrap:anywhere"><h4>${titulo}</h4><p>${texto}</p><span class="tag">${tag}</span></div>${acao}</div>`;
     const botao = (fn, rotulo) => `<button class="btn sec" style="padding:9px 14px;color:#fca5a5" onclick="${fn}">${rotulo}</button>`;
-    const cod = document.getElementById("g-codigos"), con = document.getElementById("g-contas");
-    if(!cod) return;
-    cod.innerHTML = cs.docs.sort((a,b)=>(b.data().criadoEm?.seconds||0)-(a.data().criadoEm?.seconds||0)).map(d=>{
+    const cod = document.getElementById("g-codigos");
+    if(cod) cod.innerHTML = cs.docs.sort((a,b)=>(b.data().criadoEm?.seconds||0)-(a.data().criadoEm?.seconds||0)).map(d=>{
       const c = d.data(), quem = contas[c.usadoPor];
       let st = "Disponível · " + c.dias + " dias";
       if(c.usadoEm){ const resta = Math.ceil((c.usadoEm.toMillis()+c.dias*86400000-Date.now())/86400000); st = resta>0 ? "Ativo · faltam "+resta+" dias" : "Vencido"; }
       return linha(esc(c.nome || "Código avulso"), d.id + (c.contato ? " · "+esc(c.contato) : "") + (quem ? "<br>Usado por "+esc(quem.email) : ""), st, botao("excluirCodigo('"+d.id+"')","Excluir"));
     }).join("") || '<p class="muted">Nenhum código ainda.</p>';
-    const tempoConta = d => { const v = (d.data()||{}).criadoEm || (perfilPorUid[d.id]||{}).criadoEm;
-      return v && v.seconds ? v.seconds*1000 : (Number(v) || 0); };
-    const totalContas = document.getElementById("g-contas-total");
-    if(totalContas) totalContas.textContent = us.docs.length;
-    con.innerHTML = [...us.docs].sort((a,b)=>tempoConta(b)-tempoConta(a)).map(d=>{
-      const c = d.data(), pf = perfilPorUid[d.id] || {};
+    gestaoContasDados = us.docs.map(d=>{
+      const c = d.data() || {}, pf = perfilPorUid[d.id] || {};
       const souEu = usuarioAtual && d.id===usuarioAtual.uid;
-      /* documento de admin nascia sem nome/email (login admin nao cria
-         usuarios/{uid} completo e gravacoes parciais criavam o resto):
-         nome vem do perfil e, na propria conta, nome/email da sessao */
-      const nome = c.nome || pf.nome || (souEu ? meuNome : "") || "Sem nome";
-      const email = c.email || (souEu ? usuarioAtual.email : "");
-      const usuario = c.usuario || pf.usuario || (souEu ? meuUsuario : "");
-      const detalhe = [email, usuario ? "@"+usuario : ""].filter(Boolean).join(" · ");
-      return linha(esc(nome), esc(detalhe), c.plano==="premium" ? "Premium fixo" : "Conta", c.plano==="premium" ? botao("tirarPremium('"+d.id+"')","Tirar Premium") : "");
-    }).join("") || '<p class="muted">Nenhuma conta ainda.</p>';
-  }catch(e){ const el = document.getElementById("g-codigos"); if(el) el.innerHTML = '<p class="muted">Não consegui carregar. Entre com a conta de admin.</p>'; }
+      /* documento de admin nascia sem nome/email: nome vem do perfil e,
+         na propria conta, nome/email da sessao */
+      return {
+        uid: d.id,
+        nome: c.nome || pf.nome || (souEu ? meuNome : "") || "Sem nome",
+        email: c.email || (souEu ? usuarioAtual.email : ""),
+        usuario: c.usuario || pf.usuario || (souEu ? meuUsuario : ""),
+        plano: c.plano || "gratis",
+        criadoEm: tempoGestao(c.criadoEm || pf.criadoEm),
+        ultimoAcesso: tempoGestao(c.ultimoAcesso || pf.ultimoAcesso)
+      };
+    });
+    const totalContas = document.getElementById("g-contas-total");
+    if(totalContas) totalContas.textContent = gestaoContasDados.length;
+    renderGestaoContasLista();
+  }catch(e){ const el = document.getElementById("g-codigos") || document.getElementById("g-contas-lista");
+    if(el) el.innerHTML = '<p class="muted">Não consegui carregar. Entre com a conta de admin.</p>'; }
 }
 async function excluirCodigo(id){
   if(!confirm("Excluir o código "+id+"? Quem estiver usando perde o Premium.")) return;
@@ -1759,11 +1819,10 @@ function telaGestao(){
     <div class="lista" id="g-codigos"><div class="girando" style="margin:10px auto"></div></div>
     <h2>Denúncias recebidas</h2>
     <div class="lista" id="g-denuncias"></div>
-    <button class="item" style="width:100%;text-align:left;margin-top:22px" aria-expanded="false" onclick="alternarSecaoGestao('g-contas-wrap',this)">
-      <div style="flex:1"><h4>Contas cadastradas: <span id="g-contas-total">…</span></h4><p>Da mais recente para a mais antiga</p></div>
+    <button class="item" style="width:100%;text-align:left;margin-top:22px" onclick="telaGestaoContas()">
+      <div style="flex:1"><h4>Contas cadastradas: <span id="g-contas-total">…</span></h4><p>Nome, @, e-mail, criação e última entrada</p></div>
       <span class="seta-gestao">›</span>
     </button>
-    <div id="g-contas-wrap" hidden><div class="lista" id="g-contas" style="margin-top:12px"></div></div>
     <h2>Pagamentos do mês</h2>
     <p class="muted" style="font-size:13.5px;line-height:1.55">O Arcus calcula sozinho: 60% das assinaturas são das autoras, divididos pelas páginas lidas de cada uma no mês (dia 1 ao último dia); 40% ficam com a plataforma. O pagamento é feito dia 5 do mês seguinte, com baixa e comprovante. Só você e a Nicoly veem este ranking.</p>
     <div class="lista" id="g-pagamentos"><div class="girando" style="margin:10px auto"></div></div>
@@ -1849,7 +1908,7 @@ function telaRecuperarSenha(){
   mostrar(`
     <button class="voltar" onclick="telaLogin()">← Voltar</button>
     <h2 style="margin-top:0">Recuperar senha</h2>
-    <p class="muted" style="line-height:1.55;font-size:14.5px">Coloque o e-mail da sua conta que a gente manda um link para você criar uma senha nova.</p>
+    <p class="muted" style="line-height:1.55;font-size:14.5px">Coloque o e-mail da sua conta que a gente manda um link para você criar uma senha nova. Depois de enviar, verifique sua caixa de e-mail e o spam também.</p>
     <div class="card">
       <div class="campo"><label>E-mail da conta</label><input id="rec-email" type="email" placeholder="seu@email.com"></div>
       <button class="btn" style="width:100%" onclick="recuperarSenha()">Enviar link de recuperação</button>
@@ -1858,7 +1917,8 @@ function telaRecuperarSenha(){
 }
 
 async function recuperarSenha(){
-  try{ await auth.sendPasswordResetEmail(document.getElementById("rec-email").value.trim()); toast("Link enviado. Olha o seu e-mail"); }catch(e){ erroAuth(e); }
+  try{ await auth.sendPasswordResetEmail(document.getElementById("rec-email").value.trim());
+    toast("Link enviado — verifique sua caixa de e-mail e o spam também"); }catch(e){ erroAuth(e); }
 }
 async function entrarEmail(){
   try{
@@ -1866,6 +1926,7 @@ async function entrarEmail(){
     carregarLocal(c.user.uid); await carregarPerfil(c.user); ehAdmin = ADMINS.includes(c.user.email); entrarApp();
   }catch(e){ erroAuth(e); }
 }
+const LOGO_GOOGLE = '<svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true" style="flex:none"><path fill="#FFC107" d="M43.6 20.1H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 8 3l5.7-5.7C34.3 6.1 29.3 4 24 4 13 4 4 13 4 24s9 20 20 20 20-9 20-20c0-1.3-.1-2.7-.4-3.9z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 8 3l5.7-5.7C34.3 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.1H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C36.9 39.2 44 34 44 24c0-1.3-.1-2.7-.4-3.9z"/></svg>';
 function telaEntrar(){
   mostrar(`<button class="voltar" onclick="telaLogin()">← Voltar</button>
     <h2>Entrar</h2>
@@ -1873,7 +1934,7 @@ function telaEntrar(){
       <div class="campo"><label>E-mail</label><input id="login-email" type="email"></div>
       <div class="campo"><label>Senha</label><input id="login-senha" type="password"></div>
       <button class="btn" style="width:100%" onclick="entrarEmail()">Entrar</button>
-      <button class="btn sec" style="width:100%;margin-top:10px" onclick="entrarGoogle('gratis')">Entrar com Google</button>
+      <button class="btn sec" style="width:100%;margin-top:10px;display:flex;align-items:center;justify-content:center;gap:10px" onclick="entrarGoogle('gratis')">${LOGO_GOOGLE} Entrar com Google</button>
       <button class="btn sec" style="width:100%;margin-top:10px" onclick="telaRecuperarSenha()">Esqueci minha senha</button>
     </div>`);
 }
@@ -1895,7 +1956,7 @@ function telaLogin(){
       <button class="btn branco" style="width:100%;margin-top:10px" onclick="telaConta('premium')">Assinar Premium</button>
     </div>
     <button style="width:100%;margin:10px 0 4px;background:none;border:none;color:var(--muted);font-size:14px;font-weight:700;text-decoration:underline" onclick="telaConta('gratis')">Continuar no plano grátis</button>
-    <button class="btn sec" style="width:100%;margin-top:10px" onclick="telaEntrar()">Já tenho conta: entrar</button>
+    <button class="btn sec" style="width:100%;margin-top:10px" onclick="telaEntrar()">Já tenho conta</button>
     <button style="width:100%;margin-top:14px;background:none;border:none;color:var(--muted);font-size:12px;font-weight:700;opacity:.65" onclick="telaAdminLogin()">Administrador</button>
   `);
 }
@@ -1910,7 +1971,7 @@ function telaAdminLogin(){
       <div class="campo"><label>E-mail do administrador</label><input id="admin-email" type="email" placeholder="seu@email.com"></div>
       <div class="campo"><label>Senha</label><input id="admin-senha" type="password" placeholder="Sua senha"></div>
       <button class="btn" style="width:100%" onclick="entrarAdmin()">Entrar como administrador</button>
-      <button class="btn sec" style="width:100%;margin-top:10px" onclick="entrarGoogle('gratis')">Entrar com Google</button>
+      <button class="btn sec" style="width:100%;margin-top:10px;display:flex;align-items:center;justify-content:center;gap:10px" onclick="entrarGoogle('gratis')">${LOGO_GOOGLE} Entrar com Google</button>
     </div>
   `);
 }
@@ -1921,8 +1982,8 @@ function telaConta(destino){
   mostrar(`
     <button class="voltar" onclick="telaLogin()">← Voltar</button>
     <h2 style="margin-top:0">${destino==="premium" ? "Criar conta Premium" : "Criar conta grátis"}</h2>
-    <p class="muted" style="line-height:1.55">Sua conta guarda sua estante, seu progresso e ${destino==="premium" ? "sua assinatura" : "seus livros"} — mesmo trocando de celular.</p>
-    <button style="width:100%;margin:8px 0 14px;background:#fff;color:#1f1f1f;border:none;border-radius:999px;padding:15px;font-size:16px;font-weight:800;display:flex;align-items:center;justify-content:center;gap:10px;box-shadow:0 8px 20px rgba(0,0,0,.25)" onclick="${acaoGoogle}"><span style="font-size:20px;font-weight:900;background:linear-gradient(90deg,#4285f4,#ea4335,#fbbc05,#34a853);-webkit-background-clip:text;background-clip:text;color:transparent">G</span> Continuar com Google</button>
+    <p class="muted" style="line-height:1.55">Sua conta guarda sua estante, seu progresso e ${destino==="premium" ? "sua assinatura" : "seus livros"} — mesmo trocando de celular. Criando com e-mail, enviamos uma confirmação: verifique sua caixa de e-mail e o spam também.</p>
+    <button style="width:100%;margin:8px 0 14px;background:#fff;color:#1f1f1f;border:none;border-radius:999px;padding:15px;font-size:16px;font-weight:800;display:flex;align-items:center;justify-content:center;gap:10px;box-shadow:0 8px 20px rgba(0,0,0,.25)" onclick="${acaoGoogle}">${LOGO_GOOGLE} Continuar com Google</button>
     <div style="display:flex;align-items:center;gap:12px;margin:16px 0"><div style="flex:1;height:1px;background:var(--line)"></div><span class="muted" style="font-size:12px;font-weight:800">OU COM E-MAIL</span><div style="flex:1;height:1px;background:var(--line)"></div></div>
     <div class="card">
       <div class="campo"><label>E-mail</label><input id="conta-email" type="email" placeholder="seu@email.com"></div>
@@ -3122,53 +3183,118 @@ window.atualizarBolinhaGestao = async function(){
     pintarBolinhaGestao(q.docs.length);
   }catch(e){}
 };
+/* ===== Gestao: obras em telas proprias (capas, busca, filtro) ===== */
+let gestaoObrasDados = {analise:[], bloqueado:[], publicado:[]};
+let gestaoObrasTipo = "analise", gestaoObrasBusca = "", gestaoObrasOrdem = "recentes", gestaoObrasArea = "todas";
+const GESTAO_OBRAS_TITULOS = {analise:"Obras para aprovar", bloqueado:"Obras bloqueadas", publicado:"Obras no ar"};
+function filtrarObrasGestao(lista, busca, ordem, area){
+  const q = normalizarBuscaGestao(busca).replace(/^@/,"").trim();
+  const filtradas = (lista||[]).filter(o =>
+    (!area || area==="todas" || o.area===area) &&
+    (!q || normalizarBuscaGestao(o.titulo+" @"+o.autora+" "+o.autora).includes(q)));
+  return filtradas.sort((a,b)=>{
+    if(!a.tempo && b.tempo) return 1;
+    if(a.tempo && !b.tempo) return -1;
+    return ordem === "antigas" ? a.tempo-b.tempo : b.tempo-a.tempo;
+  });
+}
+function cartaoObraGestao(o, tipo){
+  const capa = /^(data:image\/|https:)[^'"<>\s]+$/.test(o.capa||"") ? o.capa : "";
+  const cor = /^#[0-9a-f]{3,8}$/i.test(o.cor||"") ? o.cor : "#6d28d9";
+  const bt = (st,t) => `<button class="btn sec" style="padding:7px 10px;font-size:12.5px" onclick="moderar('${o.id}','${st}')">${t}</button>`;
+  const acoes = tipo==="analise" ? bt("publicado","Aprovar")+bt("rascunho","Devolver")
+    : tipo==="bloqueado" ? bt("publicado","Aprovar e subir")
+    : bt("bloqueado","Tirar do ar");
+  return `<div class="livro" style="cursor:default">
+    <div class="capa" style="background:${cor}">${capa ? `<img src="${capa}" alt="">` : `<b>${esc(o.titulo)}</b><small>${esc(o.autora)}</small>`}
+      <span class="selo">${o.area==="gratis" ? "Grátis" : "Premium"}</span></div>
+    <div class="titulo">${esc(o.titulo)}</div>
+    <div class="autora">@${esc(o.autora)}</div>
+    <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px">
+      <button class="btn sec" style="padding:7px 10px;font-size:12.5px" onclick="revisar('${o.id}',${Number(o.capitulos)||0},'${tipo}')">Ler</button>${acoes}
+    </div></div>`;
+}
+function renderGestaoObrasLista(){
+  const el = document.getElementById("g-obras-lista"); if(!el) return;
+  const tipo = gestaoObrasTipo;
+  const lista = filtrarObrasGestao((gestaoObrasDados[tipo]||[]).slice(), gestaoObrasBusca, gestaoObrasOrdem,
+    tipo==="analise" ? gestaoObrasArea : "todas");
+  if(!lista.length){ el.innerHTML = '<p class="muted">Nenhuma obra encontrada.</p>'; return; }
+  if(tipo==="analise" && gestaoObrasArea==="todas"){
+    const gratis = lista.filter(o=>o.area==="gratis"), premium = lista.filter(o=>o.area!=="gratis");
+    el.innerHTML =
+      `<h3 style="margin:6px 0 10px">Grátis (${gratis.length})</h3>` +
+      (gratis.length ? `<div class="grade">${gratis.map(o=>cartaoObraGestao(o,tipo)).join("")}</div>` : '<p class="muted">Nenhuma obra grátis aqui.</p>') +
+      `<h3 style="margin:22px 0 10px">Premium (${premium.length})</h3>` +
+      (premium.length ? `<div class="grade">${premium.map(o=>cartaoObraGestao(o,tipo)).join("")}</div>` : '<p class="muted">Nenhuma obra Premium aqui.</p>');
+    return;
+  }
+  el.innerHTML = `<div class="grade">${lista.map(o=>cartaoObraGestao(o,tipo)).join("")}</div>`;
+}
+function telaGestaoObras(tipo){
+  gestaoObrasTipo = GESTAO_OBRAS_TITULOS[tipo] ? tipo : "analise";
+  const total = (gestaoObrasDados[gestaoObrasTipo]||[]).length;
+  mostrar(`
+    <button class="voltar" onclick="telaGestao()">← Gestão</button>
+    <h2 style="margin-top:0">${GESTAO_OBRAS_TITULOS[gestaoObrasTipo]}: <span id="g-obras-total">${total || "…"}</span></h2>
+    <div class="campo"><label>🔎 Buscar por obra ou autora</label>
+      <input id="g-obras-busca" placeholder="Ex.: nome da obra ou @autora" value="${esc(gestaoObrasBusca)}"
+        oninput="gestaoObrasBusca=this.value;renderGestaoObrasLista()"></div>
+    <div class="campo"><label>Ordenar</label>
+      <select onchange="gestaoObrasOrdem=this.value;renderGestaoObrasLista()">
+        <option value="recentes" ${gestaoObrasOrdem==="recentes"?"selected":""}>Mais recentes primeiro</option>
+        <option value="antigas" ${gestaoObrasOrdem==="antigas"?"selected":""}>Mais antigas primeiro</option>
+      </select></div>
+    ${gestaoObrasTipo==="analise" ? `<div class="segmento">
+      <button class="${gestaoObrasArea==="todas"?"sel":""}" onclick="gestaoObrasArea='todas';telaGestaoObras('analise')">Todas</button>
+      <button class="${gestaoObrasArea==="gratis"?"sel":""}" onclick="gestaoObrasArea='gratis';telaGestaoObras('analise')">Grátis</button>
+      <button class="${gestaoObrasArea==="paga"?"sel":""}" onclick="gestaoObrasArea='paga';telaGestaoObras('analise')">Premium</button>
+    </div>` : ""}
+    <div id="g-obras-lista"><div class="girando" style="margin:10px auto"></div></div>`);
+  renderGestaoObrasLista();
+  listarObras();
+}
 async function listarObras(){
   try{
     const q = async st => (await db.collection("obras").where("status","==",st).get()).docs;
     const [analise, publicado, bloqueado] = await Promise.all([q("analise"), q("publicado"), q("bloqueado")]);
-    const el = document.getElementById("g-obras");
-    const abertas = el ? [...el.querySelectorAll("[id^='g-obras-']:not([hidden])")].map(x=>x.id) : [];
+    const simples = docs => docs.map(d=>{ const x=d.data()||{}; return {
+      id:d.id, titulo:x.titulo||"Sem título", autora:x.autora||"sem-autora",
+      area:x.area==="gratis" ? "gratis" : "paga", capa:x.capa||"", cor:x.cor||"",
+      capitulos:Number(x.capitulos)||0,
+      tempo:tempoGestao(x.atualizadoEm) || tempoGestao(x.criadoEm)
+    };});
+    gestaoObrasDados = {analise:simples(analise), publicado:simples(publicado), bloqueado:simples(bloqueado)};
     pintarBolinhaGestao(analise.length);
+    const total = document.getElementById("g-obras-total");
+    if(total) total.textContent = (gestaoObrasDados[gestaoObrasTipo]||[]).length;
+    renderGestaoObrasLista();
+    const el = document.getElementById("g-obras");
     if(!el) return;
-    const tempo = d => { const x=d.data()||{}; return Number(x.atualizadoEm)||Number(x.criadoEm)||0; };
-    const ordena = lista => [...lista].sort((a,b)=>tempo(b)-tempo(a));
-    const gratis = ordena(analise.filter(d=>d.data().area==="gratis"));
-    const premium = ordena(analise.filter(d=>d.data().area!=="gratis"));
-    const bt = (id,st,t) => `<button class="btn sec" style="padding:8px 12px" onclick="moderar('${id}','${st}')">${t}</button>`;
-    const linhaObra = (d, acoes) => { const x=d.data(); return `<div class="item" style="flex-wrap:wrap"><div style="flex:1;min-width:0"><h4>${esc(x.titulo)}</h4><p>${esc(x.autora)} · ${x.area==="gratis"?"Grátis":"Premium"}</p></div>
-      <button class="btn sec" style="padding:8px 12px" onclick="revisar('${d.id}',${Number(x.capitulos)||0})">Ler</button>${acoes(d)}</div>`; };
-    const grupo = (titulo, lista, acoes) => `<h3 style="margin:16px 0 8px">${titulo} (${lista.length})</h3>` +
-      (lista.length ? `<div class="lista">${lista.map(d=>linhaObra(d,acoes)).join("")}</div>`
-                    : '<p class="muted">Nenhuma obra aqui.</p>');
-    const secao = (id, titulo, detalhe, bolinha, conteudo) => `
-      <button class="item" style="width:100%;text-align:left" aria-expanded="false" onclick="alternarSecaoGestao('${id}',this)">
-        <div style="flex:1"><h4>${titulo}</h4><p>${detalhe}</p></div>
+    const gratis = gestaoObrasDados.analise.filter(o=>o.area==="gratis").length;
+    const premium = gestaoObrasDados.analise.length - gratis;
+    const botaoSecao = (tipo, detalhe, bolinha) => `
+      <button class="item" style="width:100%;text-align:left" onclick="telaGestaoObras('${tipo}')">
+        <div style="flex:1"><h4>${GESTAO_OBRAS_TITULOS[tipo]}: ${gestaoObrasDados[tipo].length}</h4><p>${detalhe}</p></div>
         ${bolinha ? `<span class="badge" title="Obras aguardando aprovação">${bolinha}</span>` : ""}
         <span class="seta-gestao">›</span>
-      </button>
-      <div id="${id}" hidden>${conteudo}</div>`;
+      </button>`;
     el.innerHTML =
-      secao("g-obras-aprovar", "Obras para aprovar: " + analise.length,
-        "Grátis " + gratis.length + " · Premium " + premium.length, analise.length,
-        grupo("Grátis", gratis, d=>bt(d.id,"publicado","Aprovar")+bt(d.id,"rascunho","Devolver")) +
-        grupo("Premium", premium, d=>bt(d.id,"publicado","Aprovar")+bt(d.id,"rascunho","Devolver"))) +
-      secao("g-obras-bloqueadas", "Obras bloqueadas: " + bloqueado.length,
-        "Tiradas do ar — dá para reler e subir de novo", 0,
-        grupo("Bloqueadas", ordena(bloqueado), d=>bt(d.id,"publicado","Aprovar e subir"))) +
-      secao("g-obras-noar", "Obras no ar: " + publicado.length,
-        "Publicadas no Arcus", 0,
-        grupo("No ar", ordena(publicado), d=>bt(d.id,"bloqueado","Tirar do ar")));
-    abertas.forEach(id=>{ const x=document.getElementById(id); if(x){ x.hidden=false;
-      const b=x.previousElementSibling; if(b) b.setAttribute("aria-expanded","true"); } });
+      botaoSecao("analise", "Grátis " + gratis + " · Premium " + premium, analise.length) +
+      botaoSecao("bloqueado", "Tiradas do ar — dá para reler e subir de novo", 0) +
+      botaoSecao("publicado", "Publicadas no Arcus", 0);
   }catch(e){}
 }
 async function moderar(id,status){
   try{ await obraRef(id).update({status, atualizadoEm:Date.now()}); await carregarObras(); toast("Feito"); listarObras(); }catch(e){ falhou(); }
 }
-async function revisar(id,total){
+async function revisar(id,total,tipo){
   let html = "";
   for(let n=1;n<=total;n++){ const c = (await capRef(id,n).get()).data(); html += `<h2>Capítulo ${n}</h2><p style="white-space:pre-wrap">${esc(c?.texto)}</p>`; }
-  mostrar(`<button class="voltar" onclick="telaGestao()">← Gestão</button>${html}`);
+  const voltar = tipo && GESTAO_OBRAS_TITULOS[tipo]
+    ? `<button class="voltar" onclick="telaGestaoObras('${tipo}')">← ${GESTAO_OBRAS_TITULOS[tipo]}</button>`
+    : `<button class="voltar" onclick="telaGestao()">← Gestão</button>`;
+  mostrar(`${voltar}${html}`);
 }
 async function importarCatalogo(json){
   try{
@@ -7570,6 +7696,7 @@ telaPerfilAutora = async nick => {
       +'<div class="campo"><label>Texto</label>'
       +'<textarea id="pagina-editor" oninput="digitarPagina(this,event)" style="font-family:Georgia,serif;font-size:16px;line-height:1.7;text-align:left;background:linear-gradient(105deg,#efe3c8 0%,#fffdf5 12%,#fffdf5 88%,#f3e8cf 100%);color:#33261a;border-radius:6px 16px 16px 6px;padding:30px 28px;box-shadow:inset 16px 0 26px rgba(120,84,40,.20);height:calc(100dvh - 330px);min-height:340px;width:100%;overflow:hidden;resize:none"></textarea></div>'
       +'<button class="btn" style="width:100%" onclick="salvarCapituloPaginado()">Salvar capítulo</button></div>');
+    cancelarRefluxoPendente();
     const campo=campoEditor();
     const r=parseImgs(paginasEditor[paginaEditorAtual]||"");
     imagensAtual=r.imagens; imagemSel=-1;
@@ -7585,88 +7712,107 @@ telaPerfilAutora = async nick => {
     const campo=campoEditor(); if(!campo) return;
     const ini=campo.selectionStart||0, fim=campo.selectionEnd||ini;
     const organizado=normalizarTexto(texto);
+    const iniGlobal=offsetGlobalEditor(paginaEditorAtual,ini);
     campo.value=campo.value.slice(0,ini)+organizado+campo.value.slice(fim);
-    sincronizar(); refluirPaginas();
-    /* fica na pagina onde colou, nunca pula pra ultima */
-    let acumulado=0, alvo=ini+organizado.length;
-    for(let i=0;i<paginasEditor.length;i++){
-      const len=parseImgs(paginasEditor[i]).limpo.length;
-      if(alvo<=acumulado+len+2){ paginaEditorAtual=i; break; }
-      acumulado+=len+2; paginaEditorAtual=i;
+    ultimoTamanho=campo.value.length;
+    /* refluxo total no lugar: mesmo textarea, cursor no fim do colado */
+    aplicarRefluxoTotal(campo,iniGlobal+organizado.length,iniGlobal+organizado.length);
+    toast("Texto organizado em "+paginasEditor.length+" página(s)");
+  }
+  /* ===== refluxo total do editor (igual Word) =====
+     Apagou: o texto das paginas seguintes recua e preenche o espaco.
+     Escreveu e bateu no limite: empurra pra frente e cria pagina nova.
+     Vale pra todas as paginas, com a mesma regua fixa 360x560 e a
+     imagem reservando espaco (texto contornando, nunca atras).
+     O refluxo roda um instante depois da digitacao parar (ou na hora
+     ao trocar de pagina), no mesmo textarea, sem redesenhar a tela:
+     foco e selecao sao mapeados pela posicao no capitulo inteiro. */
+  let timerRefluxo=null, refluxoPendente=false;
+  function limposPaginasEditor(){
+    return paginasEditor.map(pg=>parseImgs(pg).limpo);
+  }
+  function offsetGlobalEditor(pagina,pos){
+    const limpos=limposPaginasEditor();
+    let acc=0;
+    for(let i=0;i<pagina && i<limpos.length;i++) acc+=limpos[i].length+2;
+    return acc+Math.max(0,pos||0);
+  }
+  function localizarOffsetEditor(offset){
+    const limpos=limposPaginasEditor();
+    let acc=0;
+    for(let i=0;i<limpos.length;i++){
+      if(offset<=acc+limpos[i].length) return {pagina:i,pos:Math.max(0,offset-acc)};
+      acc+=limpos[i].length+2;
     }
-    /* reflow no lugar: mesmo textarea, sem redesenhar a tela */
+    const ultima=Math.max(0,limpos.length-1);
+    return {pagina:ultima,pos:(limpos[ultima]||"").length};
+  }
+  function aplicarRefluxoTotal(campo,iniGlobal,fimGlobal){
+    if(!campo) return;
+    clearTimeout(timerRefluxo); refluxoPendente=false;
+    sincronizar();
+    refluirPaginas();
+    const locIni=localizarOffsetEditor(iniGlobal);
+    const locFim=localizarOffsetEditor(fimGlobal);
+    paginaEditorAtual=locIni.pagina;
     const r=parseImgs(paginasEditor[paginaEditorAtual]||"");
     imagensAtual=r.imagens; imagemSel=-1;
-    campo.value=r.limpo; ultimoTamanho=campo.value.length;
+    if(campo.value!==r.limpo) campo.value=r.limpo;
+    ultimoTamanho=campo.value.length;
     renderImgs(); atualizarContador();
-    campo.focus();
-    const pos=Math.min(campo.value.length,organizado.length);
-    try{ campo.setSelectionRange(pos,pos); }catch(err){}
-    salvarRascunho(); toast("Texto organizado em "+paginasEditor.length+" página(s)");
+    const iniPos=locIni.pagina===paginaEditorAtual ? locIni.pos : 0;
+    const fimPos=locFim.pagina===paginaEditorAtual ? locFim.pos : campo.value.length;
+    try{
+      campo.focus({preventScroll:true});
+      campo.setSelectionRange(Math.min(iniPos,campo.value.length),
+        Math.min(fimPos,campo.value.length));
+    }catch(e){}
+    salvarRascunho();
+  }
+  function agendarRefluxoTotal(campo){
+    refluxoPendente=true;
+    clearTimeout(timerRefluxo);
+    timerRefluxo=setTimeout(()=>{
+      const atual=campoEditor();
+      if(!atual || atual!==campo){ refluxoPendente=false; return; }
+      const ini=offsetGlobalEditor(paginaEditorAtual,campo.selectionStart||0);
+      const fim=offsetGlobalEditor(paginaEditorAtual,campo.selectionEnd||ini);
+      aplicarRefluxoTotal(campo,ini,fim);
+    },220);
+  }
+  function cancelarRefluxoPendente(){
+    clearTimeout(timerRefluxo); refluxoPendente=false;
   }
   digitarPagina=function(campo,evento){
     const salto=campo.value.length-ultimoTamanho;
     const tipo=(evento&&evento.inputType)||(window.event&&window.event.inputType)||"";
     ultimoTamanho=campo.value.length;
-    /* exclusao (letra, traco, selecao): nunca reflui nem redesenha;
-       mesmo textarea, selecao e foco ficam onde estao */
-    if(/^delete/.test(tipo)||salto<0){
-      sincronizar(); salvarRascunho();
-      return;
-    }
-    if(salto>300){ /* colagem sem evento paste (teclado do celular):
-       normalizacao so na colagem, reflow no lugar sem redesenhar */
-      const ini=campo.selectionStart, fim=campo.selectionEnd;
-      campo.value=normalizarTexto(campo.value);
-      sincronizar(); refluirPaginas();
-      const r=parseImgs(paginasEditor[paginaEditorAtual]||"");
-      imagensAtual=r.imagens; imagemSel=-1;
-      campo.value=r.limpo; ultimoTamanho=campo.value.length;
-      renderImgs(); atualizarContador();
-      try{ campo.setSelectionRange(Math.min(ini,campo.value.length),
-        Math.min(fim,campo.value.length)); }catch(e){}
-      salvarRascunho();
-      return;
-    }
     sincronizar();
-    /* encheu digitando: a sobra vai pra proxima pagina atualizando o
-       value no lugar, preservando selecao/foco, sem redesenhar a tela
-       e sem normalizar o texto que ja estava escrito */
-    if(campo.scrollHeight>campo.clientHeight){
-      const ini=campo.selectionStart, fim=campo.selectionEnd;
-      const completo=campo.value;
-      let texto=campo.value;
-      while(campo.scrollHeight>campo.clientHeight&&texto.length>1){
-        const corte=texto.lastIndexOf(" ",texto.length-2);
-        const quebra=texto.lastIndexOf("\n",texto.length-2);
-        const c=Math.max(corte,quebra);
-        if(c<1) break;
-        texto=texto.slice(0,c);
-        campo.value=texto;
-      }
-      const resto=completo.slice(texto.length).replace(/^\s+/,"");
-      sincronizar();
-      if(resto){
-        if(paginaEditorAtual===paginasEditor.length-1) paginasEditor.push(resto);
-        else{
-          const prox=parseImgs(paginasEditor[paginaEditorAtual+1]||"");
-          paginasEditor[paginaEditorAtual+1]=[resto+(prox.limpo?"\n\n"+prox.limpo:"")]
-            .concat(prox.imagens.map(marcaImg)).filter(Boolean).join("\n\n");
-        }
-        atualizarContador();
-      }
-      ultimoTamanho=campo.value.length;
-      try{ campo.setSelectionRange(Math.min(ini,campo.value.length),
-        Math.min(fim,campo.value.length)); }catch(e){}
-      salvarRascunho();
-      return;
+    const apagou=/^delete/.test(tipo)||salto<0;
+    const temPaginaSeguinte=paginaEditorAtual<paginasEditor.length-1 &&
+      paginasEditor.slice(paginaEditorAtual+1).some(pg=>parseImgs(pg).limpo);
+    const estourou=campo.scrollHeight>campo.clientHeight;
+    /* refluxo quando muda a distribuicao entre paginas:
+       - apagou e ha texto depois: recua e preenche
+       - escreveu e estourou a folha: empurra e cria pagina
+       - colagem grande ou pagina com imagem (capacidade menor) */
+    if(salto>300 || estourou || (apagou&&temPaginaSeguinte) ||
+       (imagensAtual.length&&(apagou||salto>0))){
+      agendarRefluxoTotal(campo);
+    }else{
+      cancelarRefluxoPendente();
     }
-    ultimoTamanho=campo.value.length;
     salvarRascunho();
   };
   mudarPaginaNova=function(d){
-    sincronizar();
-    paginaEditorAtual=Math.min(paginasEditor.length-1,Math.max(0,paginaEditorAtual+d));
+    const campo=campoEditor();
+    const paginaOrigem=paginaEditorAtual;
+    if(campo && refluxoPendente){
+      const ini=offsetGlobalEditor(paginaEditorAtual,campo.selectionStart||0);
+      const fim=offsetGlobalEditor(paginaEditorAtual,campo.selectionEnd||ini);
+      aplicarRefluxoTotal(campo,ini,fim);
+    }else sincronizar();
+    paginaEditorAtual=Math.min(paginasEditor.length-1,Math.max(0,paginaOrigem+d));
     desenharEditorPaginado();
   };
   formatarPagina=function(tipo){
@@ -7675,7 +7821,10 @@ telaPerfilAutora = async nick => {
     const trecho=campo.value.substring(i,f)||"texto";
     const marca=tipo==="negrito"?"**":tipo==="italico"?"*":"__";
     campo.value=campo.value.substring(0,i)+marca+trecho+marca+campo.value.substring(f);
-    sincronizar(); campo.focus(); salvarRascunho();
+    ultimoTamanho=campo.value.length;
+    sincronizar(); campo.focus();
+    if(campo.scrollHeight>campo.clientHeight) agendarRefluxoTotal(campo);
+    salvarRascunho();
   };
   inserirImagemPagina=function(input){
     const arq=input.files&&input.files[0]; if(!arq) return;
@@ -7705,6 +7854,7 @@ telaPerfilAutora = async nick => {
   window.apagarPaginaAtualArcus=function(){
     const m=document.getElementById("menu-capitulo"); if(m) m.style.display="none";
     if(!confirm("Apagar a página "+(paginaEditorAtual+1)+" deste capítulo?")) return;
+    cancelarRefluxoPendente();
     sincronizar();
     if(paginasEditor.length<=1){ paginasEditor=[""]; paginaEditorAtual=0; }
     else{
@@ -7749,6 +7899,7 @@ telaPerfilAutora = async nick => {
     toast("Capítulo apagado");
   };
   salvarCapituloPaginado=async function(){
+    cancelarRefluxoPendente();
     const id=obraEditorAtual,n=capituloEditorAtual;
     const o=OBRAS.find(x=>x.id===id);
     const texto=textoCapitulo();
