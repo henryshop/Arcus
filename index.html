@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#17102b">
-<script>window.ARCUS_VERSAO = "2026-12-15 22:50";</script>
+<script>window.ARCUS_VERSAO = "2026-12-15 22:55";</script>
 <script>
 /* ===== boot seguro: independe do app; nunca fica em carregando/preto ===== */
 (function(){
@@ -7878,7 +7878,7 @@ telaPerfilAutora = async nick => {
     "#pagina-editor{width:360px !important;height:560px !important;min-height:560px !important;max-height:560px !important;font-size:15px !important;line-height:1.65 !important;padding:30px 28px !important;text-align:justify !important;margin-left:0;flex:none}",
     "#caixa-pagina-editor{position:relative;width:100%;overflow:hidden}",
     "#overlay-imagens-editor{width:360px !important;height:560px !important;inset:auto !important}",
-    ".pagina-livro p{line-height:1.65}",
+    ".pagina-livro p{font-size:15px;line-height:1.65}",
     /* tela cheia de verdade: so a pagina, cobrindo a tela */
     "#leitor-tela.cheia{position:fixed !important;inset:0 !important;width:100vw !important;height:100dvh !important;z-index:95 !important;padding:0 !important;margin:0 !important;overflow:hidden !important;background:linear-gradient(105deg,#efe3c8 0%,#fffdf5 12%,#fffdf5 88%,#f3e8cf 100%) !important;min-height:100dvh}",
     "#leitor-tela.cheia .arcus-folha-caixa{width:100vw !important;height:100dvh !important;margin:0 !important}",
@@ -7973,7 +7973,7 @@ telaPerfilAutora = async nick => {
     var escala=dispW/PAGINA_W;
     if(dispH>0) escala=Math.min(escala,dispH/PAGINA_H);
     escala=Math.max(0.5,Math.min(1.25,escala));
-    caixa.style.height=(PAGINA_H*escala)+"px";
+    caixa.style.height=(PAGINA_H*escala+2)+"px";
     folha.style.position="absolute";
     folha.style.left="50%";
     folha.style.top="0";
@@ -8028,7 +8028,13 @@ telaPerfilAutora = async nick => {
       document.body.appendChild(medidor);
     }
     medidor.style.width=larguraFolha()+"px";
-    medidor.style.height=alturaPagina()+"px";
+    /* altura minima: scrollHeight mede o conteudo de verdade.
+       Com altura=560 o scrollHeight nunca baixava de 560, o limite
+       da leitura (546/492) sempre estourava e a paginacao caia no
+       fallback de 850 caracteres/pagina: texto demais pra folha
+       minimizada, cortando a ultima linha (a tela cheia, alta,
+       mostrava o excesso). */
+    medidor.style.height="1px";
     medidor.value=paragrafos.filter(Boolean).join("\n\n");
     return medidor.scrollHeight;
   }
@@ -8195,14 +8201,14 @@ telaPerfilAutora = async nick => {
         for(var c=1;c<=totalCaps;c++) caps.push(paginasDoCapitulo(l,c).length);
         l.paginasCaps=caps;
         l.paginas=caps.reduce(function(a,b){return a+b;},0);
-        try{ localStorage.setItem("arcus_paginas_caps_"+l.id,JSON.stringify(caps)); }catch(e){}
+        try{ localStorage.setItem("arcus_paginas_caps_v2_"+l.id,JSON.stringify(caps)); }catch(e){}
         return l.paginas;
       }
-      if(Array.isArray(l.paginasCaps)&&l.paginasCaps.length){
+      if(!l.nuvem&&Array.isArray(l.paginasCaps)&&l.paginasCaps.length){
         l.paginas=l.paginasCaps.reduce(function(a,b){return a+(Number(b)||0);},0);
         return l.paginas;
       }
-      var cache=JSON.parse(localStorage.getItem("arcus_paginas_caps_"+l.id)||"null");
+      var cache=JSON.parse(localStorage.getItem("arcus_paginas_caps_v2_"+l.id)||"null");
       if(Array.isArray(cache)&&cache.length){
         l.paginasCaps=cache;
         l.paginas=cache.reduce(function(a,b){return a+(Number(b)||0);},0);
