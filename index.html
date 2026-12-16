@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#17102b">
-<script>window.ARCUS_VERSAO = "2026-12-15 22:55";</script>
+<script>window.ARCUS_VERSAO = "2026-12-15 23:10";</script>
 <script>
 /* ===== boot seguro: independe do app; nunca fica em carregando/preto ===== */
 (function(){
@@ -7882,11 +7882,14 @@ telaPerfilAutora = async nick => {
     /* tela cheia de verdade: so a pagina, cobrindo a tela */
     "#leitor-tela.cheia{position:fixed !important;inset:0 !important;width:100vw !important;height:100dvh !important;z-index:95 !important;padding:0 !important;margin:0 !important;overflow:hidden !important;background:linear-gradient(105deg,#efe3c8 0%,#fffdf5 12%,#fffdf5 88%,#f3e8cf 100%) !important;min-height:100dvh}",
     "#leitor-tela.cheia .arcus-folha-caixa{width:100vw !important;height:100dvh !important;margin:0 !important}",
-    /* papel 100vw x 100dvh ate as bordas, SEM transform scale; a coluna
-       de texto continua na medida fixa (304px = 360 - paddings),
-       centralizada, mesma paginacao. Respiro no topo pra setinha. */
-    "#leitor-tela.cheia .pagina-livro{width:100vw !important;height:100dvh !important;min-height:100dvh !important;max-height:100dvh !important;border-radius:0 !important;transform:none !important;position:relative !important;left:auto !important;top:auto !important;padding:calc(64px + env(safe-area-inset-top)) max(28px,calc((100vw - 304px)/2)) 44px !important;box-shadow:none !important}",
-    "#leitor-tela.cheia .linha,#leitor-tela.cheia .controles-pagina,#leitor-tela.cheia .card,#leitor-tela.cheia .btn-proximo-capitulo{display:none !important}",
+    /* TELA CHEIA EXPANDIDA: a pagina ocupa a tela toda ponta a ponta,
+       sem botao/espaco fora dela (so setinha discreta + numero da
+       pagina). O texto escala proporcional (expandirFolhaCheia) pra
+       preencher a altura sem vao branco embaixo. MESMO texto e MESMA
+       paginacao do minimizado: so a apresentacao muda. Coluna usa a
+       largura toda (teto 560px em tela larga pra linha nao esticar). */
+    "#leitor-tela.cheia .pagina-livro{width:100vw !important;height:100dvh !important;min-height:100dvh !important;max-height:100dvh !important;border-radius:0 !important;transform:none !important;position:relative !important;left:auto !important;top:auto !important;padding:calc(56px + env(safe-area-inset-top)) max(24px,calc((100vw - 560px)/2)) 28px !important;box-shadow:none !important}",
+    "#leitor-tela.cheia .linha,#leitor-tela.cheia .controles-pagina,#leitor-tela.cheia .card,#leitor-tela.cheia .btn-proximo-capitulo,#leitor-tela.cheia .paywall{display:none !important}",
     "#leitor-tela.cheia .btn-minimizar{position:fixed;top:calc(8px + env(safe-area-inset-top));left:10px;z-index:96;display:flex !important;align-items:center;justify-content:center;width:38px;height:38px;margin:0;padding:0;border-radius:50%;background:rgba(36,21,71,.55);color:#fff;border:1px solid rgba(255,255,255,.35);font-size:20px;font-weight:800;backdrop-filter:blur(4px)}",
     /* barra de baixo: so nas abas principais, nunca com teclado */
     "body.arcus-sem-nav #nav{display:none !important}",
@@ -7981,6 +7984,70 @@ telaPerfilAutora = async nick => {
     folha.style.transform="translateX(-50%) scale("+escala+")";
     return escala;
   }
+  /* tela cheia: pagina ponta a ponta e texto escalado proporcional
+     pra preencher a altura da tela, sem vao branco. Busca binaria no
+     tamanho da fonte (12 a 24px) medindo onde o conteudo termina:
+     maior fonte que ainda cabe inteira. Pagina com pouco texto
+     (ultima do capitulo) nao infla: teto menor. O texto da pagina e
+     a paginacao sao os mesmos do minimizado. */
+  function expandirFolhaCheia(folha){
+    folha.style.transform=""; folha.style.position="";
+    folha.style.left=""; folha.style.top="";
+    var caixa=folha.parentNode;
+    if(caixa&&caixa.classList&&caixa.classList.contains("arcus-folha-caixa"))
+      caixa.style.height="";
+    var ps=folha.querySelectorAll("p");
+    if(!ps.length||!folha.clientHeight) return;
+    var titulo=folha.querySelector("h4");
+    var arte=folha.querySelector(".arte-cena");
+    function aplicar(fonte,alturaLinha){
+      for(var i=0;i<ps.length;i++){
+        ps[i].style.fontSize=fonte+"px";
+        ps[i].style.lineHeight=String(alturaLinha);
+        ps[i].style.marginBottom=(fonte*16/15)+"px";
+      }
+      if(titulo){
+        titulo.style.fontSize=(22*fonte/15)+"px";
+        titulo.style.marginBottom=(16*fonte/15)+"px";
+      }
+      if(arte) arte.style.width=Math.min(220,150*fonte/15)+"px";
+    }
+    function fimConteudo(){
+      var fim=0;
+      for(var i=0;i<folha.children.length;i++){
+        var el=folha.children[i];
+        if(el.classList&&el.classList.contains("num")) continue;
+        var b=(el.offsetTop||0)+(el.offsetHeight||0);
+        if(b>fim) fim=b;
+      }
+      return fim;
+    }
+    var alvo=folha.clientHeight-28;
+    aplicar(15,1.65);
+    var fimBase=fimConteudo();
+    var caracteres=0;
+    for(var c=0;c<ps.length;c++) caracteres+=(ps[c].textContent||"").length;
+    var teto=caracteres<250?18:Math.max(24,Math.min(32,folha.clientWidth/28));
+    var lo=12,hi=teto,melhor=15;
+    if(fimBase>alvo){ lo=12; hi=15; melhor=12; }
+    for(var it=0;it<14;it++){
+      var meio=(lo+hi)/2;
+      aplicar(meio,1.65);
+      if(fimConteudo()<=alvo){ melhor=meio; lo=meio; }
+      else hi=meio;
+    }
+    aplicar(melhor,1.65);
+    /* respiro fino: se ainda sobra vao numa pagina cheia, abre um
+       pouco a altura da linha ate encostar no fim, sem estourar */
+    if(caracteres>=250){
+      var lh=1.65;
+      while(lh<1.9&&alvo-fimConteudo()>20){
+        lh=Math.min(1.9,lh+0.05);
+        aplicar(melhor,lh);
+        if(fimConteudo()>alvo){ aplicar(melhor,lh-0.05); break; }
+      }
+    }
+  }
   function ajustarFolhasFixas(){
     try{
       var editor=document.getElementById("pagina-editor");
@@ -8003,13 +8070,7 @@ telaPerfilAutora = async nick => {
       if(folha){
         var cheia=tela.classList.contains("cheia");
         if(cheia){
-          /* tela cheia: papel ate as bordas, sem scale nenhum */
-          folha.style.transform=""; folha.style.position="";
-          folha.style.left=""; folha.style.top="";
-          var caixaCheia=folha.parentNode;
-          if(caixaCheia&&caixaCheia.classList
-             &&caixaCheia.classList.contains("arcus-folha-caixa"))
-            caixaCheia.style.height="";
+          expandirFolhaCheia(folha);
         }else{
           ajustarFolhaFixa(folha,0);
         }
