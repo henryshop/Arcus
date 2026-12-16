@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#17102b">
-<script>window.ARCUS_VERSAO = "2026-12-15 23:10";</script>
+<script>window.ARCUS_VERSAO = "2026-12-16 19:25";</script>
 <script>
 /* ===== boot seguro: independe do app; nunca fica em carregando/preto ===== */
 (function(){
@@ -121,6 +121,8 @@ h2:first-child{margin-top:2px}
 .item p{margin:0;color:var(--muted);font-size:13px;line-height:1.4}
 .tag{display:inline-block;padding:3px 9px;border-radius:999px;background:var(--card2);color:#c4b5fd;font-size:11px;font-weight:800;margin-top:6px}
 body.claro .tag{color:#6d28d9}
+.seta-gestao{font-size:22px;color:var(--muted);transition:transform .18s;flex:none}
+button[aria-expanded="true"] .seta-gestao{transform:rotate(90deg)}
 .nav{position:fixed;left:0;right:0;bottom:0;background:var(--bg2);border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(5,1fr);padding:6px 6px calc(6px + env(safe-area-inset-bottom));z-index:30}
 .nav button{color:var(--muted);font-size:13px;font-weight:800;padding:12px 0;border-radius:12px}
 .nav button.ativo{color:var(--text);background:var(--card2)}
@@ -529,7 +531,7 @@ async function buscarEmAlta(){
     await Promise.all(LIVROS.map(async l=>{
       let views=0, likes=0, nota=0;
       try{ const v=await db.collection("visualizacoes").doc(String(l.id)).get(); views=Number((v.data()||{}).total)||0; }catch(e){}
-      try{ const votos=(await db.collection("social").doc(String(l.id)).collection("votos").get()).docs.map(d=>d.data());
+      try{ const votos=(await lerVotosSnap(l.id)).docs.map(d=>d.data());
         likes=votos.filter(x=>x.curtiu).length;
         const notas=votos.filter(x=>x.nota); nota=notas.length?notas.reduce((a,x)=>a+x.nota,0)/notas.length:0;
         l.likes=likes; if(nota) l.nota=Math.round(nota*10)/10;
@@ -1645,6 +1647,7 @@ async function telaPerfil(){
     <h2>Administração</h2>
     <button class="item" style="width:100%;text-align:left" onclick="telaGestao()">
       <div style="flex:1"><h4>Gestão do Arcus</h4><p>Assinantes, usuários, denúncias e códigos Premium</p></div>
+      <span class="badge" id="badge-gestao-obras" hidden title="Obras aguardando aprovação"></span>
       <span style="font-size:20px;color:var(--muted)">›</span>
     </button>` : ""}
     <h2>Suporte</h2>
@@ -1656,6 +1659,7 @@ async function telaPerfil(){
     <button class="btn sec" style="width:100%;margin-top:22px;color:#fca5a5" onclick="sairConta()">Sair da conta</button>
     <p class="aviso">Conta, perfil, estante, progresso e rascunhos ficam salvos na nuvem.</p>
   `);
+  if(ehAdmin && window.atualizarBolinhaGestao) atualizarBolinhaGestao();
 }
 async function ativarPremium(){
   const codigo = document.getElementById("codigo-ativacao").value.trim().toUpperCase();
@@ -1698,11 +1702,16 @@ async function carregarDenuncias(){
     if(el) el.innerHTML = q.docs.map(d=>{ const x=d.data(); return `<div class="item"><div style="flex:1;overflow-wrap:anywhere"><h4>${esc(x.livro)}</h4><p>${esc(x.motivo)} · ${esc(x.email)}<br>${esc(x.texto)}</p></div></div>`; }).join("") || '<p class="muted">Nenhuma denúncia.</p>';
   }catch(e){}
 }
+function alternarSecaoGestao(id, botao){
+  const el = document.getElementById(id); if(!el) return;
+  el.hidden = !el.hidden;
+  if(botao) botao.setAttribute("aria-expanded", String(!el.hidden));
+}
 async function carregarGestao(){
   carregarDenuncias(); if(window.carregarPagamentos) carregarPagamentos();
   try{
     const [cs, us, ps] = await Promise.all([db.collection("codigos").get(), db.collection("usuarios").get(),
-      db.collection("perfis").get().catch(()=>({forEach:()=>{}}))]);
+      lerPerfisSnap().catch(()=>({forEach:()=>{}}))]);
     const contas = {}; us.forEach(d=>contas[d.id]=d.data());
     const perfilPorUid = {};
     ps.forEach(d=>{ const p=d.data()||{}; if(p.uid && p.atual!==false) perfilPorUid[p.uid]=p; });
@@ -1716,7 +1725,11 @@ async function carregarGestao(){
       if(c.usadoEm){ const resta = Math.ceil((c.usadoEm.toMillis()+c.dias*86400000-Date.now())/86400000); st = resta>0 ? "Ativo · faltam "+resta+" dias" : "Vencido"; }
       return linha(esc(c.nome || "Código avulso"), d.id + (c.contato ? " · "+esc(c.contato) : "") + (quem ? "<br>Usado por "+esc(quem.email) : ""), st, botao("excluirCodigo('"+d.id+"')","Excluir"));
     }).join("") || '<p class="muted">Nenhum código ainda.</p>';
-    con.innerHTML = us.docs.map(d=>{
+    const tempoConta = d => { const v = (d.data()||{}).criadoEm || (perfilPorUid[d.id]||{}).criadoEm;
+      return v && v.seconds ? v.seconds*1000 : (Number(v) || 0); };
+    const totalContas = document.getElementById("g-contas-total");
+    if(totalContas) totalContas.textContent = us.docs.length;
+    con.innerHTML = [...us.docs].sort((a,b)=>tempoConta(b)-tempoConta(a)).map(d=>{
       const c = d.data(), pf = perfilPorUid[d.id] || {};
       const souEu = usuarioAtual && d.id===usuarioAtual.uid;
       /* documento de admin nascia sem nome/email (login admin nao cria
@@ -1746,8 +1759,11 @@ function telaGestao(){
     <div class="lista" id="g-codigos"><div class="girando" style="margin:10px auto"></div></div>
     <h2>Denúncias recebidas</h2>
     <div class="lista" id="g-denuncias"></div>
-    <h2>Contas cadastradas</h2>
-    <div class="lista" id="g-contas"></div>
+    <button class="item" style="width:100%;text-align:left;margin-top:22px" aria-expanded="false" onclick="alternarSecaoGestao('g-contas-wrap',this)">
+      <div style="flex:1"><h4>Contas cadastradas: <span id="g-contas-total">…</span></h4><p>Da mais recente para a mais antiga</p></div>
+      <span class="seta-gestao">›</span>
+    </button>
+    <div id="g-contas-wrap" hidden><div class="lista" id="g-contas" style="margin-top:12px"></div></div>
     <h2>Pagamentos do mês</h2>
     <p class="muted" style="font-size:13.5px;line-height:1.55">O Arcus calcula sozinho: 60% das assinaturas são das autoras, divididos pelas páginas lidas de cada uma no mês (dia 1 ao último dia); 40% ficam com a plataforma. O pagamento é feito dia 5 do mês seguinte, com baixa e comprovante. Só você e a Nicoly veem este ranking.</p>
     <div class="lista" id="g-pagamentos"><div class="girando" style="margin:10px auto"></div></div>
@@ -1759,6 +1775,10 @@ function telaGestao(){
         <input id="novo-usuario-dias" type="number" value="30" min="1" max="365">
         <p class="muted" style="font-size:12.5px;margin:6px 0 0">Padrão 30 dias. Edite à vontade — para um teste, por exemplo, coloque 7.</p>
       </div>
+      <div class="campo"><label>Valor pago (R$)</label>
+        <input id="novo-usuario-valor" type="number" value="10" min="0" step="0.01">
+        <p class="muted" style="font-size:12.5px;margin:6px 0 0">É esse valor que entra no bolo das autoras. Cortesia ou teste: coloque 0.</p>
+      </div>
       <button class="btn" style="width:100%" onclick="criarUsuarioPremium()">Criar usuário e gerar mensagem</button>
       <div id="mensagem-pronta"></div>
     </div>
@@ -1766,6 +1786,9 @@ function telaGestao(){
     <h2>Código Premium avulso</h2>
     <div class="card">
       <p class="muted" style="margin:0 0 12px;line-height:1.55;font-size:14px">Só o código, sem cadastrar a pessoa.</p>
+      <div class="campo"><label>Validade (dias)</label><input id="codigo-avulso-dias" type="number" value="30" min="1" max="365"></div>
+      <div class="campo"><label>Valor pago (R$)</label><input id="codigo-avulso-valor" type="number" value="10" min="0" step="0.01">
+      <p class="muted" style="font-size:12.5px;margin:6px 0 0">Cortesia ou teste: coloque 0 para não entrar no bolo das autoras.</p></div>
       <div id="codigo-gerado"></div>
       <button class="btn sec" style="width:100%" onclick="gerarCodigoPremium()">Gerar código Premium</button>
     </div>
@@ -1782,7 +1805,8 @@ async function criarUsuarioPremium(){
   const dias = document.getElementById("novo-usuario-dias").value || 30;
   if(!nome){ toast("Coloca o nome da pessoa primeiro"); return; }
   const validade = Math.min(365, Math.max(1, parseInt(dias)||30));
-  const codigo = await salvarCodigo(validade, nome, contato); if(!codigo) return;
+  const valor = Math.max(0, parseFloat(String(document.getElementById("novo-usuario-valor").value).replace(",","."))||0);
+  const codigo = await salvarCodigo(validade, nome, contato, valor); if(!codigo) return;
   const hoje = new Date();
   const vencimento = new Date(hoje.getTime() + Number(dias)*24*60*60*1000);
   const fmt = d => d.toLocaleDateString("pt-BR");
@@ -1801,19 +1825,21 @@ function copiarMensagem(){
   if(navigator.clipboard) navigator.clipboard.writeText(campo.value);
   toast("Mensagem copiada");
 }
-async function salvarCodigo(dias, nome, contato){
+async function salvarCodigo(dias, nome, contato, valor){
   const letras = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
   const codigo = "ARCUS-" + Array.from(crypto.getRandomValues(new Uint8Array(8)), n=>letras[n%letras.length]).join("");
   try{
-    await db.collection("codigos").doc(codigo).set({dias, nome, contato, usadoPor:null, usadoEm:null,
+    await db.collection("codigos").doc(codigo).set({dias, nome, contato, valor:Math.max(0,Number(valor)||0), usadoPor:null, usadoEm:null,
       criadoEm:firebase.firestore.FieldValue.serverTimestamp()});
     return codigo;
   }catch(e){ toast("Não salvou. Entre com a conta de admin e confira as regras"); return null; }
 }
 async function gerarCodigoPremium(){
-  const codigo = await salvarCodigo(30, "", ""); if(!codigo) return;
+  const dias = Math.min(365, Math.max(1, parseInt(document.getElementById("codigo-avulso-dias").value)||30));
+  const valor = Math.max(0, parseFloat(String(document.getElementById("codigo-avulso-valor").value).replace(",","."))||0);
+  const codigo = await salvarCodigo(dias, "", "", valor); if(!codigo) return;
   document.getElementById("codigo-gerado").innerHTML =
-    '<div class="card" style="text-align:center;margin-bottom:12px"><b style="font-size:20px">' + codigo + '</b><p class="muted" style="margin:4px 0 0;font-size:13px">Válido por 30 dias a partir da ativação</p></div>';
+    '<div class="card" style="text-align:center;margin-bottom:12px"><b style="font-size:20px">' + codigo + '</b><p class="muted" style="margin:4px 0 0;font-size:13px">Válido por '+dias+' dias a partir da ativação</p></div>';
   toast("Código gerado");
   carregarGestao();
 }
@@ -2119,17 +2145,52 @@ async function importarTexto(texto){
 
 /* comentários, curtidas e notas */
 const social = id => db.collection("social").doc(String(id));
+/* fonte unica de leitura: comentarios, votos e perfis sao lidos uma
+   vez e compartilhados entre as camadas que abrem a mesma tela
+   (antes cada camada buscava de novo no Firestore). Cache curto +
+   promessa em voo; escrita invalida na hora, entao numero nasce
+   completo junto e nunca fica velho depois de comentar/curtir. */
+const _fonteUnica={emVoo:{},cache:{}};
+function lerFonteUnica(chave,buscar,ttl){
+  const c=_fonteUnica.cache[chave];
+  if(c&&Date.now()-c.em<ttl) return Promise.resolve(c.valor);
+  if(_fonteUnica.emVoo[chave]) return _fonteUnica.emVoo[chave];
+  const promessa=Promise.resolve().then(buscar).then(valor=>{
+    _fonteUnica.cache[chave]={em:Date.now(),valor};
+    delete _fonteUnica.emVoo[chave];
+    return valor;
+  },erro=>{ delete _fonteUnica.emVoo[chave]; throw erro; });
+  _fonteUnica.emVoo[chave]=promessa;
+  return promessa;
+}
+function invalidarFonteUnica(prefixo){
+  Object.keys(_fonteUnica.cache).forEach(k=>{
+    if(k.indexOf(prefixo)===0) delete _fonteUnica.cache[k]; });
+}
+function lerComentariosSnap(id){
+  return lerFonteUnica("comentarios:"+id,
+    ()=>social(id).collection("comentarios").get(),8000);
+}
+function lerVotosSnap(id){
+  return lerFonteUnica("votos:"+id,
+    ()=>social(id).collection("votos").get(),8000);
+}
+function lerPerfisSnap(){
+  return lerFonteUnica("perfis",
+    ()=>db.collection("perfis").get(),30000);
+}
+
 let livroAberto = null;
 const livroBase = telaLivro;
 async function carregarComentariosLivro(id){
   const el=document.getElementById("comentarios-reais"); if(!el) return;
-  try{ const lista=(await social(id).collection("comentarios").get()).docs.map(d=>d.data()).sort((a,b)=>b.quando-a.quando);
+  try{ const lista=(await lerComentariosSnap(id)).docs.map(d=>d.data()).sort((a,b)=>b.quando-a.quando);
     el.innerHTML=lista.map(c=>'<div class="comentario"><span style="cursor:pointer" onclick="telaPerfilAutora(\''+esc(c.nome)+'\')">'+avatarDe(c.foto,38,c.nome)+'</span><div><b style="cursor:pointer" onclick="telaPerfilAutora(\''+esc(c.nome)+'\')">@'+esc(c.nome)+'</b><p>'+esc(c.texto)+'</p></div></div>').join("");
   }catch(e){}
 }
 async function comentarNoLivro(campo){
   const texto=campo.value.trim(); if(!texto) return;
-  try{ await social(livroAberto).collection("comentarios").add({uid:usuarioAtual.uid, nome:meuUsuario, foto:minhaFoto||"", texto, quando:Date.now()}); }
+  try{ await social(livroAberto).collection("comentarios").add({uid:usuarioAtual.uid, nome:meuUsuario, foto:minhaFoto||"", texto, quando:Date.now()}); invalidarFonteUnica("comentarios:"+livroAberto); }
   catch(e){ falhou(); return; }
   campo.value=""; toast("Comentário publicado"); carregarComentariosLivro(livroAberto);
 }
@@ -2147,7 +2208,7 @@ telaLivro = async id => {
 async function votar(dados){
   try{ const atual = JSON.parse(localStorage.getItem("arcus_voto_"+livroAberto)||"{}");
     localStorage.setItem("arcus_voto_"+livroAberto, JSON.stringify({...atual, ...dados})); }catch(e){}
-  try{ await social(livroAberto).collection("votos").doc(usuarioAtual.uid).set(dados,{merge:true}); }catch(e){ falhou(); }
+  try{ await social(livroAberto).collection("votos").doc(usuarioAtual.uid).set(dados,{merge:true}); invalidarFonteUnica("votos:"+livroAberto); }catch(e){ falhou(); }
 }
 const curtirBase = curtirLivro, avaliarBase = avaliar;
 curtirLivro = b => { curtirBase(b); votar({curtiu:b.classList.contains("curtido")}); };
@@ -2155,7 +2216,7 @@ avaliar = n => { avaliarBase(n); votar({nota:n}); };
 telaComentarios = async id => {
   const l = LIVROS.find(x=>x.id===id); livroAberto = id;
   let lista = [];
-  try{ lista = (await social(id).collection("comentarios").get()).docs.map(d=>d.data()).sort((a,b)=>b.quando-a.quando); }catch(e){ toast("Não consegui carregar os comentários"); }
+  try{ lista = (await lerComentariosSnap(id)).docs.map(d=>d.data()).sort((a,b)=>b.quando-a.quando); }catch(e){ toast("Não consegui carregar os comentários"); }
   mostrar(`<button class="voltar" onclick="telaLivro(${id})">← Voltar ao livro</button>
     <h2 style="margin-top:0">Comentários</h2><p class="muted">${l.titulo}</p>
     ${lista.map(c=>`<div class="comentario"><span style="cursor:pointer" onclick="telaPerfilAutora('${esc(c.nome)}')">${avatarDe(c.foto,38,c.nome)}</span><div><b style="cursor:pointer" onclick="telaPerfilAutora('${esc(c.nome)}')">@${esc(c.nome)}</b><p>${esc(c.texto)}</p></div></div>`).join("") || '<p class="muted">Seja a primeira a comentar.</p>'}
@@ -2165,7 +2226,7 @@ telaComentarios = async id => {
 comentar = async () => {
   const texto = document.getElementById("novo-comentario").value.trim();
   if(!texto){ toast("Escreve alguma coisa primeiro"); return; }
-  try{ await social(livroAberto).collection("comentarios").add({uid:usuarioAtual.uid, nome:meuUsuario, foto:minhaFoto||"", texto, quando:Date.now()}); }catch(e){ falhou(); return; }
+  try{ await social(livroAberto).collection("comentarios").add({uid:usuarioAtual.uid, nome:meuUsuario, foto:minhaFoto||"", texto, quando:Date.now()}); invalidarFonteUnica("comentarios:"+livroAberto); }catch(e){ falhou(); return; }
   await telaComentarios(livroAberto); toast("Comentário publicado");
 };
 </script>
@@ -2227,22 +2288,49 @@ function verComprovante(id){
   fundo.onclick=()=>fundo.remove();
   document.body.appendChild(fundo);
 }
-async function dadosMesPagamento(mes){
-  const [leit,cods,us,pags] = await Promise.all([
+/* contas so das autoras que aparecem (nunca a colecao usuarios
+   inteira); cache compartilhado entre mes atual, anterior e
+   historico, entao a mesma autora e lida uma vez por abertura */
+async function contasDasAutoras(ids,cache){
+  const contas={};
+  await Promise.all([...new Set(ids.filter(Boolean))].map(async id=>{
+    if(!cache[id]) cache[id]=db.collection("usuarios").doc(id).get()
+      .then(d=>d.data()||{}).catch(()=>({}));
+    contas[id]=await cache[id];
+  }));
+  return contas;
+}
+async function dadosMesPagamento(mes,base){
+  base=base||{};
+  const [leit,cods,pags] = await Promise.all([
     db.collection("leituras").where("mes","==",mes).get(),
-    db.collection("codigos").get(),
-    db.collection("usuarios").get(),
+    base.codigos||db.collection("codigos").get(),
     db.collection("pagamentos").where("mes","==",mes).get()]);
-  const contas={}; us.forEach(d=>contas[d.id]=d.data());
-  const agora=Date.now(); let assinantes=0;
-  cods.forEach(d=>{ const c=d.data(); if(c.usadoEm && c.usadoEm.toMillis()+c.dias*86400000>agora) assinantes++; });
-  const bolo = assinantes*10*REPASSE_AUTORAS;
-  const plataforma = assinantes*10*(1-REPASSE_AUTORAS);
+  /* bolo do mes pedido (nao dos assinantes de agora): cada codigo
+     entra com o valor pago, proporcional aos dias dele dentro do mes;
+     cortesia/teste tem valor 0 e nao entra; codigo antigo sem valor
+     presume R$ 10 por 30 dias, proporcional a validade dele */
+  const [anoMes,mesMes]=String(mes).split("-").map(Number);
+  const inicioMes=new Date(anoMes,mesMes-1,1).getTime();
+  const fimMes=new Date(anoMes,mesMes,1).getTime();
+  let assinantes=0, receita=0;
+  cods.forEach(d=>{ const c=d.data(); if(!c.usadoEm) return;
+    const dias=Math.max(1,Number(c.dias)||30);
+    const ini=c.usadoEm.toMillis(), fim=ini+dias*86400000;
+    const dentro=Math.min(fim,fimMes)-Math.max(ini,inicioMes);
+    if(dentro<=0) return;
+    const valor=(c.valor===undefined||c.valor===null)?10*dias/30:Math.max(0,Number(c.valor)||0);
+    if(valor>0) assinantes++;
+    receita+=valor*(dentro/86400000)/dias; });
+  const bolo = receita*REPASSE_AUTORAS;
+  const plataforma = receita*(1-REPASSE_AUTORAS);
   const porAutora = {};
   leit.docs.map(d=>d.data()).filter(x=>x.paginas>0).forEach(x=>{
     const a = porAutora[x.autorUid] || (porAutora[x.autorUid]={autorUid:x.autorUid,autora:x.autora||"",mes,paginas:0});
     a.paginas += x.paginas; if(x.autora) a.autora = x.autora; });
   const linhas = Object.values(porAutora).sort((a,b)=>b.paginas-a.paginas);
+  const contas = await contasDasAutoras(linhas.map(x=>x.autorUid),
+    base.cacheContas||{});
   const totalPag = linhas.reduce((s,x)=>s+x.paginas,0);
   const gerados={}; pags.forEach(d=>gerados[d.id]=d.data());
   return {mes,bolo,plataforma,assinantes,totalPag,linhas,contas,gerados};
@@ -2263,14 +2351,19 @@ async function carregarPagamentos(){
   const el = document.getElementById("g-pagamentos"); if(!el || !db) return;
   try{
     const mes = mesAtual(), anterior = mesAnteriorDe(mes);
+    /* codigos lidos uma vez e compartilhados entre os dois meses;
+       historico limitado aos pagamentos mais recentes */
+    const base={codigos:db.collection("codigos").get(),cacheContas:{}};
     const [atual,passado,todos] = await Promise.all([
-      dadosMesPagamento(mes), dadosMesPagamento(anterior),
-      db.collection("pagamentos").get()]);
+      dadosMesPagamento(mes,base), dadosMesPagamento(anterior,base),
+      db.collection("pagamentos").orderBy("mes","desc").limit(120).get()]);
     window._pagMeses = {}; window._pagMeses[mes]=atual; window._pagMeses[anterior]=passado;
     window._pagMes = atual;
     const lista = todos.docs.map(d=>({id:d.id,...d.data()}))
       .sort((a,b)=>String(b.mes).localeCompare(String(a.mes)) || Number(a.pago)-Number(b.pago));
-    const contas = atual.contas;
+    const contas = Object.assign({},passado.contas,atual.contas,
+      await contasDasAutoras(
+        lista.map(x=>x.autorUid),base.cacheContas));
     const geradosHtml = lista.length ? '<h3 style="margin:18px 0 6px">Pagamentos gerados e histórico</h3>'
       + lista.map(x=>{ const conta=contas[x.autorUid]||{};
         if(x.comprovante) window._comprovantes[x.id]=x.comprovante;
@@ -2738,7 +2831,7 @@ async function publicarPerfilPublico(){
   if(!db || !usuarioAtual || !meuUsuario) return;
   try{ const dados = {nome:meuNome||"", usuario:meuUsuario, uid:usuarioAtual.uid};
     if(minhaFoto) dados.foto = minhaFoto;
-    await db.collection("perfis").doc(meuUsuario).set(dados,{merge:true}); }catch(e){}
+    await db.collection("perfis").doc(meuUsuario).set(dados,{merge:true}); invalidarFonteUnica("perfis"); }catch(e){}
 }
 const perfilBasePublico = carregarPerfil;
 carregarPerfil = async u => { await perfilBasePublico(u); publicarPerfilPublico(); };
@@ -2750,7 +2843,7 @@ async function buscarPessoas(q){
     if(nick.toLowerCase().startsWith(q)) achados.set(nick,{usuario:nick,nome:"",foto:""});
   });
   try{
-    const snap = await db.collection("perfis").get();
+    const snap = await lerPerfisSnap();
     snap.forEach(d=>{ const p=d.data();
       if((p.usuario||"").toLowerCase().includes(q) || (p.nome||"").toLowerCase().includes(q))
         achados.set(p.usuario,p); });
@@ -2834,7 +2927,7 @@ async function telaListaSeguidores(){
   let uids = [];
   try{ const d=(await db.collection("seguir").doc(meuUsuario).get()).data()||{}; uids=d.seguidores||[]; }catch(e){}
   const pessoas = [];
-  try{ const snap = await db.collection("perfis").get();
+  try{ const snap = await lerPerfisSnap();
     snap.forEach(doc=>{ const p=doc.data(); if(uids.includes(p.uid)) pessoas.push(p); }); }catch(e){}
   mostrar(`<button class="voltar" onclick="irPara('perfil')">← Perfil</button>
     <h2 style="margin-top:0">Seguidores</h2>
@@ -2982,7 +3075,7 @@ const livroNuvem = telaLivro;
 telaLivro = async id => {
   const l = LIVROS.find(x=>x.id===id); if(!l) return;
   await livroNuvem(id);
-  try{ const v = (await social(id).collection("votos").get()).docs.map(d=>d.data()), notas = v.filter(x=>x.nota);
+  try{ const v = (await lerVotosSnap(id)).docs.map(d=>d.data()), notas = v.filter(x=>x.nota);
     l.likes = v.filter(x=>x.curtiu).length; l.nota = notas.length ? Math.round(notas.reduce((a,x)=>a+x.nota,0)/notas.length*10)/10 : 0;
     const topo = app.querySelector(".detalhe-topo");
     if(topo && livroAberto===id){ topo.querySelector(".estrelas").innerHTML = estrelas(l.nota);
@@ -3013,20 +3106,60 @@ document.addEventListener("visibilitychange", async ()=>{
 const gestaoBase = telaGestao;
 telaGestao = () => {
   gestaoBase();
-  app.insertAdjacentHTML("beforeend", `<h2>Obras para aprovar</h2><div class="lista" id="g-obras"></div>
+  app.insertAdjacentHTML("beforeend", `<div class="lista" id="g-obras" style="margin-top:22px"><div class="girando" style="margin:10px auto"></div></div>
     <h2>Importar catálogo</h2><p class="muted">Escolha o arquivo catalogo.json (só precisa uma vez).</p>
     <input type="file" accept=".json" onchange="this.files[0] && this.files[0].text().then(importarCatalogo)">`);
   listarObras();
 };
+/* bolinha da Gestao: obra nova aguardando aprovacao (status analise) */
+function pintarBolinhaGestao(n){
+  const b = document.getElementById("badge-gestao-obras"); if(!b) return;
+  b.textContent = n; b.hidden = !n;
+}
+window.atualizarBolinhaGestao = async function(){
+  try{
+    const q = await db.collection("obras").where("status","==","analise").get();
+    pintarBolinhaGestao(q.docs.length);
+  }catch(e){}
+};
 async function listarObras(){
   try{
     const q = async st => (await db.collection("obras").where("status","==",st).get()).docs;
-    const docs = [...await q("analise"), ...await q("publicado"), ...await q("bloqueado")], el = document.getElementById("g-obras");
+    const [analise, publicado, bloqueado] = await Promise.all([q("analise"), q("publicado"), q("bloqueado")]);
+    const el = document.getElementById("g-obras");
+    const abertas = el ? [...el.querySelectorAll("[id^='g-obras-']:not([hidden])")].map(x=>x.id) : [];
+    pintarBolinhaGestao(analise.length);
     if(!el) return;
+    const tempo = d => { const x=d.data()||{}; return Number(x.atualizadoEm)||Number(x.criadoEm)||0; };
+    const ordena = lista => [...lista].sort((a,b)=>tempo(b)-tempo(a));
+    const gratis = ordena(analise.filter(d=>d.data().area==="gratis"));
+    const premium = ordena(analise.filter(d=>d.data().area!=="gratis"));
     const bt = (id,st,t) => `<button class="btn sec" style="padding:8px 12px" onclick="moderar('${id}','${st}')">${t}</button>`;
-    el.innerHTML = docs.map(d=>{ const x=d.data(); return `<div class="item" style="flex-wrap:wrap"><div style="flex:1"><h4>${esc(x.titulo)}</h4><p>${esc(x.autora)} · ${esc(x.status)}</p></div>
-      <button class="btn sec" style="padding:8px 12px" onclick="revisar('${d.id}',${Number(x.capitulos)||0})">Ler</button>
-      ${x.status==="publicado" ? bt(d.id,"bloqueado","Tirar do ar") : bt(d.id,"publicado","Aprovar")+(x.status==="analise"?bt(d.id,"rascunho","Devolver"):"")}</div>`; }).join("") || '<p class="muted">Nada aqui.</p>';
+    const linhaObra = (d, acoes) => { const x=d.data(); return `<div class="item" style="flex-wrap:wrap"><div style="flex:1;min-width:0"><h4>${esc(x.titulo)}</h4><p>${esc(x.autora)} · ${x.area==="gratis"?"Grátis":"Premium"}</p></div>
+      <button class="btn sec" style="padding:8px 12px" onclick="revisar('${d.id}',${Number(x.capitulos)||0})">Ler</button>${acoes(d)}</div>`; };
+    const grupo = (titulo, lista, acoes) => `<h3 style="margin:16px 0 8px">${titulo} (${lista.length})</h3>` +
+      (lista.length ? `<div class="lista">${lista.map(d=>linhaObra(d,acoes)).join("")}</div>`
+                    : '<p class="muted">Nenhuma obra aqui.</p>');
+    const secao = (id, titulo, detalhe, bolinha, conteudo) => `
+      <button class="item" style="width:100%;text-align:left" aria-expanded="false" onclick="alternarSecaoGestao('${id}',this)">
+        <div style="flex:1"><h4>${titulo}</h4><p>${detalhe}</p></div>
+        ${bolinha ? `<span class="badge" title="Obras aguardando aprovação">${bolinha}</span>` : ""}
+        <span class="seta-gestao">›</span>
+      </button>
+      <div id="${id}" hidden>${conteudo}</div>`;
+    el.innerHTML =
+      secao("g-obras-aprovar", "Obras para aprovar: " + analise.length,
+        "Grátis " + gratis.length + " · Premium " + premium.length, analise.length,
+        grupo("Grátis", gratis, d=>bt(d.id,"publicado","Aprovar")+bt(d.id,"rascunho","Devolver")) +
+        grupo("Premium", premium, d=>bt(d.id,"publicado","Aprovar")+bt(d.id,"rascunho","Devolver"))) +
+      secao("g-obras-bloqueadas", "Obras bloqueadas: " + bloqueado.length,
+        "Tiradas do ar — dá para reler e subir de novo", 0,
+        grupo("Bloqueadas", ordena(bloqueado), d=>bt(d.id,"publicado","Aprovar e subir"))) +
+      secao("g-obras-noar", "Obras no ar: " + publicado.length,
+        "Publicadas no Arcus", 0,
+        grupo("No ar", ordena(publicado), d=>bt(d.id,"bloqueado","Tirar do ar")));
+    abertas.forEach(id=>{ const x=document.getElementById(id); if(x){ x.hidden=false;
+      const b=x.previousElementSibling; if(b) b.setAttribute("aria-expanded","true"); } });
   }catch(e){}
 }
 async function moderar(id,status){
@@ -3126,7 +3259,7 @@ async function fotoAtualDoPerfil(nick){
   return fotosPerfis[nick];
 }
 async function comentariosComFotoAtual(id){
-  const lista=(await social(id).collection("comentarios").get()).docs.map(d=>d.data()).sort((a,b)=>b.quando-a.quando);
+  const lista=(await lerComentariosSnap(id)).docs.map(d=>d.data()).sort((a,b)=>b.quando-a.quando);
   await Promise.all([...new Set(lista.map(c=>c.nome))].map(fotoAtualDoPerfil));
   return lista;
 }
@@ -3341,7 +3474,7 @@ const publicarBaseBanner = publicarPerfilPublico;
 publicarPerfilPublico = async () => {
   await publicarBaseBanner();
   if(db && usuarioAtual && meuUsuario && meuBanner)
-    try{ await db.collection("perfis").doc(meuUsuario).set({banner:meuBanner},{merge:true}); }catch(e){}
+    try{ await db.collection("perfis").doc(meuUsuario).set({banner:meuBanner},{merge:true}); invalidarFonteUnica("perfis"); }catch(e){}
 };
 const carregarBaseBanner = carregarPerfil;
 carregarPerfil = async u => {
@@ -3700,8 +3833,8 @@ telaLivro = async id => {
   telaCarregandoArcus();
   const espera = Promise.allSettled([
     db.collection("visualizacoes").doc(String(id)).get(),
-    social(id).collection("comentarios").get(),
-    social(id).collection("votos").get()
+    lerComentariosSnap(id),
+    lerVotosSnap(id)
   ]);
   await Promise.race([espera, new Promise(r=>setTimeout(r,900))]);
   return telaLivroAntesOlho(id);
@@ -4199,7 +4332,7 @@ telaPerfilAutora = async nick => {
     });
     await Promise.all([...obras.keys()].map(async obraId=>{
       try{
-        const snap=await social(obraId).collection("comentarios").get();
+        const snap=await lerComentariosSnap(obraId);
         snap.forEach(doc=>{
           const c=doc.data()||{};
           if(c.uid===usuarioAtual.uid) return;
@@ -4207,7 +4340,7 @@ telaPerfilAutora = async nick => {
         });
       }catch(e){}
       try{
-        const snap=await social(obraId).collection("votos").get();
+        const snap=await lerVotosSnap(obraId);
         snap.forEach(doc=>{
           const v=doc.data()||{};
           if(!v.curtiu || doc.id===usuarioAtual.uid) return;
@@ -4454,7 +4587,7 @@ telaPerfilAutora = async nick => {
     }catch(e){}
     await salvarBaseDup();
     if(db && usuarioAtual && antigo && meuUsuario && antigo!==meuUsuario){
-      try{ await db.collection("perfis").doc(antigo).delete(); }catch(e){}
+      try{ await db.collection("perfis").doc(antigo).delete(); invalidarFonteUnica("perfis"); }catch(e){}
     }
     await limparPerfisAntigos();
   };
@@ -5184,7 +5317,7 @@ telaPerfilAutora = async nick => {
     mapaPerfisPromise=(async()=>{
     const porUid=new Map(), nickParaUid=new Map();
     try{
-      const snap=await db.collection("perfis").get();
+      const snap=await lerPerfisSnap();
       snap.forEach(d=>{ const p=d.data()||{}; p.usuario=p.usuario||d.id;
         if(p.uid){ nickParaUid.set(d.id,p.uid); nickParaUid.set(p.usuario,p.uid);
           if(p.atual!==false){ const ant=porUid.get(p.uid);
@@ -5449,7 +5582,7 @@ telaPerfilAutora = async nick => {
     if(db){
       const busca=Promise.allSettled([
         db.collection("visualizacoes").doc(String(id)).get(),
-        social(id).collection("votos").get()]);
+        lerVotosSnap(id)]);
       const [rv,rvotos]=await Promise.race([busca,
         new Promise(r=>setTimeout(()=>r([null,null]),2000))]);
       if(rv&&rv.status==="fulfilled") views=(rv.value.data()||{}).total||0;
@@ -5615,7 +5748,7 @@ telaPerfilAutora = async nick => {
       if(typeof db!=="undefined" && db){
         const busca=Promise.allSettled([
           db.collection("visualizacoes").doc(String(id)).get(),
-          social(id).collection("votos").get()]);
+          lerVotosSnap(id)]);
         const [rv,rvotos]=await Promise.race([busca,
           new Promise(r=>setTimeout(()=>r([null,null]),2000))]);
         if(rv && rv.status==="fulfilled") views=(rv.value.data()||{}).total||0;
@@ -6058,7 +6191,7 @@ telaPerfilAutora = async nick => {
     const porUid=new Map(), nickParaUid=new Map(), nicksPorUid=new Map();
     if(!db) return {porUid,nickParaUid,nicksPorUid};
     try{
-      const snap=await db.collection("perfis").get();
+      const snap=await lerPerfisSnap();
       snap.forEach(d=>{
         const p=d.data()||{}; p.usuario=p.usuario||d.id;
         if(!p.uid) return;
@@ -6280,7 +6413,7 @@ telaPerfilAutora = async nick => {
       try{
         const [rv,rvotos]=await Promise.allSettled([
           db.collection("visualizacoes").doc(String(id)).get(),
-          social(id).collection("votos").get()]);
+          lerVotosSnap(id)]);
         if(rv.status==="fulfilled"){
           const el=document.getElementById("views-obra");
           if(el) el.textContent=fmtK13((rv.value.data()||{}).total||0);
@@ -6376,7 +6509,7 @@ telaPerfilAutora = async nick => {
       caixa.appendChild(campo);
       const overlay=document.createElement("div");
       overlay.id="overlay-imagens-editor";
-      overlay.style.cssText="position:absolute;inset:0;pointer-events:none;overflow:hidden;border-radius:6px 16px 16px 6px";
+      overlay.style.cssText="pointer-events:none;overflow:hidden;border-radius:6px 16px 16px 6px";
       caixa.appendChild(overlay);
       const controles=document.createElement("div");
       controles.id="img-controles";
@@ -7185,7 +7318,7 @@ telaPerfilAutora = async nick => {
   function parseImgs(texto){
     const imagens=[]; const vistos=new Set();
     const limpo=String(texto||"").replace(regexImg,(m,src,params)=>{
-      const img={src:src.replace(/\s+/g,""),largura:70,x:50,y:45,pagina:0,opacidade:100};
+      const img={src:src.replace(/\s+/g,""),largura:70,x:50,y:45,pagina:0,opacidade:100,proporcao:0};
       String(params||"").split(";").forEach(par=>{
         const kv=par.split("="),k=kv[0],v=kv[1];
         if(k==="l") img.largura=Math.min(100,Math.max(15,Number(v)||70));
@@ -7193,6 +7326,7 @@ telaPerfilAutora = async nick => {
         if(k==="y") img.y=Math.min(95,Math.max(5,Number(v)||45));
         if(k==="p") img.pagina=Math.max(0,Number(v)||0);
         if(k==="o") img.opacidade=Math.min(100,Math.max(10,Number(v)||100));
+        if(k==="a") img.proporcao=Math.min(3,Math.max(0.2,Number(v)||0));
       });
       const chave=img.src.slice(0,80)+"|"+img.src.length+"|"+img.pagina;
       if(!vistos.has(chave)){ vistos.add(chave); imagens.push(img); }
@@ -7202,7 +7336,8 @@ telaPerfilAutora = async nick => {
   }
   function marcaImg(img){
     return "[imagem:"+img.src+"|l="+Math.round(img.largura)+";x="+Math.round(img.x)
-      +";y="+Math.round(img.y)+";p="+(img.pagina||0)+";o="+Math.round(img.opacidade==null?100:img.opacidade)+"]";
+      +";y="+Math.round(img.y)+";p="+(img.pagina||0)+";o="+Math.round(img.opacidade==null?100:img.opacidade)
+      +(img.proporcao?";a="+(Math.round(img.proporcao*1000)/1000):"")+"]";
   }
   function montarPagina(limpo,imagens){
     const base=normalizarTexto(limpo);
@@ -7240,13 +7375,11 @@ telaPerfilAutora = async nick => {
       r.imagens.forEach(img=>{ img.pagina=i; todasImgs.push(img); });
       return r.limpo;
     });
-    /* capitulo inteiro pela paginacao medida: quebra simples (colado do
-       Word/WhatsApp, uma palavra por linha) vira espaco e o texto flui
-       normal entre as paginas, sem empurrar o problema pra seguinte */
-    const pags=dividirEmPaginas(limpos.filter(Boolean).join("\n\n"));
-    paginasEditor=pags.map((pagina,i)=>montarPagina(parseImgs(pagina).limpo,
-      todasImgs.filter(img=>Math.min(img.pagina,pags.length-1)===i)
-        .map(img=>Object.assign({},img,{pagina:i}))));
+    /* capitulo inteiro pela regua com imagem: o texto contorna a
+       imagem na pagina dela e o excesso pula pra proxima */
+    const completo=[limpos.filter(Boolean).join("\n\n")]
+      .concat(todasImgs.map(marcaImg)).filter(Boolean).join("\n\n");
+    paginasEditor=dividirEmPaginas(completo);
     if(paginaEditorAtual>=paginasEditor.length) paginaEditorAtual=paginasEditor.length-1;
     if(paginaEditorAtual<0) paginaEditorAtual=0;
   }
@@ -7274,20 +7407,32 @@ telaPerfilAutora = async nick => {
       r.imagens.forEach(img=>{ img.pagina=i; imgs.push(img); });
     });
     const limpo=semDobro(limpos.join("\n\n"));
-    const pags=paginarLimpo(limpo);
-    const partes=pags.map((l,i)=>montarPagina(l,
-      imgs.filter(img=>Math.min(img.pagina,pags.length-1)===i)
-        .map(img=>Object.assign({},img,{pagina:i}))));
-    return partes.filter(Boolean).join("\n\n");
+    /* salvar repagina com a imagem reservando espaco: texto nunca
+       fica atras dela e o excesso vai pra pagina seguinte */
+    const completo=[limpo].concat(imgs.map(marcaImg)).filter(Boolean).join("\n\n");
+    return dividirEmPaginas(completo).filter(Boolean).join("\n\n");
+  }
+  const LIMITE_CAPITULO_BYTES=900*1024;
+  let avisoTamanhoRasc=false;
+  function capituloGrandeDemais(texto){
+    return new Blob([String(texto||"")]).size>LIMITE_CAPITULO_BYTES;
   }
   function salvarRascunho(){
     clearTimeout(timerRasc);
     timerRasc=setTimeout(()=>{
       try{
-        if(db&&obraEditorAtual)
-          obraRef(obraEditorAtual).collection("privado")
-            .doc("cap_"+capituloEditorAtual).set({texto:textoCapitulo()}).catch(()=>{});
-      }catch(e){}
+        if(!db||!obraEditorAtual) return;
+        const texto=textoCapitulo();
+        if(capituloGrandeDemais(texto)){
+          if(!avisoTamanhoRasc){ avisoTamanhoRasc=true;
+            toast("Capítulo grande demais, reduza as imagens — o rascunho NÃO foi salvo"); }
+          return;
+        }
+        avisoTamanhoRasc=false;
+        obraRef(obraEditorAtual).collection("privado")
+          .doc("cap_"+capituloEditorAtual).set({texto})
+          .catch(()=>toast("Não consegui salvar o rascunho — confira a internet e tente de novo"));
+      }catch(e){ toast("Não consegui salvar o rascunho — confira a internet e tente de novo"); }
     },700);
   }
   function atualizarContador(){
@@ -7344,8 +7489,9 @@ telaPerfilAutora = async nick => {
         img.opacidade=Number(e.target.value); posicionarImgs(); sincronizar(); salvarRascunho();
       });
       controles.querySelector("#img-confirmar").addEventListener("click",()=>{
-        imagemSel=-1; sincronizar(); posicionarImgs(); salvarRascunho();
-        const c=campoEditor(); if(c) c.focus();
+        imagemSel=-1; sincronizar(); refluirPaginas(); salvarRascunho();
+        desenharEditorPaginado();
+        toast("Imagem confirmada — o texto se adaptou ao redor dela");
       });
       controles.querySelector("#img-excluir").addEventListener("click",()=>{
         if(imagemSel<0) return;
@@ -7535,14 +7681,17 @@ telaPerfilAutora = async nick => {
     const arq=input.files&&input.files[0]; if(!arq) return;
     const img=new Image();
     img.onload=function(){
-      const escala=Math.min(1,900/img.width);
+      const escala=Math.min(1,720/img.width);
       const cv=document.createElement("canvas");
       cv.width=Math.round(img.width*escala); cv.height=Math.round(img.height*escala);
       cv.getContext("2d").drawImage(img,0,0,cv.width,cv.height);
-      imagensAtual.push({src:cv.toDataURL("image/jpeg",0.82),largura:70,x:50,y:45,
-        pagina:paginaEditorAtual,opacidade:100});
+      imagensAtual.push({src:cv.toDataURL("image/jpeg",0.78),largura:70,x:50,y:45,
+        pagina:paginaEditorAtual,opacidade:100,
+        proporcao:cv.width?cv.height/cv.width:0});
       imagemSel=imagensAtual.length-1;
       sincronizar(); renderImgs(); salvarRascunho();
+      if(window.__arcusAjustarFolhas)
+        requestAnimationFrame(window.__arcusAjustarFolhas);
       toast("Imagem inserida — toque nela pra ajustar");
     };
     img.onerror=function(){ toast("Não consegui abrir essa imagem"); };
@@ -7603,6 +7752,7 @@ telaPerfilAutora = async nick => {
     const id=obraEditorAtual,n=capituloEditorAtual;
     const o=OBRAS.find(x=>x.id===id);
     const texto=textoCapitulo();
+    if(capituloGrandeDemais(texto)){ toast("Capítulo grande demais, reduza as imagens"); return; }
     if(!parseImgs(texto).limpo&&!parseImgs(texto).imagens.length){ toast("O capítulo está vazio"); return; }
     const volta=o&&o.real==="publicado"&&!ehAdmin&&n<=o.capitulos;
     if(volta&&!confirm("Editar um capítulo publicado tira a obra do ar até o admin aprovar. Continuar?")) return;
@@ -7676,7 +7826,7 @@ telaPerfilAutora = async nick => {
   const cacheComentarios={};
   let comentariosPrefetch=null;
   async function buscarComentarios(id){
-    const docs=(await social(id).collection("comentarios").get()).docs;
+    const docs=(await lerComentariosSnap(id)).docs;
     const lista=docs.map(d=>Object.assign({id:d.id},d.data()))
       .sort((a,b)=>(b.quando||0)-(a.quando||0));
     if(typeof fotoAtualDoPerfil==="function"){
@@ -7741,6 +7891,7 @@ telaPerfilAutora = async nick => {
       try{
         await social(livroId).collection("comentarios").doc(comId)
           .update({texto:texto,editadoEm:Date.now()});
+        invalidarFonteUnica("comentarios:"+livroId);
       }catch(e){ fechar(); toast("Não consegui editar o comentário"); return; }
       fechar();
       await recarregarComentarios(livroId);
@@ -7752,6 +7903,7 @@ telaPerfilAutora = async nick => {
     const fechar=balaoCarregando("Excluindo comentário...");
     try{
       await social(livroId).collection("comentarios").doc(comId).delete();
+      invalidarFonteUnica("comentarios:"+livroId);
     }catch(e){ fechar(); toast("Não consegui excluir o comentário"); return; }
     fechar();
     await recarregarComentarios(livroId);
@@ -7804,7 +7956,7 @@ telaPerfilAutora = async nick => {
     try{
       const busca=Promise.allSettled([
         db.collection("visualizacoes").doc(String(id)).get(),
-        social(id).collection("votos").get(),
+        lerVotosSnap(id),
         buscarComentarios(id)
       ]);
       const resultados=await Promise.race([
@@ -7877,7 +8029,7 @@ telaPerfilAutora = async nick => {
     "#leitor-tela .pagina-livro{width:360px !important;height:560px !important;min-height:560px !important;max-height:560px !important;padding:30px 28px 44px;flex:none}",
     "#pagina-editor{width:360px !important;height:560px !important;min-height:560px !important;max-height:560px !important;font-size:15px !important;line-height:1.65 !important;padding:30px 28px !important;text-align:justify !important;margin-left:0;flex:none}",
     "#caixa-pagina-editor{position:relative;width:100%;overflow:hidden}",
-    "#overlay-imagens-editor{width:360px !important;height:560px !important;inset:auto !important}",
+    "#overlay-imagens-editor{position:absolute;left:50%;top:0;width:360px;height:560px;z-index:5}",
     ".pagina-livro p{font-size:15px;line-height:1.65}",
     /* tela cheia de verdade: so a pagina, cobrindo a tela */
     "#leitor-tela.cheia{position:fixed !important;inset:0 !important;width:100vw !important;height:100dvh !important;z-index:95 !important;padding:0 !important;margin:0 !important;overflow:hidden !important;background:linear-gradient(105deg,#efe3c8 0%,#fffdf5 12%,#fffdf5 88%,#f3e8cf 100%) !important;min-height:100dvh}",
@@ -7993,6 +8145,40 @@ telaPerfilAutora = async nick => {
   function expandirFolhaCheia(folha){
     folha.style.transform=""; folha.style.position="";
     folha.style.left=""; folha.style.top="";
+    var dadosLayout=window.__arcusLayoutAtual;
+    var caixaLayout=folha.querySelector(".arcus-layout-imagem");
+    if(dadosLayout&&caixaLayout&&folha.clientWidth&&folha.clientHeight){
+      var W=folha.clientWidth,H=folha.clientHeight;
+      var pad=Math.max(24,(W-560)/2);
+      var caracteresLayout=dadosLayout.pars.join(" ").length;
+      var tetoLayout=caracteresLayout<250?18:Math.max(24,Math.min(32,W/28));
+      var melhorLayout=null,melhorFonte=15;
+      var loL=12,hiL=tetoLayout;
+      for(var itL=0;itL<16;itL++){
+        var fonteL=(loL+hiL)/2;
+        var geoL={paginaW:W,paginaH:H,esq:pad,dir:W-pad,
+          topo:56,fundo:H-28,fonte:fonteL,linha:fonteL*1.65,
+          gap:fonteL*1.65,titulo:54*fonteL/15};
+        var lay=layoutPaginaFixa(dadosLayout.pars,dadosLayout.imagens,geoL,dadosLayout.primeira);
+        if(lay.fimY<=geoL.fundo+0.01){
+          melhorLayout={lay:lay,geo:geoL}; melhorFonte=fonteL; loL=fonteL;
+        }else hiL=fonteL;
+      }
+      if(!melhorLayout){
+        var geoMin={paginaW:W,paginaH:H,esq:pad,dir:W-pad,topo:56,fundo:H-28,
+          fonte:12,linha:12*1.65,gap:12*1.65,titulo:54*12/15};
+        melhorLayout={lay:layoutPaginaFixa(dadosLayout.pars,dadosLayout.imagens,geoMin,dadosLayout.primeira),geo:geoMin};
+        melhorFonte=12;
+      }
+      caixaLayout.innerHTML=htmlLinhasLayout(melhorLayout.lay.linhas,
+        dadosLayout.imagens,melhorLayout.geo);
+      var tituloLayout=folha.querySelector("h4");
+      if(tituloLayout){
+        tituloLayout.style.fontSize=(22*melhorFonte/15)+"px";
+        tituloLayout.style.marginBottom=(16*melhorFonte/15)+"px";
+      }
+      return;
+    }
     var caixa=folha.parentNode;
     if(caixa&&caixa.classList&&caixa.classList.contains("arcus-folha-caixa"))
       caixa.style.height="";
@@ -8057,9 +8243,6 @@ telaPerfilAutora = async nick => {
         /* overlay de imagens acompanha a mesma escala da folha */
         var overlay=document.getElementById("overlay-imagens-editor");
         if(overlay&&caixaEd&&escalaEd){
-          overlay.style.position="absolute";
-          overlay.style.left="50%";
-          overlay.style.top="0";
           overlay.style.transformOrigin="top center";
           overlay.style.transform="translateX(-50%) scale("+escalaEd+")";
         }
@@ -8077,6 +8260,7 @@ telaPerfilAutora = async nick => {
       }
     }catch(e){}
   }
+  window.__arcusAjustarFolhas=ajustarFolhasFixas;
   window.addEventListener("resize",function(){
     requestAnimationFrame(ajustarFolhasFixas);
   });
@@ -8179,6 +8363,231 @@ telaPerfilAutora = async nick => {
     return pags;
   }
 
+  /* ---------- texto contornando a imagem ----------
+     A imagem reserva espaco na pagina fixa 360x560: cada linha que
+     cruza a imagem e quebrada em segmentos (antes/depois dela,
+     conforme o lado), o texto nunca fica atras e o excesso pula
+     pra proxima pagina. Editando, a imagem fica por cima pra
+     posicionar/diminuir/mesclar; ao confirmar/salvar, a regua
+     repagina com esse espaco reservado. Leitura minimizada e tela
+     cheia usam a mesma paginacao; a tela cheia so remonta as
+     linhas da mesma pagina na geometria da tela. */
+  var ctxMedidaPalavra=null, cachePalavras={};
+  function larguraPalavra(palavra,fonte){
+    fonte=fonte||15;
+    var chave=fonte+"|"+palavra;
+    if(cachePalavras[chave]!=null) return cachePalavras[chave];
+    var w;
+    try{
+      if(!ctxMedidaPalavra)
+        ctxMedidaPalavra=document.createElement("canvas").getContext("2d");
+      ctxMedidaPalavra.font=fonte+"px Georgia,'Times New Roman',serif";
+      w=ctxMedidaPalavra.measureText(palavra).width;
+    }catch(e){ w=0; }
+    if(!w) w=palavra.length*fonte*0.48;
+    if(Object.keys(cachePalavras).length>4000) cachePalavras={};
+    cachePalavras[chave]=w;
+    return w;
+  }
+  function proporcaoImagem(img){
+    if(img.proporcao>0) return Math.min(3,Math.max(0.2,img.proporcao));
+    if(img._prop>0) return img._prop;
+    var prop=0.75;
+    try{
+      var m=String(img.src||"").match(/^data:image\/[a-zA-Z0-9.+-]+;base64,(.+)$/);
+      if(m){
+        var bin=atob(m[1].slice(0,131072));
+        var b=function(i){ return bin.charCodeAt(i)&255; };
+        if(bin.length>24&&b(0)===0x89&&b(1)===0x50){ /* PNG */
+          var pw=(b(16)<<24)|(b(17)<<16)|(b(18)<<8)|b(19);
+          var ph=(b(20)<<24)|(b(21)<<16)|(b(22)<<8)|b(23);
+          if(pw>0&&ph>0) prop=ph/pw;
+        }else if(bin.length>4&&b(0)===0xFF&&b(1)===0xD8){ /* JPEG */
+          var i=2;
+          while(i+9<bin.length){
+            if(b(i)!==0xFF){ i++; continue; }
+            var marcador=b(i+1);
+            if(marcador>=0xC0&&marcador<=0xCF&&marcador!==0xC4&&marcador!==0xC8&&marcador!==0xCC){
+              var jh=(b(i+5)<<8)|b(i+6), jw=(b(i+7)<<8)|b(i+8);
+              if(jw>0&&jh>0) prop=jh/jw;
+              break;
+            }
+            var tam=(b(i+2)<<8)|b(i+3);
+            if(tam<2) break;
+            i+=2+tam;
+          }
+        }
+      }
+    }catch(e){}
+    img._prop=Math.min(3,Math.max(0.2,prop));
+    return img._prop;
+  }
+  function geoFixa(){
+    return {paginaW:PAGINA_W,paginaH:PAGINA_H,esq:28,dir:PAGINA_W-28,
+      topo:30,fundo:PAGINA_H-44,fonte:15,linha:24.75,gap:24.75,titulo:54};
+  }
+  function retanguloImagem(img,geo){
+    var w=geo.paginaW*(img.largura||70)/100;
+    var h=w*proporcaoImagem(img);
+    var cx=geo.paginaW*(img.x==null?50:img.x)/100;
+    var cy=geo.paginaH*(img.y==null?45:img.y)/100;
+    return {left:cx-w/2,right:cx+w/2,top:cy-h/2,bottom:cy+h/2,w:w,h:h,img:img};
+  }
+  function segmentosLinha(y,geo,retangulos){
+    var segs=[{esq:geo.esq,dir:geo.dir}];
+    (retangulos||[]).forEach(function(r){
+      if(y<r.bottom+6&&y+geo.linha>r.top-6){
+        var corteEsq=r.left-10, corteDir=r.right+10, novos=[];
+        segs.forEach(function(s){
+          if(corteEsq>s.esq) novos.push({esq:s.esq,dir:Math.min(s.dir,corteEsq)});
+          if(corteDir<s.dir) novos.push({esq:Math.max(s.esq,corteDir),dir:s.dir});
+        });
+        segs=novos;
+      }
+    });
+    return segs.filter(function(s){ return s.dir-s.esq>=42; });
+  }
+  /* preenche uma linha: palavras fluem pelos segmentos da esquerda
+     pra direita (antes da imagem, depois da imagem) */
+  function preencherLinha(palavras,inicio,geo,retangulos,y){
+    var segs=segmentosLinha(y,geo,retangulos);
+    var espaco=larguraPalavra(" ",geo.fonte)||geo.fonte*0.25;
+    var saida=[], i=inicio;
+    for(var s=0;s<segs.length&&i<palavras.length;s++){
+      var seg={esq:segs[s].esq,dir:segs[s].dir,palavras:[]};
+      var usado=0;
+      while(i<palavras.length){
+        var wp=larguraPalavra(palavras[i],geo.fonte);
+        var precisa=seg.palavras.length?usado+espaco+wp:wp;
+        if(precisa<=seg.dir-seg.esq){ seg.palavras.push(palavras[i]); usado=precisa; i++; }
+        else break;
+      }
+      if(seg.palavras.length) saida.push(seg);
+    }
+    return {segmentos:saida,consumidas:i-inicio,temSegmento:segs.length>0};
+  }
+  function unidadesDoTexto(texto){
+    var limpo=normalizarParagrafos(texto);
+    if(!limpo) return [];
+    var unidades=[];
+    limpo.split(/\n\n+/).forEach(function(par){
+      par.split("\n").forEach(function(trecho){
+        var palavras=trecho.split(/\s+/).filter(Boolean);
+        if(palavras.length) unidades.push(palavras);
+      });
+    });
+    return unidades;
+  }
+  function paginarComImagens(texto,imagens){
+    var unidades=unidadesDoTexto(texto);
+    var geo=geoFixa();
+    var atribuidas=(imagens||[]).map(function(img){
+      return Object.assign({},img,{pagina:Math.max(0,img.pagina||0)});
+    });
+    var pags=null;
+    for(var tentativa=0;tentativa<6;tentativa++){
+      pags=[];
+      var u=0, idxPalavra=0;
+      while(u<unidades.length||pags.length===0){
+        var pagina=pags.length;
+        var imgsPagina=atribuidas.filter(function(img){ return img.pagina===pagina; });
+        var rets=imgsPagina.map(function(img){ return retanguloImagem(img,geo); });
+        var y=geo.topo+(pagina===0?geo.titulo:0);
+        var linhas=[], parsMap={}, ordemPars=[];
+        while(u<unidades.length){
+          if(y+geo.linha>geo.fundo+0.01) break;
+          var palavras=unidades[u];
+          var r=preencherLinha(palavras,idxPalavra,geo,rets,y);
+          if(!r.consumidas){
+            /* linha inteira ocupada pela imagem (ou palavra maior que
+               os segmentos): desce ate passar da imagem */
+            if(r.temSegmento&&!rets.length){
+              /* palavra sozinha maior que a coluna: fica mesmo assim */
+              r={segmentos:[{esq:geo.esq,dir:geo.dir,palavras:[palavras[idxPalavra]]}],
+                 consumidas:1,temSegmento:true};
+            }else{ y+=geo.linha; continue; }
+          }
+          idxPalavra+=r.consumidas;
+          var fimParagrafo=idxPalavra>=palavras.length;
+          linhas.push({y:y,segmentos:r.segmentos,justificar:!fimParagrafo});
+          if(!parsMap[u]){ parsMap[u]=[]; ordemPars.push(u); }
+          r.segmentos.forEach(function(seg){
+            seg.palavras.forEach(function(p){ parsMap[u].push(p); });
+          });
+          y+=geo.linha;
+          if(fimParagrafo){ u++; idxPalavra=0; y+=geo.gap; }
+        }
+        pags.push({
+          pars:ordemPars.map(function(k){ return parsMap[k].join(" "); }),
+          linhas:linhas,imagens:imgsPagina,retangulos:rets
+        });
+        if(u>=unidades.length) break;
+      }
+      var fora=atribuidas.filter(function(img){ return img.pagina>=pags.length; });
+      if(!fora.length) break;
+      fora.forEach(function(img){ img.pagina=pags.length-1; });
+    }
+    return pags;
+  }
+  /* remonta as linhas de UMA pagina (palavras ja fixas) noutra
+     geometria: tela cheia, mesma pagina, so maior */
+  function layoutPaginaFixa(pars,imagens,geo,primeira){
+    var unidades=(pars||[]).map(function(p){
+      return String(p).split(/\s+/).filter(Boolean);
+    }).filter(function(p){ return p.length; });
+    var rets=(imagens||[]).map(function(img){ return retanguloImagem(img,geo); });
+    var y=geo.topo+(primeira?geo.titulo:0);
+    var linhas=[];
+    unidades.forEach(function(palavras){
+      var i=0;
+      while(i<palavras.length){
+        var r=preencherLinha(palavras,i,geo,rets,y);
+        if(!r.consumidas){
+          if(r.temSegmento&&!rets.length){
+            r={segmentos:[{esq:geo.esq,dir:geo.dir,palavras:[palavras[i]]}],
+               consumidas:1,temSegmento:true};
+          }else{ y+=geo.linha; continue; }
+        }
+        i+=r.consumidas;
+        linhas.push({y:y,segmentos:r.segmentos,justificar:i<palavras.length});
+        y+=geo.linha;
+      }
+      y+=geo.gap;
+    });
+    return {linhas:linhas,retangulos:rets,fimY:linhas.length?y-geo.gap:geo.topo};
+  }
+  function htmlLinhasLayout(linhas,imagens,geo){
+    var html=linhas.map(function(linha){
+      return linha.segmentos.map(function(seg){
+        var justificar=linha.justificar&&seg.palavras.length>1;
+        var conteudo=justificar
+          ? seg.palavras.map(function(p){ return "<span>"+esc(p)+"</span>"; }).join("")
+          : esc(seg.palavras.join(" "));
+        return '<span style="position:absolute;left:'+seg.esq.toFixed(1)+'px;top:'
+          +linha.y.toFixed(1)+'px;width:'+(seg.dir-seg.esq).toFixed(1)+'px;height:'
+          +geo.linha.toFixed(1)+'px;display:flex;'
+          +(justificar?"justify-content:space-between;":"justify-content:flex-start;")
+          +'white-space:nowrap;font-family:Georgia,\'Times New Roman\',serif;font-size:'
+          +geo.fonte+'px;line-height:'+geo.linha.toFixed(1)+'px;z-index:1">'
+          +conteudo+"</span>";
+      }).join("");
+    }).join("");
+    html+=(imagens||[]).map(function(img){
+      return '<img src="'+img.src+'" alt="" style="position:absolute;left:'
+        +(img.x==null?50:img.x)+'%;top:'+(img.y==null?45:img.y)+'%;width:'
+        +(img.largura||70)+'%;opacity:'
+        +((img.opacidade==null?100:img.opacidade)/100)
+        +';transform:translate(-50%,-50%);border-radius:10px;z-index:2;'
+        +'box-shadow:0 8px 20px rgba(0,0,0,.25)">';
+    }).join("");
+    return html;
+  }
+  function htmlPaginaLayout(pg){
+    var geo=geoFixa();
+    return '<span class="arcus-layout-imagem" style="display:block;position:absolute;inset:0">'
+      +htmlLinhasLayout(pg.linhas,pg.imagens,geo)+"</span>";
+  }
+
   var teste=(typeof window!=="undefined"&&window.__arcusEditorTeste)||null;
   function parseImgsSeguro(texto){
     if(teste&&teste.parseImgs) return teste.parseImgs(texto);
@@ -8189,21 +8598,21 @@ telaPerfilAutora = async nick => {
     return "";
   }
 
-  /* editor: mesma paginacao da leitura */
+  /* editor: mesma paginacao da leitura, com a imagem reservando
+     espaco e o texto contornando ela */
   if(typeof dividirEmPaginas==="function"){
     dividirEmPaginas=function(texto){
       var r=parseImgsSeguro(texto);
-      var pags=paginarTexto(r.limpo,false);
-      return pags.map(function(pars,i){
-        var base=pars.join("\n\n");
-        var marcas=r.imagens.filter(function(img){
-          return Math.min(img.pagina||0,pags.length-1)===i;
-        }).map(function(img){
-          var copia=Object.assign({},img,{pagina:i});
-          return marcaSegura(copia);
-        }).filter(Boolean);
-        return [base].concat(marcas).filter(Boolean).join("\n\n");
-      });
+      if(r.imagens.length){
+        return paginarComImagens(r.limpo,r.imagens).map(function(pg,i){
+          var marcas=pg.imagens.map(function(img){
+            return marcaSegura(Object.assign({},img,{pagina:i}));
+          }).filter(Boolean);
+          return [pg.pars.join("\n\n")].concat(marcas).filter(Boolean).join("\n\n");
+        });
+      }
+      var pags=paginarTexto(r.limpo);
+      return pags.map(function(pars){ return pars.join("\n\n"); });
     };
   }
 
@@ -8233,14 +8642,16 @@ telaPerfilAutora = async nick => {
         });
         return pagsCat;
       }
+      if(imagens.length){
+        var pagsImg=paginarComImagens(texto,imagens).map(function(pg,i){
+          return {texto:[htmlPaginaLayout(pg)],
+            layoutArcus:{pars:pg.pars,imagens:pg.imagens,primeira:i===0}};
+        });
+        pagsImg[0].titulo="Capítulo "+cap;
+        return pagsImg;
+      }
       var pags=paginarTexto(texto).map(function(pars){
         return {texto:pars.map(function(p){return esc(p);})};
-      });
-      imagens.forEach(function(img){
-        var idx=Math.min(pags.length-1,img.pagina||0);
-        pags[idx].texto.push('<img src="'+img.src+'" alt="" style="position:absolute;left:'+img.x
-          +'%;top:'+img.y+'%;width:'+img.largura+'%;opacity:'+((img.opacidade==null?100:img.opacidade)/100)
-          +';transform:translate(-50%,-50%);border-radius:10px;z-index:2;box-shadow:0 8px 20px rgba(0,0,0,.25)">');
       });
       pags[0].titulo="Capítulo "+cap;
       return pags;
@@ -8307,6 +8718,12 @@ telaPerfilAutora = async nick => {
     desenharPagina=function(){
       desenharAntes();
       try{
+        window.__arcusLayoutAtual=null;
+        if(typeof livroAtual!=="undefined"&&livroAtual
+           &&typeof paginasDoCapitulo==="function"){
+          var pgAtual=paginasDoCapitulo(livroAtual,capituloAtual)[paginaAtual];
+          if(pgAtual&&pgAtual.layoutArcus) window.__arcusLayoutAtual=pgAtual.layoutArcus;
+        }
         var tela=document.getElementById("leitor-tela");
         if(!tela) return;
         var btn=tela.querySelector(".btn-minimizar");
@@ -8466,6 +8883,11 @@ telaPerfilAutora = async nick => {
     paginarMedido:paginarMedido,
     paginarTexto:paginarTexto,
     paginarReferencia:paginarReferencia,
+    paginarComImagens:paginarComImagens,
+    layoutPaginaFixa:layoutPaginaFixa,
+    segmentosLinha:segmentosLinha,
+    retanguloImagem:retanguloImagem,
+    geoFixa:geoFixa,
     PAGINA_W:PAGINA_W,PAGINA_H:PAGINA_H,
     ajustarNav:ajustarNav,
     avisarOffline:avisarOffline
@@ -8755,7 +9177,7 @@ telaPerfilAutora = async nick => {
       }catch(e){}
       try{
         if(typeof db!=="undefined"&&db&&uidAtual())
-          await social(id).collection("votos").doc(uidAtual()).set(dados,{merge:true});
+          await social(id).collection("votos").doc(uidAtual()).set(dados,{merge:true}); invalidarFonteUnica("votos:"+id);
       }catch(e){ if(typeof falhou==="function") falhou(); }
     };
   }
@@ -8788,7 +9210,7 @@ telaPerfilAutora = async nick => {
         var meuVoto=lerJ(chaveVoto(id),null);
         var curtidas=null;
         if(typeof db!=="undefined"&&db&&navigator.onLine!==false){
-          var snap=await Promise.race([social(id).collection("votos").get(),new Promise(function(r){setTimeout(function(){r(null);},1200);})]);
+          var snap=await Promise.race([lerVotosSnap(id),new Promise(function(r){setTimeout(function(){r(null);},1200);})]);
           if(!snap) throw new Error("votos-lento");
           curtidas=0; meuVoto=null;
           snap.forEach(function(d){
@@ -8917,7 +9339,7 @@ telaPerfilAutora = async nick => {
     var porUid={}, antigoParaAtual={};
     try{
       if(typeof db!=="undefined"&&db){
-        var snap=await Promise.race([db.collection("perfis").get(),
+        var snap=await Promise.race([lerPerfisSnap(),
           new Promise(function(r){ setTimeout(function(){ r(null); },1500); })]);
         var candidatos={};
         if(!snap) throw new Error("mapa-lento");
@@ -8984,7 +9406,7 @@ telaPerfilAutora = async nick => {
     try{
       if(typeof db==="undefined"||!db) return;
       var mapa=await carregarMapaPerfis();
-      var snap=await social(id).collection("comentarios").get();
+      var snap=await lerComentariosSnap(id);
       snap.forEach(function(d){
         var c=d.data()||{};
         var atual=nickAtualDe(c.uid,c.nome,mapa);
@@ -9187,8 +9609,8 @@ telaPerfilAutora = async nick => {
             uid?db.collection("visualizacoes").doc(String(id))
                   .collection("pessoas").doc(uid).get()
                 :Promise.resolve(null),
-            social(id).collection("votos").get(),
-            social(id).collection("comentarios").get(),
+            lerVotosSnap(id),
+            lerComentariosSnap(id),
             carregarMapaPerfis()
           ]);
           var res=await Promise.race([busca,
@@ -9479,7 +9901,7 @@ telaPerfilAutora = async nick => {
   async function atualizarMapaNicks(){
     try{
       if(typeof db==="undefined"||!db) return mapaCache();
-      var snap=await db.collection("perfis").get();
+      var snap=await lerPerfisSnap();
       var candidatos={};
       snap.forEach(function(d){
         var p=d.data()||{}; if(!p.uid) return;
@@ -10379,7 +10801,7 @@ window.__arcusLimitePuro=(function(){
       if(l&&l.autorUid===uid) obras.add(String(l.id)); });
     await Promise.all([...obras].map(async function(obraId){
       try{
-        var snap=await social(obraId).collection("comentarios").get();
+        var snap=await lerComentariosSnap(obraId);
         snap.forEach(function(doc){
           var c=doc.data()||{};
           if(c.uid!==uid)
@@ -10387,7 +10809,7 @@ window.__arcusLimitePuro=(function(){
         });
       }catch(e){}
       try{
-        var snap2=await social(obraId).collection("votos").get();
+        var snap2=await lerVotosSnap(obraId);
         snap2.forEach(function(doc){
           var v=doc.data()||{};
           if(v.curtiu&&doc.id!==uid){
@@ -11322,7 +11744,7 @@ function arcusPodePersistirContagem(leituraCompleta){
   async function lerPerfisCompleto(){
     if(typeof db==="undefined"||!db) return null;
     try{
-      var snap=await Promise.race([db.collection("perfis").get(),
+      var snap=await Promise.race([lerPerfisSnap(),
         new Promise(function(r){ setTimeout(function(){ r(null); },2000); })]);
       if(!snap) return null; /* lento: cache manda, nunca trava */
       var lista=[];
@@ -11781,7 +12203,7 @@ function arcusPodePersistirContagem(leituraCompleta){
         var novo={nome:"Arcus",usuario:oficialNick,uid:"arcus-oficial",
           foto:"",banner:"",oficial:true,verificado:true,atual:true,
           atualizadoEm:Date.now()};
-        await db.collection("perfis").doc(oficialNick).set(novo,{merge:true});
+        await db.collection("perfis").doc(oficialNick).set(novo,{merge:true}); invalidarFonteUnica("perfis");
         oficialCache={nome:"Arcus",usuario:oficialNick,foto:"",banner:"",
           uid:"arcus-oficial",emailVinculado:"",authUid:""};
         gravarJ("arcus_oficial_perfil",oficialCache);
@@ -11936,6 +12358,7 @@ function arcusPodePersistirContagem(leituraCompleta){
     var ref=db.collection("social").doc(String(livroId))
       .collection("comentarios").doc();
     await ref.set(dados);
+    invalidarFonteUnica("comentarios:"+livroId);
     if(comoArcus){
       /* registro interno: so admin le (regra registroArcus) */
       db.collection("registroArcus").add({
@@ -12026,7 +12449,7 @@ function arcusPodePersistirContagem(leituraCompleta){
       atual:true,atualizadoEm:Date.now()};
     if(oficialCache.emailVinculado) dados.emailVinculado=oficialCache.emailVinculado;
     if(oficialCache.authUid) dados.authUid=oficialCache.authUid;
-    await db.collection("perfis").doc(nick).set(dados,{merge:true});
+    await db.collection("perfis").doc(nick).set(dados,{merge:true}); invalidarFonteUnica("perfis");
     if(nick!==nickAntigo){
       /* @ mudou: catalogo, seguidores e perfil acompanham */
       oficialNick=nick;
@@ -12039,7 +12462,7 @@ function arcusPodePersistirContagem(leituraCompleta){
           ops.push(db.collection("seguir").doc(nick)
             .set({seguidores:seg.seguidores},{merge:true}));
         await Promise.allSettled(ops);
-        await db.collection("perfis").doc(nickAntigo).delete().catch(function(){});
+        await db.collection("perfis").doc(nickAntigo).delete().then(()=>invalidarFonteUnica("perfis")).catch(function(){});
         if(typeof carregarObras==="function") await carregarObras();
       }catch(e){}
     }
