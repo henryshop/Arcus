@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#17102b">
-<script>window.ARCUS_VERSAO = "2026-12-17 09:30";</script>
+<script>window.ARCUS_VERSAO = "2026-12-17 09:40";</script>
 <script>
 /* ===== boot seguro: independe do app; nunca fica em carregando/preto ===== */
 (function(){
@@ -1276,7 +1276,7 @@ function telaNotificacoesObra(id){
   const lista = NOTIFICACOES.filter(n=>n.obra===id && (notifFiltro==="todas" || n.tipo===notifFiltro));
   mostrar(`
     <button class="voltar" onclick="telaEstudio()">← Notificações</button>
-    <h2 style="margin-top:0">${o.titulo}</h2>
+    <h2 style="margin-top:0">${esc(o.titulo)}</h2>
     <div class="segmento">
       <button class="${notifFiltro==="todas" ? "sel" : ""}" onclick="notifFiltro='todas';telaNotificacoesObra('${id}')">Todas</button>
       <button class="${notifFiltro==="comentario" ? "sel" : ""}" onclick="notifFiltro='comentario';telaNotificacoesObra('${id}')">Comentários</button>
@@ -2832,9 +2832,10 @@ telaObra = async id => {
     <h2 style="margin-top:0">${o.titulo}</h2>
     <p class="muted">${o.genero} · ${o.area==="paga"?"Área Premium":"Área grátis"} · ${({publicado:"Publicado",analise:"Em análise",bloqueado:"Tirado do ar",negado:"Negada pela moderação"})[o.real]||"Rascunho"}</p>
     <div class="card" style="margin-bottom:14px">
+      <div class="campo"><label>Título do livro</label><input id="ob-titulo" value="${esc(o.titulo)}" placeholder="Ex.: O Herdeiro do Caos"></div>
       <div class="campo"><label>Gênero</label><select id="ob-genero">${[...new Set([o.genero,...GENEROS.filter(g=>g!=="Todos")])].map(g=>`<option ${g===o.genero?"selected":""}>${g}</option>`).join("")}</select></div>
       <div class="campo"><label>Área</label><select id="ob-area"><option value="gratis" ${o.area!=="paga"?"selected":""}>Grátis</option><option value="paga" ${o.area==="paga"?"selected":""}>Premium</option></select></div>
-      <button class="btn sec" style="width:100%" onclick="salvarGeneroAreaObra('${id}')">Salvar gênero e área</button>
+      <button class="btn sec" style="width:100%" onclick="salvarDadosObra('${id}')">Salvar título, gênero e área</button>
     </div>
     <div class="lista">
       ${balaoObra("Sinopse", obraAbertaDados.sinopse, "telaSecaoObra('sinopse')")}
@@ -2882,8 +2883,11 @@ async function salvarSecaoObra(chave){
     toast("Salvo"); telaObra(obraAtual);
   }catch(e){ falhou(); }
 }
-async function salvarGeneroAreaObra(id){
+async function salvarDadosObra(id){
   const o = OBRAS.find(x=>String(x.id)===String(id)); if(!o) return;
+  const campoTitulo = document.getElementById("ob-titulo");
+  const titulo = limpo(campoTitulo ? campoTitulo.value : "");
+  if(!titulo){ toast("O título não pode ficar vazio"); if(campoTitulo) campoTitulo.focus(); return; }
   const genero = document.getElementById("ob-genero").value;
   const area = document.getElementById("ob-area").value==="paga" ? "paga" : "gratis";
   /* trocar pra gratis respeita o limite 5 capitulos x 5 paginas */
@@ -2898,11 +2902,14 @@ async function salvarGeneroAreaObra(id){
     if(maior>=0){ toast("Não dá pra deixar grátis: o capítulo "+(maior+1)+" passou de 5 páginas. "+aviso); return; }
     if(total>25){ toast("Não dá pra deixar grátis: passou do limite. "+aviso); return; }
   }
-  try{ await obraRef(id).update({genero, area}); }
+  /* atualizadoEm junto: a assinatura do cache do catalogo usa id:atualizadoEm,
+     entao o titulo novo chega no catalogo/perfil/estante/busca dos outros aparelhos */
+  try{ await obraRef(id).update({titulo, genero, area, atualizadoEm:Date.now()}); }
   catch(e){ falhou(); return; }
-  o.genero = genero; o.area = area;
+  o.titulo = titulo; o.genero = genero; o.area = area;
+  const livro = LIVROS.find(x=>String(x.id)===String(id)); if(livro){ livro.titulo = titulo; livro.genero = genero; livro.area = area; }
   await carregarObras(); await telaObra(id);
-  toast(area==="gratis" ? "Obra grátis salva" : "Obra Premium salva");
+  toast("Título salvo: "+titulo);
 }
 function fotoPersonagem(p, tamanho){
   if(p.foto) return `<img src="${p.foto}" style="width:${tamanho}px;height:${tamanho}px;border-radius:50%;object-fit:cover;box-shadow:0 8px 18px rgba(0,0,0,.25)">`;
