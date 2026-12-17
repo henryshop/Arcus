@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#17102b">
-<script>window.ARCUS_VERSAO = "2026-12-17 07:55";</script>
+<script>window.ARCUS_VERSAO = "2026-12-17 08:05";</script>
 <script>
 /* ===== boot seguro: independe do app; nunca fica em carregando/preto ===== */
 (function(){
@@ -7669,29 +7669,114 @@ telaPerfilAutora = async nick => {
     ultimaPosCaretEditor={x:pos.x,y:pos.y,k:k};
     return pos;
   }
-  /* rola o MINIMO e so se a linha do cursor ficar abaixo do
-     teclado (visualViewport encolhido). Selecionar, digitar ou
-     trocar de pagina com a linha visivel nao mexe a tela; fechar
-     o teclado tambem nao puxa de volta. */
+  /* Teclado x rolagem (apagado e refeito): a conta antiga somava
+     vv.offsetTop ao limite -- sistemas de coordenadas misturados,
+     porque getBoundingClientRect ja e relativo a visual viewport
+     -- e rolava de menos exatamente o offsetTop (ultima linha
+     atras do teclado, editar as cegas). Tambem nao havia espaco
+     pra rolar (documento acabava no Salvar capitulo e o scrollBy
+     batia no fim) e o portao innerHeight-80 desligava tudo
+     quando o aparelho redimensiona o layout junto com o teclado.
+     Agora: altura cheia capturada com o teclado fechado; teclado
+     aberto = visualViewport encolheu mais de 120px dela. Aberto,
+     cria espaco de rolagem da altura do teclado (padding-bottom
+     dinamico no body, por cima dos 98px da folha de estilo) e
+     rola o MINIMO so se a linha do cursor ficar abaixo de
+     vv.height-10 -- cursor no meio da pagina, tela parada.
+     Fechar remove o espaco e restaura o scrollY de antes de
+     abrir, sem salto (inclusive o pan atrasado do Chrome, pela
+     reconferencia de 300ms). resize+scroll do visualViewport
+     reconferem apos a animacao; scroll sem resize recente e
+     rolagem manual da pessoa e nao e contrariado. */
   let rafViewportEditor=0, viewportEditorLigado=false;
+  let alturaCheiaEditor=0, larguraCheiaEditor=0;
+  let tecladoAbertoEditor=false, scrollAntesTecladoEditor=null;
+  let restaurarScrollEditor=null, restaurarScrollAteEditor=0;
+  let timerReconferirTeclado=0, ultimoResizeViewportEditor=0;
+  function aplicarEspacoTecladoEditor(px){
+    if(!document.body) return;
+    if(px>0) document.body.style.setProperty("padding-bottom",(98+px)+"px","important");
+    else document.body.style.removeProperty("padding-bottom");
+  }
   function ajustarCursorAcimaTeclado(){
     cancelAnimationFrame(rafViewportEditor);
     rafViewportEditor=requestAnimationFrame(()=>{
-      const ta=campoOcultoEditor(), folha=campoEditor();
-      if(!ta||!folha||document.activeElement!==ta||modoEditarImagem) return;
       const vv=window.visualViewport;
       if(!vv) return;
-      if(vv.height>window.innerHeight-80) return; /* teclado fechado */
-      ancorarOcultoEditor();
-      const r=ta.getBoundingClientRect();
-      const limite=vv.offsetTop+vv.height-10;
-      if(r.bottom>limite) window.scrollBy(0,r.bottom-limite);
+      /* girou o aparelho: a altura cheia antiga nao vale mais */
+      if(larguraCheiaEditor&&Math.abs(vv.width-larguraCheiaEditor)>40){
+        alturaCheiaEditor=vv.height; larguraCheiaEditor=vv.width;
+        tecladoAbertoEditor=false; scrollAntesTecladoEditor=null;
+        restaurarScrollEditor=null;
+        aplicarEspacoTecladoEditor(0);
+        return;
+      }
+      larguraCheiaEditor=vv.width;
+      if(vv.height>alturaCheiaEditor) alturaCheiaEditor=vv.height;
+      const alturaTeclado=alturaCheiaEditor-vv.height;
+      const folha=campoEditor(), ta=campoOcultoEditor();
+      if(alturaTeclado>120){
+        /* teclado aberto (ou abrindo): espaco pra rolar primeiro,
+           depois o minimo pra linha do cursor aparecer */
+        if(!tecladoAbertoEditor){
+          tecladoAbertoEditor=true;
+          scrollAntesTecladoEditor=window.scrollY||0;
+          restaurarScrollEditor=null;
+        }
+        aplicarEspacoTecladoEditor(alturaTeclado);
+        if(!ta||!folha||document.activeElement!==ta||modoEditarImagem) return;
+        ancorarOcultoEditor();
+        const r=ta.getBoundingClientRect();
+        const limite=vv.height-10;
+        if(r.bottom>limite) window.scrollBy(0,r.bottom-limite);
+      }else if(tecladoAbertoEditor){
+        /* teclado fechou: tira o espaco e volta pra onde estava
+           antes de abrir -- so dentro do editor; fora dele quem
+           manda na rolagem e a tela nova */
+        tecladoAbertoEditor=false;
+        aplicarEspacoTecladoEditor(0);
+        if(folha&&scrollAntesTecladoEditor!=null){
+          restaurarScrollEditor=scrollAntesTecladoEditor;
+          restaurarScrollAteEditor=Date.now()+400;
+          if(Math.abs((window.scrollY||0)-restaurarScrollEditor)>1)
+            window.scrollTo(0,restaurarScrollEditor);
+        }
+        scrollAntesTecladoEditor=null;
+      }else if(restaurarScrollEditor!=null){
+        /* pan atrasado do Chrome depois de fechar: corrige dentro
+           da janela curta; depois dela a rolagem e da pessoa */
+        if(folha&&Date.now()<restaurarScrollAteEditor
+           &&Math.abs((window.scrollY||0)-restaurarScrollEditor)>1)
+          window.scrollTo(0,restaurarScrollEditor);
+        else restaurarScrollEditor=null;
+      }
     });
   }
+  function reconferirTecladoEditor(){
+    clearTimeout(timerReconferirTeclado);
+    timerReconferirTeclado=setTimeout(ajustarCursorAcimaTeclado,300);
+  }
   function ligarViewportEditor(){
-    if(viewportEditorLigado||!window.visualViewport) return;
+    const vv=window.visualViewport;
+    if(!vv) return;
+    /* captura a altura cheia entrando no editor (teclado fechado) */
+    if(!tecladoAbertoEditor&&vv.height>alturaCheiaEditor){
+      alturaCheiaEditor=vv.height; larguraCheiaEditor=vv.width;
+    }
+    if(viewportEditorLigado) return;
     viewportEditorLigado=true;
-    window.visualViewport.addEventListener("resize",ajustarCursorAcimaTeclado);
+    vv.addEventListener("resize",()=>{
+      ultimoResizeViewportEditor=Date.now();
+      ajustarCursorAcimaTeclado();
+      reconferirTecladoEditor();
+    });
+    vv.addEventListener("scroll",()=>{
+      /* pan/animacao do navegador logo apos o resize: reconfere.
+         Scroll manual da pessoa, sem resize recente, nao e
+         contrariado -- ela pode olhar outra parte da folha com
+         o teclado aberto. */
+      if(Date.now()-ultimoResizeViewportEditor<700) reconferirTecladoEditor();
+    });
   }
   function sincronizarOculto(focar){
     const ta=campoOcultoEditor(); if(!ta) return;
@@ -9613,6 +9698,9 @@ telaPerfilAutora = async nick => {
     converterFmtAntigo:converterFmtAntigo,limparMarcadoresFmt:limparMarcadoresFmt,
     htmlFormatadoEditor:htmlFormatadoEditor,semMarcadoresFmt:semMarcadoresFmt,
     normalizarEditorComCursor:normalizarEditorComCursor,normalizarTextoAntigo:normalizarTextoAntigo,ancorarOcultoEditor:ancorarOcultoEditor,
+    ajustarCursorAcimaTeclado:ajustarCursorAcimaTeclado,ligarViewportEditor:ligarViewportEditor,
+    estadoTecladoEditor:function(){ return {alturaCheia:alturaCheiaEditor,
+      aberto:tecladoAbertoEditor,scrollAntes:scrollAntesTecladoEditor}; },
     proporcaoEfetiva:proporcaoEfetiva,htmlImgRecortada:htmlImgRecortada,
     layoutEditor:layoutEditor,offsetPorPontoEditor:offsetPorPontoEditor,
     selecionarPalavraEditor:selecionarPalavraEditor,posicaoOffsetEditor:posicaoOffsetEditor,
