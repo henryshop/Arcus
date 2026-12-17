@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#17102b">
-<script>window.ARCUS_VERSAO = "2026-12-17 00:15";</script>
+<script>window.ARCUS_VERSAO = "2026-12-17 00:25";</script>
 <script>
 /* ===== boot seguro: independe do app; nunca fica em carregando/preto ===== */
 (function(){
@@ -7450,7 +7450,7 @@ telaPerfilAutora = async nick => {
     });
     /* capitulo inteiro pela regua da leitura (dividirEmPaginas do
        layout): texto contorna a imagem e o excesso pula de pagina */
-    const completo=[limpos.filter(Boolean).join("\n")]
+    const completo=marcaMetaCapitulo()+[limpos.filter(Boolean).join("\n")]
       .concat(todasImgs.map(marcaImg)).filter(Boolean).join("\n\n");
     paginasEditor=dividirEmPaginas(completo);
     if(paginaEditorAtual>=paginasEditor.length) paginaEditorAtual=paginasEditor.length-1;
@@ -7470,6 +7470,7 @@ telaPerfilAutora = async nick => {
   let limpoAtual="", segmentosRender=[], compondoEditor=false;
   let timerRefluxo=null, refluxoPendente=false, cursorRefluxo=null;
   function campoEditor(){ return document.getElementById("pagina-editor"); }
+  function camadaImagensEditor(){ return document.getElementById("camada-imagens-editor"); }
   function sincronizar(){
     imagensAtual.forEach(img=>img.pagina=paginaEditorAtual);
     paginasEditor[paginaEditorAtual]=montarPagina(limpoAtual,imagensAtual);
@@ -7524,7 +7525,10 @@ telaPerfilAutora = async nick => {
           palavras:seg.palavras,texto:seg.palavras.join(" "),ini:ini,fim:fim});
       });
     });
-    return {geo:geo,segmentos:segmentos};
+    /* excesso alem do fundo nao desenha escondido: e proxima pagina
+       (o refluxo repagina; aqui so nao renderiza fora da folha) */
+    const dentro=segmentos.filter(seg=>seg.y+geo.linha<=geo.fundo+0.5);
+    return {geo:geo,segmentos:dentro};
   }
   /* nenhum segmento pode cruzar o retangulo de uma imagem */
   function cruzamentosEditor(){
@@ -7586,46 +7590,59 @@ telaPerfilAutora = async nick => {
           +"px;font-family:Georgia,serif;font-style:italic;font-size:"+geo.fonte
           +"px;line-height:"+geo.linha+"px;color:rgba(51,38,26,.45);pointer-events:none;z-index:0"});
     }
+    const desejadosImgs=[];
     imagensAtual.forEach((img,i)=>{
-      desejados.push({chave:"img"+i,tag:"img",img:img,idx:i,
+      desejadosImgs.push({chave:"img"+i,tag:"img",img:img,idx:i,
         estilo:"position:absolute;left:"+img.x+"%;top:"+img.y+"%;width:"+img.largura
           +"%;opacity:"+((img.opacidade==null?100:img.opacidade)/100)
           +";transform:translate(-50%,-50%);border-radius:10px;z-index:2;pointer-events:auto;touch-action:none;cursor:grab;box-shadow:0 8px 20px rgba(0,0,0,.25);outline:"
           +(i===imagemSel?"3px solid #a78bfa":"none")});
     });
-    /* diff: reaproveita o no da linha que nao mudou (cursor e
-       composicao do teclado nao sao tocados a toa) */
-    const existentes={};
-    Array.prototype.forEach.call(folha.children,el=>{
-      if(el.dataset&&el.dataset.chave) existentes[el.dataset.chave]=el;
-    });
-    const usados=new Set();
-    desejados.forEach(d=>{
-      let el=existentes[d.chave];
-      if(!el||el.tagName.toLowerCase()!==d.tag){
-        el=document.createElement(d.tag); el.dataset.chave=d.chave;
-      }
-      usados.add(el);
-      const assinatura=[d.estilo,d.texto||"",d.html||"",
-        d.seg?d.seg.ini+":"+d.seg.fim:"",d.img?d.img.src.length+":"+d.idx:""].join("|");
-      if(el.dataset.assinatura!==assinatura){
-        el.style.cssText=d.estilo;
-        if(d.tag==="img"){
-          if(el.src!==d.img.src) el.src=d.img.src;
-          el.alt=""; el.draggable=false; el.contentEditable="false";
-          el.dataset.idx=d.idx; ligarArrasto(el);
-        }else if(d.html!=null){ el.innerHTML=d.html; el.contentEditable="false"; }
-        else if(el.textContent!==d.texto) el.textContent=d.texto;
-        if(d.seg){ el.dataset.ini=d.seg.ini; el.dataset.fim=d.seg.fim; delete el.dataset.vazio; }
-        if(d.vazio){ el.dataset.ini=0; el.dataset.fim=0; el.dataset.vazio="1"; }
-        if(d.editavel===false) el.contentEditable="false";
-        el.dataset.assinatura=assinatura;
-      }
-      folha.appendChild(el);
-    });
-    Array.prototype.slice.call(folha.children).forEach(el=>{
-      if(!usados.has(el)) el.remove();
-    });
+    /* diff: reaproveita o no que nao mudou e NUNCA move no que ja
+       esta na posicao (appendChild incondicional removia/reinseria
+       a imagem capturada e o Chrome cancelava o arrasto). Imagem em
+       gesto nao e tocada: o pointermove ja atualizou o estilo dela,
+       aqui so os segmentos de texto redesenham. */
+    const reconciliar=(container,lista)=>{
+      if(!container) return;
+      const existentes={};
+      Array.prototype.forEach.call(container.children,el=>{
+        if(el.dataset&&el.dataset.chave) existentes[el.dataset.chave]=el;
+      });
+      const usados=new Set();
+      lista.forEach((d,indice)=>{
+        let el=existentes[d.chave];
+        if(!el||el.tagName.toLowerCase()!==d.tag){
+          el=document.createElement(d.tag); el.dataset.chave=d.chave;
+        }
+        usados.add(el);
+        const emGesto=!!(d.img&&el.dataset.arrastando);
+        if(!emGesto){
+          const assinatura=[d.estilo,d.texto||"",d.html||"",
+            d.seg?d.seg.ini+":"+d.seg.fim:"",d.img?d.img.src.length+":"+d.idx:""].join("|");
+          if(el.dataset.assinatura!==assinatura){
+            el.style.cssText=d.estilo;
+            if(d.tag==="img"){
+              if(el.src!==d.img.src) el.src=d.img.src;
+              el.alt=""; el.draggable=false; el.contentEditable="false";
+              el.dataset.idx=d.idx; ligarArrasto(el);
+            }else if(d.html!=null){ el.innerHTML=d.html; el.contentEditable="false"; }
+            else if(el.textContent!==d.texto) el.textContent=d.texto;
+            if(d.seg){ el.dataset.ini=d.seg.ini; el.dataset.fim=d.seg.fim; delete el.dataset.vazio; }
+            if(d.vazio){ el.dataset.ini=0; el.dataset.fim=0; el.dataset.vazio="1"; }
+            if(d.editavel===false) el.contentEditable="false";
+            el.dataset.assinatura=assinatura;
+          }
+          if(container.children[indice]!==el)
+            container.insertBefore(el,container.children[indice]||null);
+        }
+      });
+      Array.prototype.slice.call(container.children).forEach(el=>{
+        if(!usados.has(el)&&!el.dataset.arrastando) el.remove();
+      });
+    };
+    reconciliar(folha,desejados);
+    reconciliar(camadaImagensEditor(),desejadosImgs);
     atualizarControlesImg(); atualizarContador();
     if(opcoes.cursorIni!=null&&(opcoes.manterFoco||folha.contains(document.activeElement)))
       restaurarSelecaoEditor(opcoes.cursorIni,opcoes.cursorFim==null?opcoes.cursorIni:opcoes.cursorFim);
@@ -7723,9 +7740,17 @@ telaPerfilAutora = async nick => {
     const ponteiros=new Map(); let dist0=0,larg0=0,raf=0;
     el.addEventListener("pointerdown",e=>{
       e.preventDefault(); e.stopPropagation();
-      imagemSel=Number(el.dataset.idx); desenharFolhaEditor();
-      ponteiros.set(e.pointerId,{x:e.clientX,y:e.clientY});
+      /* captura PRIMEIRO e seleciona sem redesenhar a folha: redesenho
+         movia o no capturado e o gesto morria (pointercancel) */
       try{ el.setPointerCapture(e.pointerId); }catch(err){}
+      el.dataset.arrastando="1";
+      imagemSel=Number(el.dataset.idx);
+      const camada=camadaImagensEditor();
+      if(camada) Array.prototype.forEach.call(camada.children,outra=>{
+        outra.style.outline=outra===el?"3px solid #a78bfa":"none";
+      });
+      atualizarControlesImg();
+      ponteiros.set(e.pointerId,{x:e.clientX,y:e.clientY});
       const img=imagensAtual[imagemSel];
       if(ponteiros.size===2&&img){
         const v=Array.from(ponteiros.values());
@@ -7749,7 +7774,10 @@ telaPerfilAutora = async nick => {
         img.y=(e.clientY-r.top)/r.height*100;
         clampImgEditor(img,propEl);
       }
-      /* texto contorna ao vivo enquanto arrasta */
+      /* move so o estilo da imagem; os segmentos redesenham no rAF
+         sem tocar no no dela (diff pula imagem em gesto) */
+      el.style.left=img.x+"%"; el.style.top=img.y+"%";
+      el.style.width=img.largura+"%";
       cancelAnimationFrame(raf);
       raf=requestAnimationFrame(()=>desenharFolhaEditor());
     });
@@ -7757,6 +7785,7 @@ telaPerfilAutora = async nick => {
       if(!ponteiros.has(e.pointerId)) return;
       ponteiros.delete(e.pointerId);
       if(ponteiros.size) return;
+      cancelAnimationFrame(raf); delete el.dataset.arrastando;
       const sel=Number(el.dataset.idx);
       sincronizar(); refluirPaginas(); carregarPaginaAtual();
       imagemSel=Math.min(sel,imagensAtual.length-1);
@@ -7902,7 +7931,11 @@ telaPerfilAutora = async nick => {
       +'<b id="contador-pagina-editor">Página '+(paginaEditorAtual+1)+' de '+paginasEditor.length+'</b>'
       +'<button class="btn sec" style="padding:8px 14px" onclick="mudarPaginaNova(1)">Próxima →</button></div>'
       +'<div class="campo"><label>Texto</label>'
-      +'<div id="caixa-pagina-editor"><div id="pagina-editor" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Texto do capítulo" spellcheck="true" style="position:relative;width:100%;max-width:360px;aspect-ratio:360/560;margin:0 auto;background:linear-gradient(105deg,#efe3c8 0%,#fffdf5 12%,#fffdf5 88%,#f3e8cf 100%);color:#33261a;border-radius:6px 16px 16px 6px;box-shadow:inset 16px 0 26px rgba(120,84,40,.20);overflow:hidden;outline:none;caret-color:#7c3aed;-webkit-user-select:text;user-select:text"></div></div>'
+      +'<div id="caixa-pagina-editor" style="position:relative;width:100%;max-width:360px;aspect-ratio:360/560;margin:0 auto">'
+      +'<div id="pagina-editor" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Texto do capítulo" spellcheck="true" style="position:absolute;inset:0;width:100%;height:100%;background:linear-gradient(105deg,#efe3c8 0%,#fffdf5 12%,#fffdf5 88%,#f3e8cf 100%);color:#33261a;border-radius:6px 16px 16px 6px;box-shadow:inset 16px 0 26px rgba(120,84,40,.20);overflow:hidden;outline:none;caret-color:#7c3aed;-webkit-user-select:text;user-select:text"></div>'
+      /* camada de imagens IRMA, fora do contenteditable, mesma
+         geometria da folha: toque na imagem nao vira caret/selecao */
+      +'<div id="camada-imagens-editor" style="position:absolute;inset:0;overflow:hidden;border-radius:6px 16px 16px 6px;pointer-events:none;z-index:2"></div></div>'
       +'<div id="img-controles" style="display:none;flex-direction:column;gap:10px;margin-top:10px;padding:12px;border:1px solid rgba(167,139,250,.45);border-radius:14px">'
       +'<b style="font-size:13px">Imagem selecionada</b>'
       +'<label style="font-size:12px;font-weight:700">Tamanho<input type="range" id="img-tamanho" min="15" max="100" value="70" style="width:100%"></label>'
@@ -7938,14 +7971,24 @@ telaPerfilAutora = async nick => {
       restaurarSelecaoEditor(limpoAtual.length,limpoAtual.length);
     });
     const controles=document.getElementById("img-controles");
+    let rafSlider=0;
+    const repaginarSlider=()=>{
+      const img=imagensAtual[imagemSel]; const src=img?img.src:null;
+      sincronizar(); refluirPaginas(); carregarPaginaAtual();
+      if(src){ const i=imagensAtual.findIndex(x=>x.src===src); if(i>=0) imagemSel=i; }
+      desenharFolhaEditor(); atualizarContador(); salvarRascunho();
+    };
     controles.querySelector("#img-tamanho").addEventListener("input",e=>{
       const img=imagensAtual[imagemSel]; if(!img) return;
       img.largura=Number(e.target.value); clampImgEditor(img);
-      desenharFolhaEditor(); sincronizar(); salvarRascunho();
+      desenharFolhaEditor(); sincronizar();
+      /* repagina AO VIVO: excesso pula de pagina e o contador
+         atualiza durante o slider, nao so ao soltar */
+      cancelAnimationFrame(rafSlider);
+      rafSlider=requestAnimationFrame(repaginarSlider);
     });
     controles.querySelector("#img-tamanho").addEventListener("change",()=>{
-      sincronizar(); refluirPaginas(); carregarPaginaAtual();
-      desenharFolhaEditor(); salvarRascunho();
+      cancelAnimationFrame(rafSlider); repaginarSlider();
     });
     controles.querySelector("#img-opacidade").addEventListener("input",e=>{
       const img=imagensAtual[imagemSel]; if(!img) return;
