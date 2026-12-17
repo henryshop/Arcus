@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#17102b">
-<script>window.ARCUS_VERSAO = "2026-12-17 02:10";</script>
+<script>window.ARCUS_VERSAO = "2026-12-17 02:15";</script>
 <script>
 /* ===== boot seguro: independe do app; nunca fica em carregando/preto ===== */
 (function(){
@@ -8322,9 +8322,17 @@ telaPerfilAutora = async nick => {
     selIniEditor=0; selFimEditor=0;
     carregarPaginaAtual();
     const folha=campoEditor(), ta=campoOcultoEditor();
-    /* toolbar nao rouba foco/selecao do teclado */
+    /* Toolbar (B/I/U, Titulo, Anterior/Proxima) nao rouba
+       foco/selecao do teclado: cancela so o mousedown de
+       compatibilidade, que e quem transfere o foco pro botao e
+       derruba o teclado/perde a selecao. NAO cancelar o
+       pointerdown: no Chrome Android isso tambem matava o click
+       seguinte e o B/I/U nao formatava nada. Com o mousedown
+       cancelado o click dispara normal, formatarPagina usa a
+       selecao do modelo e sincronizarOculto(true) mantem o
+       teclado aberto. */
     document.querySelectorAll(".btn-ferramenta").forEach(b=>{
-      b.addEventListener("pointerdown",e=>e.preventDefault());
+      b.addEventListener("mousedown",e=>e.preventDefault());
     });
     /* Gesto da folha: touch-action:pan-y deixa o navegador rolar a
        pagina no arrasto vertical (ele assume o gesto e dispara
@@ -8332,7 +8340,16 @@ telaPerfilAutora = async nick => {
        pointerup, pra comecar a rolar nao abrir o teclado nem mover
        o cursor); arrasto horizontal seleciona. Antes era
        touch-action:none + preventDefault + captura no pointerdown:
-       todo arrasto virava selecao e a pagina ficava travada. */
+       todo arrasto virava selecao e a pagina ficava travada.
+       Timing do foco: o toque foca o textarea oculto no pointerup,
+       mas logo depois o Chrome dispara o mousedown de
+       compatibilidade sobre a folha (div sem tabindex) e a acao
+       padrao dele rouba o foco pro body: teclado subia e baixava
+       rapido. Cancelar esse mousedown mantem o foco no textarea
+       sem tocar no gesto: rolagem vertical continua pelo
+       touch-action:pan-y/pointercancel e o toque continua
+       posicionando o cursor no pointerup. */
+    folha.addEventListener("mousedown",e=>e.preventDefault());
     let gestoFolha=null, rafToque=0;
     const offsetDoToque=e=>{
       const r=folha.getBoundingClientRect();
