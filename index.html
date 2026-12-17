@@ -9,7 +9,7 @@
 <meta name="theme-color" content="#17102b">
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.googleusercontent.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://www.gstatic.com; object-src 'none'; base-uri 'self'; form-action 'self'">
-<script>window.ARCUS_VERSAO = "2026-12-17 16:37";</script>
+<script>window.ARCUS_VERSAO = "2026-12-17 18:53";</script>
 <script>
 /* ===== lote1 XSS: validacao/escape de tudo que vem do Firestore/usuario ===== */
 function escTextoArcus(v){ return String(v==null?"":v).replace(/[&<>"']/g,function(c){
@@ -447,7 +447,7 @@ async function criarContaEmail(destino){
   if(senha !== confirma){ toast("As senhas não conferem"); return; }
   if(senha.length<8){ toast("Senha nova: usa pelo menos 8 caracteres"); return; }
   if(nomeDigitado && /[✓✔☑]/.test(nomeDigitado)){ toast("No nome não use símbolo de verificado"); return; }
-  if(/arcus/i.test(nomeDigitado)){ toast("Esse nome é do perfil oficial do Arcus"); return; }
+  if(/^arcus(\b|\s|_|\.|$)/i.test(nomeDigitado.trim())){ toast("Esse nome é do perfil oficial do Arcus"); return; }
   if(usuarioDigitado && !/^[a-z0-9._-]{2,30}$/.test(usuarioDigitado)){
     toast("No @ use só letras sem acento, números, ponto, _ ou -"); return; }
   if(usuarioDigitado && usuarioReservadoArcus(usuarioDigitado)){
@@ -459,6 +459,7 @@ async function criarContaEmail(destino){
       if(dono && dono.uid){ toast("Este usuário já está sendo usado. Escolha outro @."); return; }
     }
     const cred = await auth.createUserWithEmailAndPassword(email, senha);
+    if(window.__arcusPrepararConta) __arcusPrepararConta(cred.user.uid);
     meuNome = nomeProprioArcus(email, nomeDigitado);
     meuUsuario = usuarioDigitado
       || await gerarUsuarioUnicoArcus(email, nomeDigitado, cred.user.uid);
@@ -521,6 +522,7 @@ async function entrarGoogle(destino){
       throw e;
     }
     const ref = db.collection("usuarios").doc(cred.user.uid);
+    if(window.__arcusPrepararConta) __arcusPrepararConta(cred.user.uid);
     if(!(await ref.get()).exists){
       meuNome = nomeProprioArcus(cred.user.email, cred.user.displayName);
       meuUsuario = await gerarUsuarioUnicoArcus(cred.user.email, cred.user.displayName, cred.user.uid);
@@ -553,6 +555,9 @@ async function entrarAdmin(){
     if(!ehAdminDe(cred.user)){ toast(ADMINS.includes(cred.user.email)
       ? "Confirme o e-mail desta conta administradora antes de entrar"
       : "Essa conta não é administradora"); await auth.signOut(); return; }
+    if(window.__arcusPrepararConta) __arcusPrepararConta(cred.user.uid);
+    usuarioAtual=cred.user; carregarLocal(cred.user.uid);
+    await carregarPerfil(cred.user);
     ehAdmin = true; entrarApp();
   }catch(e){ erroAuth(e); }
   finally{ loginEmAndamento=false; travarBotoesLogin(false); }
@@ -755,9 +760,11 @@ async function carregarPerfil(u){
       }
     }
     if("foto" in d){ minhaFoto = d.foto || "";
-      try{ if(minhaFoto) localStorage.removeItem("arcus_sem_foto_"+u.uid);
-        else localStorage.setItem("arcus_sem_foto_"+u.uid,"1"); }catch(e){} }
+      /* campo vazio lido NAO e remocao explicita: nao cria flag
+         (flag so nasce no removerFotoPerfil, neste aparelho) */
+      try{ if(minhaFoto) localStorage.removeItem("arcus_sem_foto_"+u.uid); }catch(e){} }
     if(typeof d.bio==="string") minhaBio = normalizarBio(d.bio);
+    window.__arcusPerfilNuvemUid=u.uid; /* estado veio da nuvem nesta sessao */
     if(Array.isArray(d.estante) && d.estante.length) estanteIds = d.estante;
     if(d.progresso) LIVROS.forEach(l=>{ if(d.progresso[l.id]) l.lidas = Math.max(l.lidas||0, d.progresso[l.id]); });
     plano = ehAdmin || d.plano==="premium" ? "premium" : "gratis"; premiumAte = 0;
@@ -846,7 +853,8 @@ function salvarLocal(){
   if(window.__assinaturaSalvarLocal!==assinaturaSalvar){
     window.__assinaturaSalvarLocal=assinaturaSalvar;
     clearTimeout(nuvemTimer);
-    nuvemTimer = setTimeout(()=>{ if(db && usuarioAtual && usuarioAtual.uid===uidSalvar) db.collection("usuarios").doc(uidSalvar).set(
+    nuvemTimer = setTimeout(()=>{ if(db && usuarioAtual && usuarioAtual.uid===uidSalvar
+      && window.__arcusEstadoNuvemUid===uidSalvar) db.collection("usuarios").doc(uidSalvar).set(
       {estante:estanteUniao, progresso:lidasUniao},{merge:true}).catch(()=>{ window.__assinaturaSalvarLocal=""; }); }, 4000);
   }
   try{ localStorage.setItem("arcus_"+uidSalvar, JSON.stringify({
@@ -1224,10 +1232,14 @@ function meuAvatar(tamanho){
 function trocarFotoPerfil(input){
   const arq = input.files && input.files[0]; input.value = ""; if(!arq) return;
   editarImagemArquivo(arq, {titulo:"Encaixar foto de perfil", largura:256, altura:256, redondo:true,
-    aoSalvar: url => {
+    aoSalvar: async url => {
+      if(window.__arcusContaOficial===true){
+        if(await window.__arcusImagemOficial("foto",url)) toast("Foto atualizada ✓");
+        telaEditarPerfil(); return;
+      }
       minhaFoto = url;
       try{ if(usuarioAtual) localStorage.removeItem("arcus_sem_foto_"+usuarioAtual.uid); }catch(e){}
-      try{ if(usuarioAtual){ const c=JSON.parse(localStorage.getItem("arcus_perfil_"+usuarioAtual.uid)||"{}"); c.foto=minhaFoto; if(meuBanner) c.banner=meuBanner; localStorage.setItem("arcus_perfil_"+usuarioAtual.uid, JSON.stringify(c)); } }catch(e){}
+      try{ if(usuarioAtual){ const c=JSON.parse(localStorage.getItem("arcus_perfil_"+usuarioAtual.uid)||"{}"); c.foto=minhaFoto; if(typeof meuBanner!=="undefined"&&meuBanner) c.banner=meuBanner; localStorage.setItem("arcus_perfil_"+usuarioAtual.uid, JSON.stringify(c)); } }catch(e){}
       if(usuarioAtual && db) db.collection("usuarios").doc(usuarioAtual.uid).set({foto:minhaFoto},{merge:true})
         .then(()=>{ publicarPerfilPublico(); toast("Foto de perfil atualizada"); })
         .catch(()=>toast("Foto aplicada, mas não salvou na nuvem"));
@@ -1236,6 +1248,10 @@ function trocarFotoPerfil(input){
 }
 async function removerFotoPerfil(){
   if(!confirm("Remover sua foto de perfil?")) return;
+  if(window.__arcusContaOficial===true){
+    if(await window.__arcusImagemOficial("foto","")) toast("Foto removida");
+    telaEditarPerfil(); return;
+  }
   minhaFoto="";
   try{
     if(usuarioAtual){
@@ -1257,6 +1273,10 @@ async function removerFotoPerfil(){
 }
 async function removerBannerPerfil(){
   if(!confirm("Remover seu banner?")) return;
+  if(window.__arcusContaOficial===true){
+    if(await window.__arcusImagemOficial("banner","")) toast("Banner removido");
+    telaEditarPerfil(); return;
+  }
   meuBanner="";
   try{
     if(usuarioAtual){
@@ -2381,7 +2401,7 @@ async function salvarPerfil(){
   const bioNova = normalizarBio((document.getElementById("edit-bio")||{}).value||"");
   if(usuario && !/^[a-z0-9._-]{2,30}$/.test(usuario)){ toast("No @ use só letras sem acento, números, ponto, _ ou -"); return; }
   if(usuario && usuarioReservadoArcus(usuario)){ toast("Esse @ é reservado do Arcus. Escolha outro @."); return; }
-  if(nome && (/[✓✔☑]/.test(nome) || /arcus/i.test(nome))){
+  if(nome && (/[✓✔☑]/.test(nome) || /^arcus(\b|\s|_|\.|$)/i.test(nome.trim()))){
     toast("Esse nome é do perfil oficial do Arcus"); return; }
   if(!usuarioAtual){ toast("Entre na conta primeiro"); return; }
   const uidSalvar=usuarioAtual.uid, antigo=meuUsuario;
@@ -2403,11 +2423,21 @@ async function salvarPerfil(){
         throw new Error("usuario-em-uso");
       const dadosPerfil={nome:nomeFinal,usuario:usuarioFinal,uid:uidSalvar,
         atualizadoEm:Date.now(),atual:true,bio:bioNova};
-      dadosPerfil.foto=minhaFoto||"";
-      dadosPerfil.banner=(typeof meuBanner!=="undefined"&&meuBanner)?meuBanner:"";
+      /* vazio so com remocao explicita; global ainda nao carregado
+         omite o campo e o merge preserva o que esta no banco */
+      var semFotoSalvar=false,semBannerSalvar=false;
+      try{ semFotoSalvar=localStorage.getItem("arcus_sem_foto_"+uidSalvar)==="1";
+        semBannerSalvar=localStorage.getItem("arcus_sem_banner_"+uidSalvar)==="1"; }catch(e){}
+      if(minhaFoto&&!semFotoSalvar) dadosPerfil.foto=minhaFoto;
+      else if(semFotoSalvar) dadosPerfil.foto="";
+      if(typeof meuBanner!=="undefined"&&meuBanner&&!semBannerSalvar)
+        dadosPerfil.banner=meuBanner;
+      else if(semBannerSalvar) dadosPerfil.banner="";
       tx.set(refNovo,dadosPerfil,{merge:true});
-      tx.set(db.collection("usuarios").doc(uidSalvar),
-        {nome:nomeFinal,usuario:usuarioFinal,foto:minhaFoto||"",bio:bioNova},{merge:true});
+      var dadosUsuarioSalvar={nome:nomeFinal,usuario:usuarioFinal,bio:bioNova};
+      if("foto" in dadosPerfil) dadosUsuarioSalvar.foto=dadosPerfil.foto;
+      if("banner" in dadosPerfil) dadosUsuarioSalvar.banner=dadosPerfil.banner;
+      tx.set(db.collection("usuarios").doc(uidSalvar),dadosUsuarioSalvar,{merge:true});
       if(antigo && antigo!==usuarioFinal)
         tx.set(db.collection("perfis").doc(antigo),
           {atual:false,uid:uidSalvar,usuario:antigo},{merge:true});
@@ -2424,7 +2454,7 @@ async function salvarPerfil(){
   meuNome=nomeFinal; meuUsuario=usuarioFinal; minhaBio=bioNova;
   try{ const cacheAnt=JSON.parse(localStorage.getItem("arcus_perfil_"+uidSalvar)||"{}");
     localStorage.setItem("arcus_perfil_"+uidSalvar,
-    JSON.stringify({nome:meuNome,usuario:meuUsuario,plano,premiumAte,premiumOrigem:cacheAnt.premiumOrigem||"",premiumConfirmadoEm:cacheAnt.premiumConfirmadoEm||0,bloqueio:cacheAnt.bloqueio||"",foto:minhaFoto,bio:minhaBio,banner:cacheAnt.banner||""})); }catch(e){}
+    JSON.stringify({nome:meuNome,usuario:meuUsuario,plano,premiumAte,premiumOrigem:cacheAnt.premiumOrigem||"",premiumConfirmadoEm:cacheAnt.premiumConfirmadoEm||0,bloqueio:cacheAnt.bloqueio||"",foto:minhaFoto||cacheAnt.foto||"",bio:minhaBio,banner:(typeof meuBanner!=="undefined"&&meuBanner)||cacheAnt.banner||""})); }catch(e){}
   toast("Perfil atualizado");
   telaPerfil();
 }
@@ -2590,7 +2620,7 @@ async function excluirMinhaConta(){
     const foraDoAr=obras.docs.filter(d=>(d.data()||{}).status!=="bloqueado");
     for(let i=0;i<foraDoAr.length;i+=400){
       const lote=db.batch();
-      foraDoAr.slice(i,i+400).forEach(d=>lote.update(d.ref,{status:"rascunho",atualizadoEm:Date.now()}));
+      foraDoAr.slice(i,i+400).forEach(d=>lote.update(d.ref,{status:"rascunho",atualizadoEm:Math.max(Date.now(),((d.data()||{}).atualizadoEm||0)+1)}));
       await lote.commit();
     }
     if(meuUsuario){
@@ -2624,6 +2654,8 @@ async function ativarPremiumInterna(){
   const codigo = campo.value.trim().toUpperCase();
   if(!/^ARCUS-[A-Z0-9]{8,12}$/.test(codigo)){ toast("Código inválido. Confere e digita de novo"); return; }
   if(!usuarioAtual){ toast("Entre na sua conta primeiro"); return; }
+  if(!contaConfirmadaArcus()){
+    toast("Confirme seu e-mail antes de ativar o código — reenvie em Perfil → Configurações"); return; }
   const uid = usuarioAtual.uid, ref = db.collection("codigos").doc(codigo);
   let somou=0, anteriorSumiu=false;
   let restanteOutroTipo=false;
@@ -2666,7 +2698,10 @@ async function ativarPremiumInterna(){
         if(!aparelhoId){ aparelhoId="ap-"+Date.now().toString(36)
           +Math.random().toString(36).slice(2,10);
           localStorage.setItem("arcus_aparelho_id",aparelhoId); } }catch(e){}
-      t.set(uRef, {codigo, aparelhoPremium:aparelhoId}, {merge:true});
+      if(u.exists) t.set(uRef, {codigo, aparelhoPremium:aparelhoId}, {merge:true});
+      else t.set(uRef, {email:usuarioAtual.email||"",nome:meuNome||"usuario",
+        usuario:meuUsuario||"usuario",plano:"gratis",codigo,
+        aparelhoPremium:aparelhoId,ultimoAcesso:Date.now()});
     });
     await carregarPerfil(usuarioAtual); telaPerfil();
     toast((somou>0 ? "Premium renovado! Somei os "+somou+" dias que ainda restavam" : "Premium ativado!")
@@ -2895,11 +2930,12 @@ async function carregarGestaoReal(){
        (legivel por logados) e vao pro privado, so admin */
     cs.docs.forEach(d=>{ const c=d.data();
       if(c.nome||c.contato){
+        const migrar={}; if(c.nome) migrar.nome=c.nome; if(c.contato) migrar.contato=c.contato;
         db.collection("codigosPrivado").doc(d.id)
-          .set({nome:c.nome||"",contato:c.contato||""},{merge:true})
+          .set(migrar,{merge:true})
           .then(()=>d.ref.update({nome:firebase.firestore.FieldValue.delete(),
             contato:firebase.firestore.FieldValue.delete()})).catch(()=>{});
-        privadoPorCodigo[d.id]={nome:c.nome||"",contato:c.contato||""};
+        privadoPorCodigo[d.id]=Object.assign({},privadoPorCodigo[d.id]||{},migrar);
       } });
     const contas = {}; us.forEach(d=>contas[d.id]=d.data());
     const perfilPorUid = {};
@@ -3359,6 +3395,7 @@ if(auth){
     }catch(e){}
     const ref=db.collection("usuarios").doc(cred.user.uid);
     const eraNovo=!(await ref.get()).exists;
+    if(window.__arcusPrepararConta) __arcusPrepararConta(cred.user.uid);
     if(eraNovo){
       meuNome=nomeProprioArcus(cred.user.email,cred.user.displayName);
       meuUsuario=await gerarUsuarioUnicoArcus(cred.user.email,cred.user.displayName,cred.user.uid);
@@ -3466,6 +3503,16 @@ async function carregarObrasReal(){
         if(!window.__catalogoTruncadoAvisado){ window.__catalogoTruncadoAvisado=true;
           setTimeout(()=>toast("Catálogo com mais de 300 obras: mostrando as 300 primeiras — a busca pode não achar todas"),600); } }
     }
+    /* escrita propria nao espera TTL: minhas obras lidas agora
+       substituem a copia do cache; despublicada sai, nova entra */
+    try{
+      const minhasPorId={}; minhas.docs.forEach(d=>{ minhasPorId[d.id]=d; });
+      pubDocs=pubDocs.filter(d=>!(d.id in minhasPorId)
+        || (minhasPorId[d.id].data()||{}).status==="publicado")
+        .map(d=>minhasPorId[d.id]||d);
+      minhas.docs.forEach(d=>{ if((d.data()||{}).status==="publicado"
+        &&!pubDocs.some(x=>x.id===d.id)) pubDocs.push(d); });
+    }catch(e){}
     const pub={docs:pubDocs};
     OBRAS.splice(0, OBRAS.length, ...minhas.docs.map(d=>{ const x=d.data(); return {id:d.id, titulo:limpo(x.titulo), genero:limpo(x.genero),
       area:x.area, status:x.status==="publicado"?"publicado":"rascunho", real:x.status, catalogo:x.catalogo, capitulos:x.capitulos||0,
@@ -3481,7 +3528,10 @@ async function carregarObrasReal(){
         atualizadoEm:x.atualizadoEm||0}; });
       /* assinatura inclui titulo/capa/lombada: trocou a arte, o cache atualiza */
       const assinatura = enxuto.map(x=>[x.id,x.atualizadoEm||0,x.titulo||"",
-        (x.capa||"").length,(x.lombada||"").length,x.capitulos||0].join(":")).join("|");
+        (x.capa||"").length,(x.lombada||"").length,x.capitulos||0,
+        x.genero||"",x.area||"",x.autora||"",x.completo?1:0,
+        (x.sinopse||"").length,(x.sinopse||"").slice(-24),
+        x.paginasTotal||0,(x.paginasCaps||[]).join(",")].join(":")).join("|");
       if(localStorage.getItem("arcus_catalogo_assinatura")!==assinatura){
         localStorage.setItem("arcus_catalogo", JSON.stringify(enxuto));
         localStorage.setItem("arcus_catalogo_assinatura", assinatura);
@@ -3502,7 +3552,9 @@ async function carregarObrasReal(){
 }
 const perfilBase = carregarPerfil;
 carregarPerfil = async u => {
-  try{ const cacheCat = JSON.parse(localStorage.getItem("arcus_catalogo")||"[]");
+  try{ const idadeCat=Date.now()-Number(localStorage.getItem("arcus_catalogo_em")||0);
+    const cacheCat = idadeCat<30*60*1000
+      ? JSON.parse(localStorage.getItem("arcus_catalogo")||"[]") : [];
     let salvoC = {}; try{ salvoC = JSON.parse(localStorage.getItem("arcus_"+u.uid)).lidas || {}; }catch(e){}
     cacheCat.forEach(x=>{ const id=Number(x.id); if(!id || LIVROS.some(l=>l.id===id)) return;
       LIVROS.push({id, nuvem:true, atualizadoEm:x.atualizadoEm||0, autorUid:x.catalogo?"":x.autorUid, catalogo:!!x.catalogo, titulo:limpo(x.titulo), autora:x.catalogo?(function(){try{return JSON.parse(localStorage.getItem("arcus_oficial_nick")||'"arcus"')||"arcus";}catch(e){return "arcus";}})():limpo(x.autora), capa:/^(data:image\/|https:)[^'"<>\s]+$/.test(x.capa||"")?x.capa:"", genero:limpo(x.genero), area:x.area==="gratis"?"gratis":"paga",
@@ -3641,8 +3693,8 @@ async function salvarDados(id){
   const o0=OBRAS.find(x=>x.id===id);
   const volta=o0&&o0.real==="publicado"&&!ehAdmin&&sinopse!==(o0.sinopse||"");
   if(volta&&!confirm("Editar a sinopse de obra publicada tira ela do ar até a moderação aprovar. Continuar?")) return;
-  try{ await obraRef(id).update(volta?{sinopse,status:"analise",atualizadoEm:Date.now()}:{sinopse,atualizadoEm:Date.now()});
-    if(volta&&typeof notificarModeracao==="function") notificarModeracao({id,titulo:o0.titulo,capa:o0.capa||"",autora:meuUsuario},"analise"); await obraRef(id).collection("privado").doc("notas").set({texto});
+  try{ await obraRef(id).update(volta?{sinopse,status:"analise",atualizadoEm:Math.max(Date.now(),(o0.atualizadoEm||0)+1)}:{sinopse,atualizadoEm:Date.now()});
+    if(volta&&typeof notificarModeracao==="function") notificarModeracao({id,titulo:o0.titulo,capa:o0.capa||"",autora:meuUsuario},"analise"); await obraRef(id).collection("privado").doc("notas").set({texto,atualizadoEm:Date.now()},{merge:true});
     OBRAS.find(x=>x.id===id).sinopse = sinopse; await carregarObras(); toast("Salvo"); }catch(e){ falhou(e); }
 }
 const editorBase = telaEditorCapitulo;
@@ -3693,7 +3745,7 @@ async function voltarParaRascunho(id){
   const o = OBRAS.find(x=>x.id===id);
   if(!o || o.status!=="publicado") return;
   if(!confirm("Voltar “"+o.titulo+"” para rascunho? Ela sai do ar e só você vê, até publicar de novo.")) return;
-  try{ await obraRef(id).update({status:"rascunho",atualizadoEm:Date.now()}); }catch(e){ falhou(e); return; }
+  try{ await obraRef(id).update({status:"rascunho",atualizadoEm:Math.max(Date.now(),(o.atualizadoEm||0)+1)}); }catch(e){ falhou(e); return; }
   o.status = "rascunho"; o.real = "rascunho";
   await carregarObras(); await telaObra(id); toast("Obra voltou para rascunho");
 }
@@ -4701,7 +4753,7 @@ async function enviarArteObra(input, campo){
         const oo0=OBRAS.find(x=>String(x.id)===String(id));
         const voltaArte = oo0 && oo0.real==="publicado" && !ehAdmin;
         if(voltaArte && !confirm("Trocar a "+campo+" de obra publicada tira ela do ar até a moderação aprovar. Continuar?")) return;
-        await obraRef(id).update(voltaArte ? {[campo]:url, status:"analise", atualizadoEm:Date.now()}
+        await obraRef(id).update(voltaArte ? {[campo]:url, status:"analise", atualizadoEm:Math.max(Date.now(),(oo0.atualizadoEm||0)+1)}
           : {[campo]:url, atualizadoEm:Date.now()});
         if(voltaArte && typeof notificarModeracao==="function")
           notificarModeracao({id, titulo:oo0.titulo, capa:capa?url:(oo0.capa||""), autora:meuUsuario}, "analise");
@@ -4716,7 +4768,9 @@ async function enviarArteObra(input, campo){
 /* ===== obra organizada: baloes + personagens com foto ===== */
 let obraAbertaDados = {};
 async function carregarPrivado(id, doc){
-  try{ return (await obraRef(id).collection("privado").doc(doc).get()).data() || {}; }catch(e){ return {}; }
+  try{ const d=await obraRef(id).collection("privado").doc(doc).get();
+    return d.exists?(d.data()||{}):{}; }
+  catch(e){ return {__erroLeitura:true}; }
 }
 const balaoObra = (titulo, resumo, acao) => `
   <button class="item" style="width:100%;text-align:left" onclick="${acao}">
@@ -4727,7 +4781,8 @@ telaObra = async id => {
   const o = OBRAS.find(x=>x.id===id); obraAtual = id;
   const [notas, pers] = await Promise.all([carregarPrivado(id,"notas"), carregarPrivado(id,"personagens")]);
   obraAbertaDados = { sinopse:o.sinopse||"", personagensTexto:notas.texto||"", plot:notas.plot||"",
-    ideias:notas.ideias||"", linha:notas.linha||"", personagens:pers.lista||[] };
+    ideias:notas.ideias||"", linha:notas.linha||"", personagens:pers.lista||[],
+    __erroLeitura:!!(notas.__erroLeitura||pers.__erroLeitura) };
   const caps = Array.from({length:o.capitulos+1},(_,i)=>i+1);
   const paginasCaps = {}, nomesCaps = {};
   let nomesCache={};
@@ -4807,15 +4862,16 @@ async function salvarSecaoObra(chave){
       const voltaSin = o && o.real==="publicado" && !ehAdmin && texto!==(o.sinopse||"");
       if(voltaSin && !confirm("Editar a sinopse de obra publicada tira ela do ar até a moderação aprovar. Continuar?")) return;
       await obraRef(obraAtual).update(voltaSin
-        ? {sinopse:texto, status:"analise", atualizadoEm:Date.now()}
+        ? {sinopse:texto, status:"analise", atualizadoEm:Math.max(Date.now(),(o.atualizadoEm||0)+1)}
         : {sinopse:texto, atualizadoEm:Date.now()});
       if(o) o.sinopse=texto;
       if(voltaSin && typeof notificarModeracao==="function")
         notificarModeracao({id:obraAtual, titulo:o.titulo, capa:o.capa||"", autora:meuUsuario}, "analise");
     }
-    else await obraRef(obraAtual).collection("privado").doc("notas").set(
-      {texto:obraAbertaDados.personagensTexto||"", plot:obraAbertaDados.plot||"",
-       ideias:obraAbertaDados.ideias||"", linha:obraAbertaDados.linha||""},{merge:true});
+    else { if(obraAbertaDados.__erroLeitura){
+        toast("Não consegui ler suas notas agora — nada foi salvo pra não apagar o que está na nuvem. Tenta de novo."); return; }
+      await obraRef(obraAtual).collection("privado").doc("notas").set(
+      {[chave]:texto,atualizadoEm:Date.now()},{merge:true}); }
     toast("Salvo"); telaObra(obraAtual);
   }catch(e){ falhou(e); }
 }
@@ -4850,8 +4906,10 @@ async function salvarDadosObra(id){
   if(sensivel && !confirm("Editar área, gênero ou título de obra publicada tira ela do ar até a moderação aprovar. Continuar?")) return;
   /* atualizadoEm junto: a assinatura do cache do catalogo usa id:atualizadoEm,
      entao o titulo novo chega no catalogo/perfil/estante/busca dos outros aparelhos */
+  if(genero==="Fanfic"&&area==="paga"&&o.real!=="rascunho"&&!ehAdmin){
+    toast("Fanfic só pode ir na área grátis, sem monetizar. Troca a área pra Grátis ou o gênero."); return; }
   try{ await obraRef(id).update(sensivel
-    ? {titulo, genero, area, status:"analise", atualizadoEm:Date.now()}
+    ? {titulo, genero, area, status:"analise", atualizadoEm:Math.max(Date.now(),(o.atualizadoEm||0)+1)}
     : {titulo, genero, area, atualizadoEm:Date.now()}); }
   catch(e){ falhou(e); return; }
   if(sensivel && typeof notificarModeracao==="function")
@@ -4962,22 +5020,36 @@ async function publicarPerfilPublico(){
   if(!db || !usuarioAtual || !meuUsuario) return false;
   const uidPublicar=usuarioAtual.uid;
   let nick=idSeguro(meuUsuario); if(!nick) return false;
+  if(window.__arcusContaOficial||window.__souArcusOficial) return false;
   if(usuarioReservadoArcus(nick) && !ehAdmin) return false;
   const dados = {nome:meuNome||"", usuario:nick, uid:uidPublicar, atualizadoEm:Date.now(),
     bio:normalizarBio(typeof minhaBio!=="undefined"?minhaBio:"")};
   var semFoto=false;
   try{ semFoto=localStorage.getItem("arcus_sem_foto_"+uidPublicar)==="1"; }catch(e){}
-  dados.foto = (minhaFoto&&!semFoto) ? minhaFoto : "";
+  /* APAGADO o gravar-vazio do item 123: campo vazio so com
+     remocao explicita; nao carregado omite e merge preserva */
+  if(minhaFoto&&!semFoto) dados.foto=minhaFoto;
+  else if(semFoto) dados.foto="";
   var semBannerPub=false;
   try{ semBannerPub=localStorage.getItem("arcus_sem_banner_"+uidPublicar)==="1"; }catch(e){}
-  dados.banner = (typeof meuBanner!=="undefined"&&meuBanner&&!semBannerPub) ? meuBanner : "";
+  if(typeof meuBanner!=="undefined"&&meuBanner&&!semBannerPub)
+    dados.banner=meuBanner;
+  else if(semBannerPub) dados.banner="";
+  dados.atual=true; /* R5: regra exige atual no mesmo lote */
+  function hashImg(v){ var h=5381; v=v||"";
+    for(var i=0;i<v.length;i++) h=((h<<5)+h+v.charCodeAt(i))>>>0;
+    return v.length+":"+h.toString(36); }
   function assinaturaDe(){
     return [dados.nome,dados.usuario,dados.bio,
-      (dados.foto||"").length,(dados.foto||"").slice(-32),
-      (dados.banner||"").length,(dados.banner||"").slice(-32)].join("|");
+      "foto" in dados?hashImg(dados.foto):"omitida",
+      "banner" in dados?hashImg(dados.banner):"omitido"].join("|");
   }
+  /* assinatura so vale com estado vindo da nuvem nesta sessao;
+     senao republica e repara divergencia do servidor */
+  var estadoDaNuvem=window.__arcusPerfilNuvemUid===uidPublicar;
   try{
-    if(localStorage.getItem("arcus_perfil_publicado_"+uidPublicar)
+    if(estadoDaNuvem
+        &&localStorage.getItem("arcus_perfil_publicado_"+uidPublicar)
         ===assinaturaDe()) return "sem-mudanca";
   }catch(e){}
   for(let tentativa=0;tentativa<4;tentativa++){
@@ -5002,8 +5074,10 @@ async function publicarPerfilPublico(){
         meuUsuario=nick;
         toast("Esse @ já estava em uso — seu usuário ficou @"+nick+". Dá pra trocar em Editar perfil");
       }
-      try{ localStorage.setItem("arcus_perfil_publicado_"+uidPublicar,
-        assinaturaDe()); }catch(e){}
+      try{ if(estadoDaNuvem) localStorage.setItem(
+        "arcus_perfil_publicado_"+uidPublicar,assinaturaDe());
+        else localStorage.removeItem("arcus_perfil_publicado_"+uidPublicar);
+      }catch(e){}
       invalidarFonteUnica("perfis"); return true;
     }catch(e){
       if(e && e.message==="usuario-em-uso" && tentativa<3){
@@ -5385,10 +5459,14 @@ carregarPerfil = async u => {
   if(!usuarioAtual||usuarioAtual.uid!==u.uid) return;
   try{
     const e = (await db.collection("usuarios").doc(u.uid).get()).data()?.estado;
-    if(e){ estanteIds = [...new Set([...(estanteIds||[]), ...(e.estanteIds||[])])]; progresso = e.progresso||{}; fonteApp = e.fonteApp||fonteApp;
+    if(e){ estanteIds = [...new Set([...(estanteIds||[]), ...(e.estanteIds||[])])];
+      Object.keys(e.progresso||{}).forEach(id=>{
+        const p=e.progresso[id], a=progresso[id];
+        if(Array.isArray(p)&&(!a||(Number(p[2])||0)>=(Number(a[2])||0))) progresso[id]=p; });
+      fonteApp = e.fonteApp||fonteApp;
       document.body.style.fontFamily = "'"+fonteApp+"',sans-serif"; document.body.classList.toggle("claro",!!e.claro);
-      LIVROS.forEach(l=>l.lidas=(e.lidas||{})[l.id]||0); }
-    pronto = true;
+      LIVROS.forEach(l=>l.lidas=Math.max(Number(l.lidas)||0,Number((e.lidas||{})[l.id])||0)); }
+    window.__arcusEstadoNuvemUid=u.uid; pronto = true;
   }catch(e){}
 };
 const leitorNuvem = telaLeitor;
@@ -6153,10 +6231,14 @@ function salvarEditorImagem(){
 function trocarBannerPerfil(input){
   const arq = input.files && input.files[0]; input.value = ""; if(!arq) return;
   editarImagemArquivo(arq, {titulo:"Encaixar banner", largura:800, altura:300,
-    aoSalvar: url => {
+    aoSalvar: async url => {
+      if(window.__arcusContaOficial===true){
+        if(await window.__arcusImagemOficial("banner",url)) toast("Banner atualizado ✓");
+        telaEditarPerfil(); return;
+      }
       meuBanner = url;
       try{ if(usuarioAtual) localStorage.removeItem("arcus_sem_banner_"+usuarioAtual.uid); }catch(e){}
-      try{ if(usuarioAtual){ const c=JSON.parse(localStorage.getItem("arcus_perfil_"+usuarioAtual.uid)||"{}"); c.banner=meuBanner; c.foto=minhaFoto; localStorage.setItem("arcus_perfil_"+usuarioAtual.uid, JSON.stringify(c)); } }catch(e){}
+      try{ if(usuarioAtual){ const c=JSON.parse(localStorage.getItem("arcus_perfil_"+usuarioAtual.uid)||"{}"); c.banner=meuBanner; if(minhaFoto) c.foto=minhaFoto; localStorage.setItem("arcus_perfil_"+usuarioAtual.uid, JSON.stringify(c)); } }catch(e){}
       if(usuarioAtual && db) db.collection("usuarios").doc(usuarioAtual.uid).set({banner:meuBanner},{merge:true})
         .then(()=>{ publicarPerfilPublico(); toast("Banner atualizado"); })
         .catch(()=>toast("Banner aplicado, mas não salvou na nuvem"));
@@ -6170,7 +6252,9 @@ publicarPerfilPublico = async () => {
   var semBanner=false;
   try{ semBanner=!!(usuarioAtual&&localStorage.getItem("arcus_sem_banner_"+usuarioAtual.uid)==="1"); }catch(e){}
   if(db && usuarioAtual && meuUsuario && (meuBanner||semBanner))
-    try{ await db.collection("perfis").doc(meuUsuario).set({banner:semBanner?"":meuBanner},{merge:true}); invalidarFonteUnica("perfis"); }catch(e){}
+    try{ await db.collection("perfis").doc(meuUsuario).set({banner:semBanner?"":meuBanner},{merge:true}); invalidarFonteUnica("perfis"); }
+    catch(e){ try{ if(usuarioAtual) localStorage.removeItem(
+      "arcus_perfil_publicado_"+usuarioAtual.uid); }catch(e2){} }
   return rBanner;
 };
 const carregarBaseBanner = carregarPerfil;
@@ -6178,9 +6262,17 @@ carregarPerfil = async u => {
   await carregarBaseBanner(u);
   if(!usuarioAtual||usuarioAtual.uid!==u.uid) return;
   try{ const d=(await db.collection("usuarios").doc(u.uid).get()).data()||{};
-    if("banner" in d && !d.banner){ meuBanner="";
-      try{ localStorage.setItem("arcus_sem_banner_"+u.uid,"1"); }catch(e){} }
-    else if(d.banner&&d.banner!==meuBanner){ meuBanner = d.banner; publicarPerfilPublico(); } }catch(e){}
+    if(d.banner){ try{ localStorage.removeItem("arcus_sem_banner_"+u.uid); }catch(e){}
+      if(d.banner!==meuBanner){ meuBanner = d.banner; publicarPerfilPublico(); } }
+    else if("banner" in d && !d.banner){
+      /* vazio na nuvem sem flag local pode ser apagamento antigo:
+         mantem banner conhecido e republica pra reparar; com flag
+         (remocao explicita neste aparelho) respeita o vazio */
+      var semBannerLocal=false;
+      try{ semBannerLocal=localStorage.getItem("arcus_sem_banner_"+u.uid)==="1"; }catch(e){}
+      if(semBannerLocal) meuBanner="";
+      else if(meuBanner) publicarPerfilPublico();
+    } }catch(e){}
 };
 /* editar perfil ganha o banner */
 const editarBaseBanner = telaEditarPerfil;
@@ -6232,16 +6324,25 @@ telaPerfilAutora = async nick => {
   const contCache=(()=>{ try{ return JSON.parse(
     localStorage.getItem("arcus_contagens_v2_"+nick)||"null")||{}; }
     catch(e){ return {}; } })();
+  const promessaDocPerfil=db?db.collection("perfis").doc(nick).get()
+    .then(d=>d.exists?(d.data()||{}):null).catch(()=>null)
+    :Promise.resolve(null);
   const [docPerfil,totalSeguidoresLido]=await Promise.all([
-    db?comTeto(db.collection("perfis").doc(nick).get().then(d=>d.data()||{}),2500,null)
-      :Promise.resolve(null),
+    comTeto(promessaDocPerfil,2500,null),
     comTeto(contarSeguidores(nick),2500,null)]);
-  if(docPerfil){
-    nome=docPerfil.nome||nome; foto=docPerfil.foto||foto;
-    banner=docPerfil.banner||banner; uidDela=docPerfil.uid||uidDela;
-    if(typeof docPerfil.bio==="string") bio=docPerfil.bio;
-    try{ localStorage.setItem("arcus_perfil_publico_"+nick, JSON.stringify({nome, foto, banner, bio, uid:uidDela})); }catch(e){}
+  function aplicarDocPerfil(doc){
+    if(!doc) return false;
+    /* campo presente manda, inclusive vazio: remocao nao ressuscita */
+    if(typeof doc.nome==="string"&&doc.nome) nome=doc.nome;
+    if("foto" in doc) foto=doc.foto||"";
+    if("banner" in doc) banner=doc.banner||"";
+    if(doc.uid) uidDela=doc.uid;
+    if(typeof doc.bio==="string") bio=doc.bio;
+    try{ localStorage.setItem("arcus_perfil_publico_"+nick,
+      JSON.stringify({nome, foto, banner, bio, uid:uidDela})); }catch(e){}
+    return true;
   }
+  aplicarDocPerfil(docPerfil);
   if(nick===meuUsuario){ nome=meuNome; foto=minhaFoto; banner=meuBanner; bio=minhaBio||""; }
   const totalSeguidores = totalSeguidoresLido!=null
     ? totalSeguidoresLido : (contCache.seguidores||0);
@@ -6308,13 +6409,13 @@ window.telaListaPessoaArcus=async function(nick,tipo){
 };
   mostrar(`
     <button class="voltar" onclick="history.back()">← Voltar</button>
-    <div style="position:relative;height:150px">${bannerHTML(banner,150)}
-      <div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center"><div style="border:4px solid var(--bg,#17102b);border-radius:50%;line-height:0">${foto?`<img src="${urlImgSegura(foto)}" style="width:104px;height:104px;border-radius:50%;object-fit:cover">`:avatarPadrao(104,nome||nick)}</div></div>
+    <div style="position:relative;height:150px" data-perfil-publico="${escTextoArcus(nick)}"><div data-perfil-banner>${bannerHTML(banner,150)}</div>
+      <div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center"><div data-perfil-foto style="border:4px solid var(--bg,#17102b);border-radius:50%;line-height:0">${foto?`<img src="${urlImgSegura(foto)}" style="width:104px;height:104px;border-radius:50%;object-fit:cover">`:avatarPadrao(104,nome||nick)}</div></div>
     </div>
     <div style="text-align:center;margin:10px 0 4px;position:relative">
-      <h2 style="margin:0 0 2px">${esc(nome||nick)}</h2>
+      <h2 data-perfil-nome style="margin:0 0 2px">${esc(nome||nick)}</h2>
       <p class="muted" style="margin:0">@${escTextoArcus(nick)}</p>
-      ${bio ? `<div style="margin:10px auto 0;max-width:420px;line-height:1.5;font-size:14.5px">${bioHTML(bio)}</div>` : ""}
+      <div data-perfil-bio>${bio ? `<div style="margin:10px auto 0;max-width:420px;line-height:1.5;font-size:14.5px">${bioHTML(bio)}</div>` : ""}</div>
       ${nick!==meuUsuario?`<button class="btn ${seguindo.includes(nick)?"sec":""}" style="margin-top:14px;padding:12px 34px" onclick="alternarSeguir('${idSeguro(nick)}')">${seguindo.includes(nick)?"Seguindo ✓":(segueVoce?"Seguir de volta":"Seguir")}</button>`:""}
       <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:18px">
         ${numero(obras.length,"obras")}${numero(totalSeguidores,"seguidores")}${numero(totalSeguindo,"seguindo")}
@@ -6324,6 +6425,22 @@ window.telaListaPessoaArcus=async function(nick,tipo){
       ${fileiraObras(nick,"Obras pagas",pagas,"pagas")}`
       :`<p class="muted" style="text-align:center;margin-top:26px">Esta leitora ainda não publicou nenhuma obra.</p>`}
   `);
+  if(!docPerfil) promessaDocPerfil.then(doc=>{
+    if(!aplicarDocPerfil(doc)) return;
+    const raiz=app.querySelector('[data-perfil-publico="'+nick+'"]');
+    if(!raiz) return; /* saiu do perfil: nao pinta por cima */
+    const elBanner=raiz.querySelector("[data-perfil-banner]");
+    if(elBanner) elBanner.innerHTML=bannerHTML(banner,150);
+    const elFoto=raiz.querySelector("[data-perfil-foto]");
+    if(elFoto) elFoto.innerHTML=foto
+      ? '<img src="'+urlImgSegura(foto)+'" style="width:104px;height:104px;border-radius:50%;object-fit:cover">'
+      : avatarPadrao(104,nome||nick);
+    const elNome=app.querySelector("[data-perfil-nome]");
+    if(elNome) elNome.textContent=nome||nick;
+    const elBio=app.querySelector("[data-perfil-bio]");
+    if(elBio) elBio.innerHTML=bio
+      ? '<div style="margin:10px auto 0;max-width:420px;line-height:1.5;font-size:14.5px">'+bioHTML(bio)+'</div>' : "";
+  });
 };
 /* proprio perfil com banner no topo */
 const telaPerfilBaseBanner = telaPerfil;
@@ -7075,12 +7192,13 @@ telaPerfilAutora = async nick => {
     if(cacheColetaBadge&&cacheColetaChave===chaveCache&&Date.now()-cacheColetaEm<5*60*1000)
       return new Map(cacheColetaBadge);
     const itens=new Map(), gruposVistos=new Map();
-    if(!db || !usuarioAtual || !meuUsuario) return itens;
+    let falhouColeta=false;
+    if(!db || !usuarioAtual || !meuUsuario){ itens.__falhou=true; return itens; }
     const idsConta=new Set([meuUsuario, usuarioAtual.uid]);
     try{
       const q=await db.collection("perfis").where("uid","==",usuarioAtual.uid).limit(5).get();
       q.forEach(d=>{ idsConta.add(d.id); const p=d.data()||{}; if(p.usuario) idsConta.add(p.usuario); });
-    }catch(e){}
+    }catch(e){ falhouColeta=true; }
     await Promise.all([...idsConta].map(async id=>{
       try{
         const snap=await db.collection("notificacoes").doc(id).collection("itens").orderBy("quando","desc").limit(100).get();
@@ -7097,7 +7215,7 @@ telaPerfilAutora = async nick => {
             itens.set(grupo+"|"+quando, quando);
           }
         });
-      }catch(e){}
+      }catch(e){ falhouColeta=true; }
     }));
 
     const obras=new Map();
@@ -7118,7 +7236,7 @@ telaPerfilAutora = async nick => {
           if(c.uid===usuarioAtual.uid) return;
           itens.set("comentario:"+obraId+":"+doc.id, quandoDe(c.quando));
         });
-      }catch(e){}
+      }catch(e){ falhouColeta=true; }
       try{
         /* idem votos: 200 curtidas + 200 notas mais recentes,
            nao os 1000 votos da obra */
@@ -7140,9 +7258,10 @@ telaPerfilAutora = async nick => {
             itens.set("avaliacao:"+obraId+":"+doc.id+":"+quandoNota, quandoNota);
           }
         }); });
-      }catch(e){}
+      }catch(e){ falhouColeta=true; }
      }));
     }
+    if(falhouColeta){ itens.__falhou=true; return itens; } /* falha nao vira cache vazio */
     cacheColetaBadge=new Map(itens); cacheColetaEm=Date.now(); cacheColetaChave=chaveCache;
     return itens;
   }
@@ -7180,6 +7299,7 @@ telaPerfilAutora = async nick => {
     try{
       const [itens, vistas]=await Promise.all([coletarNotificacoes(), lerVistas()]);
       if(geracao!==geracaoBadge || notificacoesAbertas) return;
+      if(itens.__falhou) return; /* coleta falhou: bolinha fica como estava */
       qtdNaoVistas=contarNaoVistas(itens,vistas);
       salvarQtdCache();
       decorarBadgeNotificacoes();
@@ -9698,6 +9818,8 @@ telaPerfilAutora = async nick => {
   let assinaturaEnvio14="";
   function enviarProgressoNuvem14(agora){
     if(!db||!usuarioAtual) return;
+    if(window.__arcusEstadoNuvemUid!==usuarioAtual.uid){
+      guardarProgressoLocal14(); return; /* nuvem ainda nao mesclou: nao grava vazio por cima */ }
     guardarProgressoLocal14();
     const enviar=()=>{
       if(!db||!usuarioAtual) return;
@@ -9707,7 +9829,9 @@ telaPerfilAutora = async nick => {
         estado:{estanteIds:typeof estanteIds!=="undefined"?estanteIds:[],
           fonteApp:typeof fonteApp!=="undefined"?fonteApp:"Nunito",
           claro:document.body.classList.contains("claro"),
-          progresso:posicoes14,lidas:mapaLidas14}
+          progresso:posicoes14,lidas:mapaLidas14,
+          removidosEstante:lerJ13("arcus_estante_removidos_ts_"+uidEnvio,{}),
+          adicionadosEstante:lerJ13("arcus_estante_adicionados_ts_"+uidEnvio,{})}
       };
       const assinatura=uidEnvio+"|"+JSON.stringify(dados);
       if(assinatura===assinaturaEnvio14) return;
@@ -9755,6 +9879,19 @@ telaPerfilAutora = async nick => {
         const d=(await db.collection("usuarios").doc(u.uid).get()).data()||{};
         mesclarLidas14(d.progresso);
         if(d.estado){ mesclarLidas14(d.estado.lidas); mesclarPosicoes14(d.estado.progresso); }
+        try{ const remTs=lerJ13("arcus_estante_removidos_ts_"+u.uid,{})||{};
+          const addTs=lerJ13("arcus_estante_adicionados_ts_"+u.uid,{})||{};
+          const remNuvem=(d.estado&&d.estado.removidosEstante)||{};
+          const addNuvem=(d.estado&&d.estado.adicionadosEstante)||{};
+          Object.keys(remNuvem).forEach(id=>{ remTs[id]=Math.max(Number(remTs[id])||0,Number(remNuvem[id])||0); });
+          Object.keys(addNuvem).forEach(id=>{ addTs[id]=Math.max(Number(addTs[id])||0,Number(addNuvem[id])||0); });
+          localStorage.setItem("arcus_estante_removidos_ts_"+u.uid,JSON.stringify(remTs));
+          localStorage.setItem("arcus_estante_adicionados_ts_"+u.uid,JSON.stringify(addTs));
+          const remEfetivos=Object.keys(remTs).filter(id=>(Number(remTs[id])||0)>(Number(addTs[id])||0));
+          localStorage.setItem("arcus_estante_removidos_"+u.uid,JSON.stringify(remEfetivos));
+          if(typeof estanteIds!=="undefined")
+            estanteIds=(estanteIds||[]).filter(id=>remEfetivos.indexOf(String(id))<0);
+        }catch(eRem){}
         if(Array.isArray(d.estante)&&d.estante.length&&typeof estanteIds!=="undefined"){
           let rem14=[]; try{ rem14=JSON.parse(localStorage.getItem("arcus_estante_removidos_"+u.uid)||"[]")||[]; }catch(e){}
           const remSet14=new Set(rem14.map(String));
@@ -9763,7 +9900,7 @@ telaPerfilAutora = async nick => {
         }
       }catch(e){}
     }
-    uidProgresso14=u.uid;
+    uidProgresso14=u.uid; window.__arcusEstadoNuvemUid=u.uid;
     recolherProgresso14(); aplicarProgresso14();
     guardarProgressoLocal14();
     enviarProgressoNuvem14(false);
@@ -9878,7 +10015,8 @@ telaPerfilAutora = async nick => {
       localStorage.setItem("arcus_"+usuarioAtual.uid, JSON.stringify(legado));
     }catch(e){}
     try{ if(typeof salvarLocal==="function") salvarLocal(); }catch(e){}
-    if(typeof db!=="undefined" && db){
+    if(typeof db!=="undefined" && db
+      && window.__arcusEstadoNuvemUid===usuarioAtual.uid){
       const lidas={};
       try{ (typeof LIVROS!=="undefined"?LIVROS:[]).forEach(l=>{ if(l.lidas) lidas[l.id]=l.lidas; }); }catch(e){}
       db.collection("usuarios").doc(usuarioAtual.uid).set({
@@ -9888,7 +10026,9 @@ telaPerfilAutora = async nick => {
           fonteApp:(typeof fonteApp!=="undefined"&&fonteApp)||"Nunito",
           claro:document.body.classList.contains("claro"),
           progresso:(typeof progresso!=="undefined"&&progresso)||{},
-          lidas
+          lidas,
+          removidosEstante:JSON.parse(localStorage.getItem("arcus_estante_removidos_ts_"+usuarioAtual.uid)||"{}"),
+          adicionadosEstante:JSON.parse(localStorage.getItem("arcus_estante_adicionados_ts_"+usuarioAtual.uid)||"{}")
         }
       },{merge:true}).catch(()=>{});
     }
@@ -9901,6 +10041,11 @@ telaPerfilAutora = async nick => {
     const rem=removidosEstante();
     rem.add(String(id));
     gravarRemovidosEstante(rem);
+    try{ const ts=JSON.parse(localStorage.getItem(
+        "arcus_estante_removidos_ts_"+usuarioAtual.uid)||"{}")||{};
+      ts[String(id)]=Date.now();
+      localStorage.setItem("arcus_estante_removidos_ts_"+usuarioAtual.uid,JSON.stringify(ts));
+    }catch(e){}
     estanteIds=(estanteIds||[]).filter(x=>String(x)!==String(id));
     persistirEstanteAgora();
     telaEstante(); /* sai na hora, sem precisar atualizar */
@@ -9923,6 +10068,11 @@ telaPerfilAutora = async nick => {
   telaLeitor=(...args)=>{
     const rem=removidosEstante();
     if(rem.delete(String(args[0]))) gravarRemovidosEstante(rem);
+    try{ if(usuarioAtual){ const ts=JSON.parse(localStorage.getItem(
+        "arcus_estante_adicionados_ts_"+usuarioAtual.uid)||"{}")||{};
+      ts[String(args[0])]=Date.now();
+      localStorage.setItem("arcus_estante_adicionados_ts_"+usuarioAtual.uid,JSON.stringify(ts)); }
+    }catch(e){}
     return telaLeitorAntesX(...args);
   };
 
@@ -13043,7 +13193,7 @@ telaPerfilAutora = async nick => {
         :(o&&Array.isArray(o.paginasCaps)?o.paginasCaps.slice():[]));
       if(n>=1&&n<=capsApagar.length) capsApagar.splice(n-1,1);
       const dadosObraApagar={capitulos:novoTotal,paginasCaps:capsApagar,
-        paginasTotal:capsApagar.reduce((a,b)=>a+(Number(b)||0),0),atualizadoEm:Date.now()};
+        paginasTotal:capsApagar.reduce((a,b)=>a+(Number(b)||0),0),atualizadoEm:Math.max(Date.now(),((obraFrescaApagar||{}).atualizadoEm||0)+1)};
       if(voltaApagar) dadosObraApagar.status="analise";
       else if(saiAnaliseApagar) dadosObraApagar.status="rascunho";
       if(deslocamentos.length*2+4<=450){
@@ -13197,7 +13347,7 @@ telaPerfilAutora = async nick => {
          falhasse, a obra ficava em analise sem ter salvado. */
       const dadosObra={capitulos:total,paginasCaps:capsAtuais,
         paginasTotal:capsAtuais.reduce((a,b)=>a+(Number(b)||0),0),
-        atualizadoEm:Date.now()};
+        atualizadoEm:Math.max(Date.now(),((obraFresca||{}).atualizadoEm||0)+1)};
       if(volta) dadosObra.status="analise";
       /* transacao relendo obra+capitulo: edicao entre a conferencia
          e a gravacao nao e sobrescrita em silencio */
@@ -15240,6 +15390,10 @@ telaPerfilAutora = async nick => {
     window.__paginasLidasCacheN=0;
     window.__seguindoCacheN=0;
     window.__seguidoresCacheN=0;
+    window.__arcusPerfilNuvemUid=""; window.__arcusEstadoNuvemUid="";
+    window.__assinaturaSalvarLocal=""; try{ localStorage.removeItem("arcus_comentar_como"); }catch(e){}
+    try{ contagensTela=null; }catch(e){}
+    try{ oficialCache={nome:"Arcus",usuario:oficialNick,foto:"",banner:"",bio:"",uid:"arcus-oficial"}; }catch(e){}
     try{ /* cache de voto antigo sem conta: fora */
       var apagar=[];
       for(var i=0;i<localStorage.length;i++){
@@ -15251,8 +15405,10 @@ telaPerfilAutora = async nick => {
   }
   function prepararConta(uid){
     if(uid&&ultimoUid&&uid!==ultimoUid) zerarEstadoConta();
+    else if(uid&&!ultimoUid&&usuarioAtual&&usuarioAtual.uid!==uid) zerarEstadoConta();
     if(uid) ultimoUid=uid;
   }
+  window.__arcusPrepararConta=prepararConta;
   if(typeof carregarLocal==="function"){
     var carregarLocalAntesFinal=carregarLocal;
     carregarLocal=function(uid){ prepararConta(uid); return carregarLocalAntesFinal(uid); };
@@ -15350,12 +15506,16 @@ telaPerfilAutora = async nick => {
       var votoAnterior={};
       try{ votoAnterior=lerJ(chaveVoto(id),{})||{}; }catch(e){}
       try{
-        var atual=lerJ(chaveVoto(id),{})||{};
-        localStorage.setItem(chaveVoto(id),JSON.stringify(Object.assign({},atual,dados)));
-        localStorage.removeItem("arcus_voto_"+id);
-      }catch(e){}
-      try{
         if(typeof db!=="undefined"&&db&&uidAtual()){
+          /* aparelho novo/cache velho: delta nasce do voto no
+             servidor, senao a regra nega o lote inteiro */
+          try{ var snapVoto=await social(id).collection("votos")
+              .doc(uidAtual()).get();
+            votoAnterior=snapVoto.exists?(snapVoto.data()||{}):{};
+          }catch(eLeitura){ /* sem leitura, tenta com cache */ }
+          try{ localStorage.setItem(chaveVoto(id),
+            JSON.stringify(Object.assign({},votoAnterior,dados)));
+            localStorage.removeItem("arcus_voto_"+id); }catch(e){}
           var dLikes=0,dSoma=0,dQtd=0;
           if(dados&&"curtiu" in dados)
             dLikes=(dados.curtiu?1:0)-(votoAnterior.curtiu?1:0);
@@ -15379,8 +15539,13 @@ telaPerfilAutora = async nick => {
           }
           await loteVoto.commit();
           invalidarFonteUnica("votos:"+id);
+          try{ localStorage.removeItem("arcus_em_alta");
+            if(typeof emAltaCache!=="undefined") emAltaCache.quando=0; }catch(e){}
         }
-      }catch(e){ if(typeof falhou==="function") falhou(e); }
+      }catch(e){
+        try{ localStorage.setItem(chaveVoto(id),JSON.stringify(votoAnterior)); }catch(e2){}
+        if(typeof falhou==="function") falhou(e);
+      }
     };
   }
   if(typeof curtirLivro==="function"){
@@ -15566,7 +15731,7 @@ telaPerfilAutora = async nick => {
         porUid[uidAtual()]=meuUsuario;
     }catch(e){}
     mapaPerfis={porUid:porUid,antigoParaAtual:antigoParaAtual};
-    mapaQuando=Date.now();
+    mapaQuando=Object.keys(porUid).length>1?Date.now():0;
     return mapaPerfis;
   }
   function nickAtualDe(uid,nick,mapa){
@@ -15807,7 +15972,9 @@ telaPerfilAutora = async nick => {
     telaLivro=async function(id){
       var teste=window.__arcusRodada0835Teste;
       if(teste&&teste.mostrarLoadingFinal) teste.mostrarLoadingFinal();
-      var cache=lerJ("arcus_obra_nums_"+id,null);
+      var cacheBruto=lerJ("arcus_obra_nums_"+id,null);
+      var cache=(cacheBruto&&cacheBruto.__uid===uidAtual()
+        &&Date.now()-(Number(cacheBruto.__em)||0)<3600000)?cacheBruto:null;
       var dados=cache||{likes:0,comentarios:0,views:0,curtiu:false,minhaNota:0,votos:[]};
       try{
         if(typeof db!=="undefined"&&db&&navigator.onLine!==false){
@@ -15823,6 +15990,27 @@ telaPerfilAutora = async nick => {
           ]);
           var res=await Promise.race([busca,
             new Promise(function(r){ setTimeout(function(){r(null);},cache?1500:3500); })]);
+          if(!res) busca.then(function(resTarde){
+            /* numero fresco tardio repinta se ainda e a mesma obra */
+            if((typeof livroAberto!=="undefined"?livroAberto:null)!==id) return;
+            var d2={likes:dados.likes||0,comentarios:dados.comentarios||0,
+              views:dados.views||0,curtiu:!!dados.curtiu,
+              minhaNota:dados.minhaNota||0,votos:dados.votos||[]};
+            if(resTarde[0].status==="fulfilled")
+              d2.views=(resTarde[0].value.data()||{}).total||0;
+            if(resTarde[2].status==="fulfilled"){
+              var votos2=[],likes2=0;
+              resTarde[2].value.forEach(function(doc){ var v=doc.data()||{};
+                votos2.push({uid:doc.id,nota:Number(v.nota)||0,curtiu:!!v.curtiu});
+                if(v.curtiu) likes2++;
+                if(doc.id===uid){ d2.curtiu=!!v.curtiu; d2.minhaNota=Number(v.nota)||0; } });
+              d2.likes=likes2; d2.votos=votos2;
+            }
+            if(resTarde[3].status==="fulfilled") d2.comentarios=resTarde[3].value.size;
+            d2.__uid=uid; d2.__em=Date.now();
+            try{ localStorage.setItem("arcus_obra_nums_"+id,JSON.stringify(d2)); }catch(e){}
+            pintarNumerosObra(d2);
+          }).catch(function(){});
           if(res){
             var views=dados.views||0;
             if(res[0].status==="fulfilled")
@@ -15844,6 +16032,7 @@ telaPerfilAutora = async nick => {
               comentarios:res[3].status==="fulfilled"?res[3].value.size:(dados.comentarios||0),
               views:views,curtiu:curtiu,minhaNota:minhaNota,votos:votos
             };
+            dados.__uid=uid; dados.__em=Date.now();
             try{ localStorage.setItem("arcus_obra_nums_"+id,JSON.stringify(dados)); }catch(e){}
             if(res[4].status==="fulfilled") aplicarNickNosLivros(res[4].value);
           }
@@ -15950,7 +16139,7 @@ telaPerfilAutora = async nick => {
         if(typeof toast==="function") toast("Salve pelo menos um capítulo antes");
         return;
       }
-      var area=o.area==="gratis"?"gratis":"paga";
+      var area=o.genero==="Fanfic"?"gratis":(o.area==="gratis"?"gratis":"paga");
       mostrar('<button class="voltar" id="pub-voltar">\u2190 Voltar \u00e0 obra</button>'
         +'<h2 style="margin-top:0">Publicar obra</h2>'
         +'<p class="muted" style="line-height:1.55">\u201c'+esc(o.titulo||"")+'\u201d vai ser gr\u00e1tis ou Premium?</p>'
@@ -15969,7 +16158,9 @@ telaPerfilAutora = async nick => {
         btnConfirmar.textContent=area==="gratis"?"Publicar gr\u00e1tis":"Publicar Premium";
       }
       btnGratis.addEventListener("click",function(){ area="gratis"; pintarEscolha(); });
-      btnPaga.addEventListener("click",function(){ area="paga"; pintarEscolha(); });
+      btnPaga.addEventListener("click",function(){
+        if(o.genero==="Fanfic"){ toast("Fanfic só pode ir na área grátis, sem monetizar."); return; }
+        area="paga"; pintarEscolha(); });
       document.getElementById("pub-voltar").addEventListener("click",function(){ telaObra(id); });
       document.getElementById("pub-cancelar").addEventListener("click",function(){ telaObra(id); });
       pintarEscolha();
@@ -17785,10 +17976,13 @@ function arcusFonteUnica(fontes, livros, removidos, catalogoPronto){
     clearTimeout(timerNuvem);
     timerNuvem=setTimeout(function(){
       try{
-        if(typeof db!=="undefined"&&db&&uidAtual()===uid)
+        if(typeof db!=="undefined"&&db&&uidAtual()===uid
+          &&window.__arcusEstadoNuvemUid===uid)
           db.collection("usuarios").doc(uid).set({
             estante:c.estante, progresso:c.lidas,
-            estado:{estanteIds:c.estante, lidas:c.lidas, progresso:c.posicoes}
+            estado:{estanteIds:c.estante, lidas:c.lidas, progresso:c.posicoes,
+              removidosEstante:lerJ("arcus_estante_removidos_ts_"+uid,{}),
+              adicionadosEstante:lerJ("arcus_estante_adicionados_ts_"+uid,{})}
           },{merge:true}).catch(function(){});
       }catch(e){}
     },900);
@@ -17829,7 +18023,19 @@ function arcusFonteUnica(fontes, livros, removidos, catalogoPronto){
         if(Array.isArray(p)&&(!a||(Number(p[2])||0)>=(Number(a[2])||0))) pos[id]=p;
       });
       legado.progresso=pos;
-      var rem=new Set((lerJ("arcus_estante_removidos_"+uid,[])||[]).map(String));
+      var remTs=lerJ("arcus_estante_removidos_ts_"+uid,{})||{};
+      var addTs=lerJ("arcus_estante_adicionados_ts_"+uid,{})||{};
+      var remNuvem=(d.estado&&d.estado.removidosEstante)||{};
+      var addNuvem=(d.estado&&d.estado.adicionadosEstante)||{};
+      Object.keys(remNuvem).forEach(function(id){ remTs[id]=Math.max(Number(remTs[id])||0,Number(remNuvem[id])||0); });
+      Object.keys(addNuvem).forEach(function(id){ addTs[id]=Math.max(Number(addTs[id])||0,Number(addNuvem[id])||0); });
+      gravarJ("arcus_estante_removidos_ts_"+uid,remTs);
+      gravarJ("arcus_estante_adicionados_ts_"+uid,addTs);
+      var remEfetivos=Object.keys(remTs).filter(function(id){
+        return (Number(remTs[id])||0)>(Number(addTs[id])||0); });
+      gravarJ("arcus_estante_removidos_"+uid,remEfetivos);
+      var rem=new Set(remEfetivos.map(String));
+      window.__arcusEstadoNuvemUid=uid;
       legado.estanteIds=[...new Set([].concat(legado.estanteIds||[],d.estante||[],
         (d.estado&&d.estado.estanteIds)||[]).map(String))]
         .filter(function(id){ return !rem.has(id); });
@@ -18216,13 +18422,16 @@ function arcusPodePersistirContagem(leituraCompleta){
         &&assinaturaSalva!==assinaturaSeguindo
         &&window.__assinaturaSeguindoGravada!==uid+"|"+assinaturaSeguindo){
         window.__assinaturaSeguindoGravada=uid+"|"+assinaturaSeguindo;
-        try{ localStorage.setItem("arcus_assinatura_seguindo_"+uid,
-          assinaturaSeguindo); }catch(eA){}
         db.collection("usuarios").doc(uid).set({
           seguindo:seguindoPessoas.map(function(p){ return p.usuario; }),
           seguindoUids:seguindoPessoas.map(function(p){ return p.uid; }).filter(Boolean)
-        },{merge:true}).catch(function(){
-          window.__assinaturaSeguindoGravada=""; });
+        },{merge:true}).then(function(){
+          try{ localStorage.setItem("arcus_assinatura_seguindo_"+uid,
+            assinaturaSeguindo); }catch(eA){}
+        }).catch(function(){
+          window.__assinaturaSeguindoGravada="";
+          try{ localStorage.removeItem("arcus_assinatura_seguindo_"+uid); }catch(eA){}
+        });
       }
     }
   }
@@ -18344,6 +18553,22 @@ function arcusPodePersistirContagem(leituraCompleta){
       }else{
         var cache=lerJ("arcus_contagens_v2_"+nick,null);
         contagensTela=cache; /* falha: mostra o ultimo certo, nunca inventa */
+        setTimeout(async function(){
+          if(genAbertura!==geracaoNav) return;
+          try{
+            var c2=null;
+            if(nick===oficialNick){ var d2=await dadosOficial1105(true);
+              if(d2) c2={seguidores:d2.seguidoresPessoas,seguindoPessoas:d2.seguindoPessoas}; }
+            else { var p2=await lerPerfisCompleto();
+              if(p2) c2=await contagensDe(uidDeNick1105(nick,p2),nick,p2); }
+            if(c2&&genAbertura===geracaoNav){
+              contagensTela={nick:nick,seguidores:c2.seguidores.length,
+                seguindo:c2.seguindoPessoas.length};
+              gravarJ("arcus_contagens_v2_"+nick,contagensTela);
+              pintarContagensTela();
+            }
+          }catch(e){}
+        },3000);
       }
       var r=await telaAutoraAntes1105(nick);
       pintarContagensTela();
@@ -18431,6 +18656,7 @@ function arcusPodePersistirContagem(leituraCompleta){
            pre-semeado e a contagem nao duplica */
         await db.collection("seguir").doc(uidDela||nick)
           .set({seguidores:op},{merge:true});
+        if(typeof invalidarFonteUnica==="function") invalidarFonteUnica("seguir:");
         if(vaiSeguir&&typeof meuUsuario!=="undefined"){
           /* id deterministico: seguir/deixar/seguir nao farma
              notificacao nova (segunda gravacao e update negado) */
@@ -18452,13 +18678,13 @@ function arcusPodePersistirContagem(leituraCompleta){
         toast(vaiSeguir?"Agora você segue @"+nick:"Você deixou de seguir @"+nick);
       /* recontagem completa corrige; se falhar, cache otimista fica */
       var c=await contagensDe(uid,typeof meuUsuario!=="undefined"?meuUsuario:"");
-      if(c){
-        guardarContagemSegura(c.seguidores,c.seguindoPessoas);
-        if(contagensTela){
-          contagensTela.seguidores=c.seguidores.length;
-          contagensTela.seguindo=c.seguindoPessoas.length;
-          pintarContagensTela();
-        }
+      if(c) guardarContagemSegura(c.seguidores,c.seguindoPessoas);
+      /* numero pintado e do ALVO visitado, nunca o meu */
+      var cAlvo=await contagensDe(uidDela||"",nick);
+      if(cAlvo&&contagensTela&&contagensTela.nick===nick){
+        contagensTela.seguidores=cAlvo.seguidores.length;
+        contagensTela.seguindo=cAlvo.seguindoPessoas.length;
+        pintarContagensTela();
       }
       if(btn&&btn.isConnected){
         btn.disabled=false;
@@ -18621,6 +18847,11 @@ function arcusPodePersistirContagem(leituraCompleta){
         if(p.uid!=="arcus-oficial"&&souAdmin())
           db.collection("perfis").doc(doc.id)
             .set({uid:"arcus-oficial"},{merge:true}).catch(function(){});
+        try{ var reg=await db.collection("registroArcus").doc("oficial").get();
+          if(reg.exists){ var rd=reg.data()||{};
+            oficialCache.emailVinculado=rd.emailVinculado||oficialCache.emailVinculado||"";
+            oficialCache.authUid=rd.authUid||oficialCache.authUid||""; }
+        }catch(eReg){}
         gravarJ("arcus_oficial_nick",oficialNick);
         gravarJ("arcus_oficial_perfil",oficialCache);
         oficialCarregadoEm=Date.now();
@@ -18981,21 +19212,36 @@ function arcusPodePersistirContagem(leituraCompleta){
       if(segExistente&&(segExistente.seguidores||[]).length&&!existente)
         throw new Error("arroba-em-uso");
     }
-    var dados={nome:oficialCache.nome||"Arcus",usuario:nick,
-      uid:"arcus-oficial",foto:oficialCache.foto||"",
-      banner:oficialCache.banner||"",bio:normalizarBio(oficialCache.bio||""),
+    /* cache vazio/velho nao apaga o oficial: campo vazio omite,
+       merge preserva; vinculo e copiado ANTES de sair do publico */
+    var atualOficial={};
+    try{ var snapAtual=await db.collection("perfis").doc(nick).get();
+      if(snapAtual.exists) atualOficial=snapAtual.data()||{}; }catch(e){}
+    var emailVinc=oficialCache.emailVinculado||atualOficial.emailVinculado||"";
+    var authVinc=oficialCache.authUid||atualOficial.authUid||"";
+    if(emailVinc||authVinc)
+      await db.collection("registroArcus").doc("oficial").set(
+        {emailVinculado:emailVinc,authUid:authVinc,usuario:nick},{merge:true});
+    var dados={nome:oficialCache.nome||atualOficial.nome||"Arcus",usuario:nick,
+      uid:"arcus-oficial",
       oficial:true,verificado:true,
       atual:true,atualizadoEm:Date.now(),
-      /* e-mail/authUid do oficial saem do perfil publico */
       emailVinculado:firebase.firestore.FieldValue.delete(),
       authUid:firebase.firestore.FieldValue.delete(),
       email:firebase.firestore.FieldValue.delete()};
+    if(oficialCache.foto) dados.foto=oficialCache.foto;
+    if(oficialCache.banner) dados.banner=oficialCache.banner;
+    if(oficialCache.bio||atualOficial.bio)
+      dados.bio=normalizarBio(oficialCache.bio||atualOficial.bio||"");
     await db.collection("perfis").doc(nick).set(dados,{merge:true}); invalidarFonteUnica("perfis");
-    /* vinculo fica no registro interno, so admin le */
-    if(oficialCache.emailVinculado||oficialCache.authUid)
-      await db.collection("registroArcus").doc("oficial").set(
-        {emailVinculado:oficialCache.emailVinculado||"",
-         authUid:oficialCache.authUid||"",usuario:nick},{merge:true});
+    oficialCache.foto=dados.foto||atualOficial.foto||"";
+    oficialCache.banner=dados.banner||atualOficial.banner||"";
+    oficialCache.bio=dados.bio||"";
+    oficialCache.emailVinculado=emailVinc; oficialCache.authUid=authVinc;
+    try{ localStorage.setItem("arcus_perfil_publico_"+nick,JSON.stringify(
+      {nome:dados.nome,foto:oficialCache.foto,banner:oficialCache.banner,
+       bio:oficialCache.bio,uid:"arcus-oficial"})); }catch(e){}
+    dadosOficialCache=null; dadosOficialEm=0;
     if(nick!==nickAntigo){
       /* @ mudou: catalogo, seguidores e perfil acompanham */
       oficialNick=nick;
@@ -19027,6 +19273,11 @@ function arcusPodePersistirContagem(leituraCompleta){
     gravarJ("arcus_oficial_perfil",oficialCache);
     return nick;
   }
+  window.__arcusImagemOficial=async function(campo,url){
+    await carregarOficial(true);
+    oficialCache[campo]=url; await salvarOficial();
+    if(campo==="foto") minhaFoto=url; else meuBanner=url;
+  };
   window.salvarPerfilArcus=async function(){
     var nome=document.getElementById("arcus-nome").value.trim();
     var nick=document.getElementById("arcus-usuario").value.trim();
@@ -19242,7 +19493,7 @@ function arcusPodePersistirContagem(leituraCompleta){
   window.alternarSeguirComoOficial=async function(nick,uidPessoa,btn){
     if((!souAdmin()&&!window.__arcusContaOficial&&!window.__souArcusOficial)||ocupadosOficial[nick]) return;
     ocupadosOficial[nick]=1;
-    var dados=dadosOficialDoCache();
+    var dados=await dadosOficial1105(true)||dadosOficialDoCache();
     var jaSegue=dados.seguindoPessoas.some(function(pf){
       return pf.usuario===nick||(uidPessoa&&pf.uid===uidPessoa); });
     var vaiSeguir=!jaSegue;
@@ -19280,7 +19531,7 @@ function arcusPodePersistirContagem(leituraCompleta){
       if(vaiSeguir) dados.seguindoPessoas.push(
         {uid:uidPessoa||"",usuario:nick,foto:"",nome:""});
       dados.seguindo=dados.seguindoPessoas.length;
-      guardarDadosOficial(dados);
+      guardarDadosOficial(dados); dadosOficialEm=0;
       if(typeof toast==="function") toast(vaiSeguir
         ? "@"+oficialNick+" agora segue @"+nick
         : "@"+oficialNick+" deixou de seguir @"+nick);
@@ -19318,7 +19569,7 @@ function arcusPodePersistirContagem(leituraCompleta){
       dados.seguidoresPessoas=dados.seguidoresPessoas.filter(function(pf){
         return pf.uid!==uidPessoa&&pf.usuario!==nick; });
       dados.seguidores=dados.seguidoresPessoas.length;
-      guardarDadosOficial(dados);
+      guardarDadosOficial(dados); dadosOficialEm=0;
       if(typeof toast==="function")
         toast("@"+nick+" removido dos seguidores do @"+oficialNick);
       desenharListaOficial("seguidores",dados);
@@ -19435,10 +19686,13 @@ function arcusPodePersistirContagem(leituraCompleta){
               meuNome=oficial.nome||"Arcus";
               meuUsuario=oficialNick;
               minhaBio=normalizarBio(oficial.bio||"");
-              if(oficial.foto) minhaFoto=oficial.foto;
+              minhaFoto=oficial.foto||"";
               if(typeof meuBanner!=="undefined") meuBanner=oficial.banner||"";
               plano="premium";
             }catch(e){}
+            if(typeof dentroDoApp!=="undefined"&&dentroDoApp
+              &&typeof aba!=="undefined"&&aba==="perfil"
+              &&typeof telaPerfil==="function") telaPerfil();
           }
         }
       }catch(e){}
