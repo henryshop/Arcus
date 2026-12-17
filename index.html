@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#17102b">
-<script>window.ARCUS_VERSAO = "2026-12-17 02:40";</script>
+<script>window.ARCUS_VERSAO = "2026-12-17 07:20";</script>
 <script>
 /* ===== boot seguro: independe do app; nunca fica em carregando/preto ===== */
 (function(){
@@ -2253,7 +2253,7 @@ async function carregarObras(){
       db.collection("obras").where("autorUid","==",uid).get(),
       db.collection("obras").where("status","==","publicado").get()]);
     OBRAS.splice(0, OBRAS.length, ...minhas.docs.map(d=>{ const x=d.data(); return {id:d.id, titulo:limpo(x.titulo), genero:limpo(x.genero),
-      area:x.area, status:x.status==="publicado"?"publicado":"rascunho", real:x.status, catalogo:x.catalogo, capitulos:x.capitulos||0, sinopse:x.sinopse||"", capa:x.capa||(function(){try{return localStorage.getItem("arcus_capa_"+d.id)||""}catch(e){return ""}})(), lombada:x.lombada||(function(){try{return localStorage.getItem("arcus_lombada_"+d.id)||""}catch(e){return ""}})(), cor:COR, leituras:0, ganhos:"R$ 0"}; }).filter(o=>!o.catalogo));
+      area:x.area, status:x.status==="publicado"?"publicado":"rascunho", real:x.status, catalogo:x.catalogo, capitulos:x.capitulos||0, paginasCaps:Array.isArray(x.paginasCaps)?x.paginasCaps.map(v=>Number(v)||0):[], paginasTotal:Number(x.paginasTotal)||0, sinopse:x.sinopse||"", capa:x.capa||(function(){try{return localStorage.getItem("arcus_capa_"+d.id)||""}catch(e){return ""}})(), lombada:x.lombada||(function(){try{return localStorage.getItem("arcus_lombada_"+d.id)||""}catch(e){return ""}})(), cor:COR, leituras:0, ganhos:"R$ 0"}; }).filter(o=>!o.catalogo));
     let salvo = {}; try{ salvo = JSON.parse(localStorage.getItem("arcus_"+uid)).lidas || {}; }catch(e){}
     for(let i=LIVROS.length-1;i>=0;i--) if(LIVROS[i].nuvem) LIVROS.splice(i,1);
     try{ /* cache enxuto: so campos usados, sem lombada nem extras;
@@ -7384,11 +7384,13 @@ telaPerfilAutora = async nick => {
       .replace(/\[titulo-capitulo:([^\]]*)\]/g,(m,v)=>{ try{titulo=JSON.parse(decodeURIComponent(v));}catch(e){} return ""; });
     return {nome:nome||"",titulo:titulo&&titulo.texto?titulo:null,texto:limpo};
   }
-  function marcaMetaCapitulo(){
+  function marcaMetaCapitulo(nome,titulo){
+    if(nome===undefined) nome=nomeCapituloAtual;
+    if(titulo===undefined) titulo=tituloCapituloAtual;
     let m="";
-    if(nomeCapituloAtual) m+="[nome-capitulo:"+encodeURIComponent(nomeCapituloAtual)+"]\n";
-    if(tituloCapituloAtual&&tituloCapituloAtual.texto)
-      m+="[titulo-capitulo:"+encodeURIComponent(JSON.stringify(tituloCapituloAtual))+"]\n";
+    if(nome) m+="[nome-capitulo:"+encodeURIComponent(nome)+"]\n";
+    if(titulo&&titulo.texto)
+      m+="[titulo-capitulo:"+encodeURIComponent(JSON.stringify(titulo))+"]\n";
     return m;
   }
   window.__nomeCapituloEditor=function(v){ nomeCapituloAtual=String(v||"").trim(); salvarRascunho(); };
@@ -7420,7 +7422,10 @@ telaPerfilAutora = async nick => {
      markdown antigo salvo e convertido na leitura (parseImgs). */
   const FMT_MARCAS={negrito:["\uE010","\uE011"],italico:["\uE012","\uE013"],
     sublinhado:["\uE014","\uE015"]};
-  const FMT_TODAS="\uE010\uE011\uE012\uE013\uE014\uE015";
+  const FMT_TODAS="\uE010\uE011\uE012\uE013\uE014\uE015\uE016";
+  /* \uE016 = continuacao de palavra gigante partida entre
+     linhas/paginas: invisivel, largura zero, e a juncao das
+     paginas nao inventa espaco no meio da palavra */
   function semMarcadoresFmt(t){
     return String(t||"").split("").filter(c=>FMT_TODAS.indexOf(c)<0).join("");
   }
@@ -7495,6 +7500,7 @@ telaPerfilAutora = async nick => {
       trecho="";
     };
     for(const c of String(texto||"")){
+      if(c==="\uE016") continue;
       const info=tipos[c];
       if(info){ despejar(); estado[info[0]]=info[1]; }
       else trecho+=c;
@@ -7594,6 +7600,7 @@ telaPerfilAutora = async nick => {
      unica do fantasma, das palavras fundidas, do apagar virando
      parenteses e do texto duplicando ao lado da imagem. */
   let imagensAtual=[], imagemSel=-1, imagemSelId=null, timerRasc=null, geracaoRascunho=0;
+  let rascPendente=null, rascEnvioAtual=null, timerRetryRasc=null;
   let limpoAtual="", segmentosRender=[], compondoEditor=false;
   /* selecao/cursor do modelo (offsets na pagina) + modo imagem */
   let selIniEditor=0, selFimEditor=0, valorOcultoEditor="";
@@ -7677,8 +7684,9 @@ telaPerfilAutora = async nick => {
       linha.segmentos.forEach(seg=>{
         let ini=-1,fim=-1;
         seg.palavras.forEach(palavra=>{
-          const pos=limpoAtual.indexOf(palavra,ponteiro);
-          if(pos>=0){ if(ini<0) ini=pos; fim=pos+palavra.length; ponteiro=fim; }
+          const busca=palavra.split("\uE016").join("");
+          const pos=limpoAtual.indexOf(busca,ponteiro);
+          if(pos>=0){ if(ini<0) ini=pos; fim=pos+busca.length; ponteiro=fim; }
         });
         if(ini<0){ ini=ponteiro; fim=ponteiro; }
         segmentos.push({y:linha.y,esq:seg.esq,dir:seg.dir,
@@ -7714,14 +7722,18 @@ telaPerfilAutora = async nick => {
       /* fim do ultimo subsegmento alcanca o fim do bloco (marcadores) */
       if(expandidos.length) expandidos[expandidos.length-1].fim=seg.fim;
     });
-    /* excesso alem do fundo nao desenha escondido: e proxima pagina
-       (o refluxo repagina; aqui so nao renderiza fora da folha).
-       "todos" guarda tambem o excesso: durante a composicao com a
-       pagina cheia o desenho desloca pra seguir o cursor. */
+    /* excesso alem do fundo nao desenha escondido nem deslocado:
+       e proxima pagina. A palavra gigante ja vem partida em
+       pedacos que cabem na linha (paginarComImagens/paginarMedido),
+       entao nenhuma pagina contem linha alem do fundo; durante a
+       composicao, o excesso so aparece apos o refluxo repaginar. */
     const dentro=expandidos.filter(seg=>seg.y+(seg.altura||geo.linha)<=geo.fundo+0.5);
-    return {geo:geo,segmentos:dentro,todos:expandidos};
+    return {geo:geo,segmentos:dentro};
   }
-  /* nenhum segmento pode cruzar o retangulo de uma imagem */
+  /* nenhum segmento do DESENHO FINAL pode cruzar o retangulo de
+     uma imagem: sem deslocamento, layoutEditor().segmentos e
+     exatamente o que a folha desenha (texto, titulo e imagem na
+     mesma geometria) */
   function cruzamentosEditor(){
     const L=window.__arcusLayout; if(!L) return 0;
     const geo=geoEditor(1);
@@ -7884,12 +7896,12 @@ telaPerfilAutora = async nick => {
     segmentos.forEach(sg=>{ if(sg.fim<=offset) anterior=sg; });
     if(anterior){
       const meio=limpoAtual.slice(anterior.fim,offset);
-      if(/^[ \uE010-\uE015]*$/.test(meio)){
+      if(/^[ \uE010-\uE016]*$/.test(meio)){
         const x=xNoSegmentoEditor(anterior,offset,k);
         if(x<=anterior.dir+0.5) return {x:x,y:anterior.y};
         return {x:geo.esq,y:Math.min(geo.fundo-geo.linha,anterior.y+geo.linha)};
       }
-      if(/^\n+$/.test(meio.replace(/[\uE010-\uE015]/g,"")))
+      if(/^\n+$/.test(meio.replace(/[\uE010-\uE016]/g,"")))
         return {x:geo.esq,y:Math.min(geo.fundo-geo.linha,
           anterior.y+geo.linha+geo.gap)};
     }
@@ -7956,23 +7968,12 @@ telaPerfilAutora = async nick => {
     const k=Math.min(1.25,Math.max(0.5,largura/360));
     const lay=layoutEditor(k), geo=lay.geo;
     segmentosRender=lay.segmentos;
-    /* composicao com a pagina cheia: o cursor passa do fundo antes
-       do refluxo (que so roda no fim da composicao). Em vez de o
-       caret cair no ultimo segmento visivel e ficar pra tras do
-       ponto de escrita, o desenho inteiro desloca pra cima e
-       segue o cursor; ao fechar a palavra o refluxo repagina. */
-    let segmentosDesenho=lay.segmentos, deslocY=0;
-    if(selIniEditor===selFimEditor&&lay.todos&&lay.todos.length){
-      const segCursorTodos=lay.todos.find(seg=>selIniEditor<seg.fim&&selIniEditor>=seg.ini)
-        ||lay.todos[lay.todos.length-1];
-      if(segCursorTodos&&segCursorTodos.y+geo.linha>geo.fundo+0.5
-         &&selIniEditor>=segCursorTodos.ini){
-        deslocY=geo.fundo-(segCursorTodos.y+geo.linha);
-        segmentosDesenho=lay.todos
-          .filter(seg=>seg.y+deslocY+geo.linha<=geo.fundo+0.5&&seg.y+deslocY>=-geo.linha)
-          .map(seg=>Object.assign({},seg,{y:seg.y+deslocY}));
-      }
-    }
+    /* desenho SEM deslocamento: texto, titulo e imagem sempre na
+       mesma geometria da folha. O antigo "segue o cursor" movia
+       segmentos e titulo mas nao a imagem: as linhas cruzavam a
+       foto e o titulo sumia cortado no topo. Palavra gigante
+       partida entre paginas dispensa o deslocamento. */
+    const segmentosDesenho=lay.segmentos;
     const desejados=[];
     if(paginaEditorAtual===0&&(tituloCapituloAtual&&tituloCapituloAtual.texto||nomeCapituloAtual)){
       const t=tituloCapituloAtual&&tituloCapituloAtual.texto;
@@ -7980,7 +7981,7 @@ telaPerfilAutora = async nick => {
         html:'<div style="'+(t?estiloTituloCapitulo(tituloCapituloAtual)
           :"font-family:Georgia,serif;font-size:"+(20*k)+"px;font-weight:800;color:#33261a;text-align:center")
           +'">'+esc(t?t:(nomeCapituloAtual+" · Capítulo "+capituloEditorAtual))+"</div>",
-        estilo:"position:absolute;left:0;top:"+deslocY.toFixed(1)+"px;width:100%;height:"+(tituloAlturaEditor()*k+30*k)
+        estilo:"position:absolute;left:0;top:0px;width:100%;height:"+(tituloAlturaEditor()*k+30*k)
           +"px;display:flex;align-items:center;justify-content:center;padding:"
           +(24*k)+"px "+(28*k)+"px "+(6*k)+"px;box-sizing:border-box;pointer-events:none;z-index:1"});
     }
@@ -8035,7 +8036,7 @@ telaPerfilAutora = async nick => {
        &&document.activeElement===taEditor){
       const posCaret=segmentosDesenho.length
         ? posicaoOffsetEditor(selIniEditor,segmentosDesenho,geo,k)
-        : {x:geo.esq,y:geo.topo+geo.titulo+deslocY};
+        : {x:geo.esq,y:geo.topo+geo.titulo};
       ultimaPosCaretEditor={x:posCaret.x,y:posCaret.y,k:k};
       desejados.push({chave:"caret",tag:"div",editavel:false,texto:"",
         estilo:"position:absolute;left:"+posCaret.x.toFixed(1)+"px;top:"+(posCaret.y+3*k).toFixed(1)
@@ -8238,10 +8239,9 @@ telaPerfilAutora = async nick => {
     el.addEventListener("pointerup",soltar);
     el.addEventListener("pointercancel",soltar);
   }
-  function textoCapitulo(){
-    sincronizar();
+  function textoCapituloDe(paginas,nome,titulo){
     const limpos=[],imgs=[];
-    paginasEditor.forEach((p,i)=>{
+    (paginas||[]).forEach((p,i)=>{
       const r=parseImgs(p); if(r.limpo) limpos.push(r.limpo);
       r.imagens.forEach(img=>{ img.pagina=i; imgs.push(img); });
     });
@@ -8249,34 +8249,188 @@ telaPerfilAutora = async nick => {
     /* salvar repagina com a imagem reservando espaco: texto nunca
        fica atras dela e o excesso vai pra pagina seguinte */
     const completo=[limpo].concat(imgs.map(marcaImg)).filter(Boolean).join("\n\n");
-    return marcaMetaCapitulo()+dividirEmPaginas(marcaMetaCapitulo()+completo).filter(Boolean).join("\n\n");
+    const meta=marcaMetaCapitulo(nome,titulo);
+    return meta+dividirEmPaginas(meta+completo).filter(Boolean).join("\n\n");
+  }
+  function textoCapitulo(){
+    sincronizar();
+    return textoCapituloDe(paginasEditor,nomeCapituloAtual,tituloCapituloAtual);
   }
   const LIMITE_CAPITULO_BYTES=900*1024;
   let avisoTamanhoRasc=false;
   function capituloGrandeDemais(texto){
     return new Blob([String(texto||"")]).size>LIMITE_CAPITULO_BYTES;
   }
-  function salvarRascunho(){
-    clearTimeout(timerRasc);
-    const geracao=++geracaoRascunho, idObra=obraEditorAtual, nCap=capituloEditorAtual;
-    timerRasc=setTimeout(()=>{
-      try{
-        if(!db||!idObra||geracao!==geracaoRascunho) return;
-        if(obraEditorAtual!==idObra||capituloEditorAtual!==nCap) return;
-        const texto=textoCapitulo();
-        if(capituloGrandeDemais(texto)){
-          if(!avisoTamanhoRasc){ avisoTamanhoRasc=true;
-            toast("Capítulo grande demais, reduza as imagens — o rascunho NÃO foi salvo"); }
-          return;
-        }
-        avisoTamanhoRasc=false;
-        if(geracao!==geracaoRascunho) return;
-        obraRef(idObra).collection("privado")
-          .doc("cap_"+nCap).set({texto,atualizadoEm:Date.now()})
-          .catch(()=>toast("Não consegui salvar o rascunho — confira a internet e tente de novo"));
-      }catch(e){ toast("Não consegui salvar o rascunho — confira a internet e tente de novo"); }
-    },700);
+  /* erro real, com codigo: nada de culpar internet/Firebase por
+     defeito de dados (era o array esparso do capitulo >= 2) */
+  function codigoErroSalvar(e){
+    return (e&&(e.code||e.name))||"erro-desconhecido";
   }
+  function erroSalvar(e){
+    const cod=codigoErroSalvar(e);
+    if(cod==="permission-denied")
+      return "Não consegui salvar: sem permissão ("+cod+")";
+    if(cod==="unavailable"||cod==="deadline-exceeded"||cod==="cancelled")
+      return "Não consegui salvar: conexão falhou ("+cod+") — tente de novo";
+    if(cod==="invalid-argument")
+      return "Não consegui salvar: dado inválido ("+cod+")";
+    return "Não consegui salvar ("+cod+")";
+  }
+  /* paginasCaps SEMPRE denso: posicao sem valor conhecido vira 0,
+     nunca buraco/undefined (Firestore rejeita undefined em array;
+     era isso que quebrava salvar qualquer capitulo >= 2 quando
+     paginasCaps nao estava em memoria). */
+  function capsDensos(paginasCaps,totalAtual,n,pags){
+    const total=Math.max(Number(totalAtual)||0,Number(n)||0);
+    const base=Array.isArray(paginasCaps)?paginasCaps:[];
+    const caps=[];
+    for(let i=0;i<total;i++) caps.push(Math.max(0,Number(base[i])||0));
+    if(n>=1&&n<=total) caps[n-1]=Math.max(0,Number(pags)||0);
+    return caps;
+  }
+  async function capsCompletos(o,id,n,pags){
+    const caps=capsDensos(o&&o.paginasCaps,o&&o.capitulos,n,pags);
+    /* posicao desconhecida de capitulo que existe: busca o valor
+       real em vez de gravar 0 por cima do total */
+    const faltam=[];
+    caps.forEach((v,i)=>{ if(i!==n-1&&!v) faltam.push(i+1); });
+    await Promise.all(faltam.map(async i=>{
+      try{
+        const c=await capRef(id,i).get();
+        if(c.exists){
+          const d=c.data()||{};
+          caps[i-1]=Math.max(0,Number(d.paginas)
+            ||dividirEmPaginas(d.texto||"").filter(p=>p.trim()).length);
+        }
+      }catch(e){ /* mantem 0: nao trava o salvamento por leitura */ }
+    }));
+    return caps.map(v=>Math.max(0,Number(v)||0));
+  }
+  /* ----- rascunho: fila pendente com retry e flush ao sair -----
+     Snapshot capturado na hora da edicao (paginas+meta): trocar de
+     capitulo/tela antes dos 700ms nao descarta mais o rascunho.
+     Falha de rede reenfileira com espera crescente e guarda copia
+     local; voltar a internet (online) reenvia; esconder/fechar a
+     tela faz flush imediato. */
+  const CHAVE_FILA_RASC="arcus_rasc_pendente";
+  function lerMapaFilaRasc(){
+    try{ return JSON.parse(localStorage.getItem(CHAVE_FILA_RASC)||"{}")||{}; }
+    catch(e){ return {}; }
+  }
+  function gravarMapaFilaRasc(mapa){
+    try{
+      if(Object.keys(mapa).length) localStorage.setItem(CHAVE_FILA_RASC,JSON.stringify(mapa));
+      else localStorage.removeItem(CHAVE_FILA_RASC);
+    }catch(e){}
+  }
+  function persistirFilaLocal(snap,texto){
+    if(!snap||texto==null) return;
+    const mapa=lerMapaFilaRasc();
+    mapa[snap.id+"_"+snap.n]={id:snap.id,n:snap.n,texto:texto,atualizadoEm:Date.now()};
+    gravarMapaFilaRasc(mapa);
+  }
+  function removerFilaLocal(id,n){
+    const mapa=lerMapaFilaRasc();
+    if(mapa[id+"_"+n]){ delete mapa[id+"_"+n]; gravarMapaFilaRasc(mapa); }
+  }
+  function removerFilaLocalObra(id){
+    const mapa=lerMapaFilaRasc(); let mudou=false;
+    Object.keys(mapa).forEach(k=>{ if(mapa[k]&&String(mapa[k].id)===String(id)){ delete mapa[k]; mudou=true; } });
+    if(mudou) gravarMapaFilaRasc(mapa);
+  }
+  function lerFilaLocal(id,n){
+    return lerMapaFilaRasc()[id+"_"+n]||null;
+  }
+  async function tentarEnviarFilaLocal(){
+    if(!db) return;
+    const mapa=lerMapaFilaRasc();
+    for(const k of Object.keys(mapa)){
+      const item=mapa[k]; if(!item||!item.id||!item.n) continue;
+      try{
+        /* nunca ressuscita rascunho velho por cima de capitulo ou
+           rascunho mais novo ja gravados */
+        const cap=await capRef(item.id,item.n).get().catch(()=>null);
+        if(cap&&cap.exists&&(cap.data().atualizadoEm||0)>=(item.atualizadoEm||0)){
+          removerFilaLocal(item.id,item.n); continue;
+        }
+        const privRef=obraRef(item.id).collection("privado").doc("cap_"+item.n);
+        const priv=await privRef.get().catch(()=>null);
+        if(priv&&priv.exists&&(priv.data().atualizadoEm||0)>(item.atualizadoEm||0)){
+          removerFilaLocal(item.id,item.n); continue;
+        }
+        await privRef.set({texto:item.texto,atualizadoEm:item.atualizadoEm||Date.now()});
+        removerFilaLocal(item.id,item.n);
+      }catch(e){ /* continua na fila; proximo online/abertura tenta */ }
+    }
+  }
+  function enviarRascPendente(){
+    if(rascEnvioAtual) return rascEnvioAtual;
+    if(!rascPendente) return Promise.resolve();
+    rascEnvioAtual=(async()=>{
+      while(rascPendente){
+        const snap=rascPendente; rascPendente=null;
+        let texto=null;
+        try{
+          if(!db) throw Object.assign(new Error("sem db"),{code:"unavailable"});
+          texto=textoCapituloDe(snap.paginas,snap.nome,snap.titulo);
+          if(capituloGrandeDemais(texto)){
+            if(!avisoTamanhoRasc){ avisoTamanhoRasc=true;
+              toast("Capítulo grande demais, reduza as imagens — o rascunho NÃO foi salvo"); }
+            continue;
+          }
+          avisoTamanhoRasc=false;
+          await obraRef(snap.id).collection("privado")
+            .doc("cap_"+snap.n).set({texto:texto,atualizadoEm:Date.now()});
+          removerFilaLocal(snap.id,snap.n);
+        }catch(e){
+          /* so reenfileira se ninguem editou/cancelou depois: snapshot
+             velho nunca sobrescreve o novo */
+          if(!rascPendente&&snap.geracao===geracaoRascunho){
+            snap.tentativas=(snap.tentativas||0)+1;
+            rascPendente=snap;
+            persistirFilaLocal(snap,texto);
+            if(snap.tentativas===1)
+              toast("Rascunho pendente — vou tentar de novo ("+codigoErroSalvar(e)+")");
+            clearTimeout(timerRetryRasc);
+            timerRetryRasc=setTimeout(()=>enviarRascPendente(),
+              Math.min(30000,2000*Math.pow(2,snap.tentativas-1)));
+          }
+          break;
+        }
+      }
+    })().finally(()=>{ rascEnvioAtual=null; });
+    return rascEnvioAtual;
+  }
+  function cancelarRascunhoPendente(){
+    clearTimeout(timerRasc); clearTimeout(timerRetryRasc);
+    geracaoRascunho++; rascPendente=null;
+  }
+  function salvarRascunho(){
+    if(!obraEditorAtual||!capituloEditorAtual) return;
+    sincronizar();
+    rascPendente={id:obraEditorAtual,n:capituloEditorAtual,
+      paginas:paginasEditor.slice(),nome:nomeCapituloAtual,
+      titulo:tituloCapituloAtual?JSON.parse(JSON.stringify(tituloCapituloAtual)):null,
+      geracao:++geracaoRascunho,tentativas:0};
+    clearTimeout(timerRasc);
+    timerRasc=setTimeout(()=>enviarRascPendente(),700);
+  }
+  function flushRascunhoSair(){
+    if(!rascPendente) return;
+    clearTimeout(timerRasc); clearTimeout(timerRetryRasc);
+    const snap=rascPendente;
+    try{ persistirFilaLocal(snap,textoCapituloDe(snap.paginas,snap.nome,snap.titulo)); }catch(e){}
+    enviarRascPendente();
+  }
+  window.addEventListener("online",()=>{
+    clearTimeout(timerRetryRasc);
+    enviarRascPendente();
+    tentarEnviarFilaLocal().catch(()=>{});
+  });
+  document.addEventListener("visibilitychange",()=>{
+    if(document.hidden) flushRascunhoSair();
+  });
+  window.addEventListener("beforeunload",flushRascunhoSair);
   function atualizarContador(){
     const c=document.getElementById("contador-pagina-editor");
     if(c) c.textContent="Página "+(paginaEditorAtual+1)+" de "+paginasEditor.length;
@@ -8923,7 +9077,12 @@ telaPerfilAutora = async nick => {
     carregarPaginaAtual();
     selIniEditor=selFimEditor=0;
     desenharFolhaEditor(); atualizarContador();
-    if(!modoEditarImagem) sincronizarOculto(true);
+    /* trocar de pagina NAO abre o teclado: so tocar no texto foca.
+       Sincroniza o oculto sem focar e tira o foco se estiver nele,
+       pra pessoa so olhar as paginas sem o teclado subir. */
+    sincronizarOculto(false);
+    const ta=campoOcultoEditor();
+    if(ta&&document.activeElement===ta) ta.blur();
   };
   formatarPagina=function(tipo){
     if(modoEditarImagem) return;
@@ -8979,7 +9138,7 @@ telaPerfilAutora = async nick => {
   window.apagarPaginaAtualArcus=function(){
     const m=document.getElementById("menu-capitulo"); if(m) m.style.display="none";
     if(!confirm("Apagar a página "+(paginaEditorAtual+1)+" deste capítulo?")) return;
-    cancelarRefluxoPendente(); clearTimeout(timerRasc); geracaoRascunho++;
+    cancelarRefluxoPendente(); cancelarRascunhoPendente();
     sincronizar(); imagensAtual=[]; imagemSel=-1; imagemSelId=null; modoEditarImagem=false;
     if(paginasEditor.length<=1){ paginasEditor=[""]; paginaEditorAtual=0; }
     else{
@@ -8995,9 +9154,11 @@ telaPerfilAutora = async nick => {
     if(!confirm("Apagar o capítulo "+capituloEditorAtual+" inteiro? Não dá para desfazer.")) return;
     apagandoCapitulo=true;
     /* rascunho/refluxo pendentes nao podem recriar o capitulo apagado */
-    cancelarRefluxoPendente(); clearTimeout(timerRasc); geracaoRascunho++;
+    cancelarRefluxoPendente(); cancelarRascunhoPendente();
     paginasEditor=[""]; paginaEditorAtual=0; imagensAtual=[]; imagemSel=-1; imagemSelId=null; modoEditarImagem=false;
     const id=obraEditorAtual,n=capituloEditorAtual;
+    if(rascEnvioAtual) await rascEnvioAtual.catch(()=>{});
+    removerFilaLocalObra(id);
     const o=OBRAS.find(x=>x.id===id);
     const total=o?o.capitulos||0:0;
     try{
@@ -9033,42 +9194,64 @@ telaPerfilAutora = async nick => {
     if(!parseImgs(texto).limpo&&!parseImgs(texto).imagens.length){ toast("O capítulo está vazio"); return; }
     const volta=o&&o.real==="publicado"&&!ehAdmin&&n<=o.capitulos;
     if(volta&&!confirm("Editar um capítulo publicado tira a obra do ar até o admin aprovar. Continuar?")) return;
-    clearTimeout(timerRasc);
+    /* autosave pendente nao pode recriar o privado depois do lote */
+    cancelarRascunhoPendente();
+    const fecharBalao=balaoCarregando("Salvando rascunho...");
+    let pags=0;
     try{
+      if(rascEnvioAtual) await rascEnvioAtual.catch(()=>{});
+      removerFilaLocal(id,n);
       if(volta){ await obraRef(id).update({status:"analise"});
-      if(typeof notificarModeracao==="function") notificarModeracao({id, titulo:o.titulo, capa:o.capa||"", autora:meuUsuario}, "analise"); }
-      const pags=dividirEmPaginas(texto).filter(p=>p.trim()).length;
-      await capRef(id,n).set({numero:n,texto:texto,paginas:pags,nome:nomeCapituloAtual||"",atualizadoEm:Date.now()});
+        if(typeof notificarModeracao==="function") notificarModeracao({id, titulo:o.titulo, capa:o.capa||"", autora:meuUsuario}, "analise"); }
+      pags=dividirEmPaginas(texto).filter(p=>p.trim()).length;
       const total=Math.max(o?o.capitulos||0:0,n);
-      const capsAtuais=Array.isArray(o&&o.paginasCaps)?o.paginasCaps.slice():[];
-      capsAtuais[n-1]=pags;
-      await obraRef(id).update({capitulos:total,paginasCaps:capsAtuais,
+      const capsAtuais=await capsCompletos(o,id,n,pags);
+      /* lote atomico: capitulo + obra + apagar privado juntos.
+         Antes eram gravacoes sequenciais e a do meio falhava com
+         array esparso (capitulo >= 2 sem paginasCaps em memoria):
+         texto gravado, contador parado e aviso falso de internet. */
+      const lote=db.batch();
+      lote.set(capRef(id,n),{numero:n,texto:texto,paginas:pags,
+        nome:nomeCapituloAtual||"",atualizadoEm:Date.now()});
+      lote.update(obraRef(id),{capitulos:total,paginasCaps:capsAtuais,
         paginasTotal:capsAtuais.reduce((a,b)=>a+(Number(b)||0),0),
         atualizadoEm:Date.now()});
-      if(o){ o.paginasCaps=capsAtuais; }
-      if(o) o.capitulos=total;
-      try{ await obraRef(id).collection("privado").doc("cap_"+n).delete(); }catch(e){}
-    }catch(e){ falhou(); return; }
-    await carregarObras(); await telaObra(id);
-    toast("Capítulo salvo · "+dividirEmPaginas(texto).filter(p=>p.trim()).length+" página(s)");
+      lote.delete(obraRef(id).collection("privado").doc("cap_"+n));
+      await lote.commit();
+      if(o){ o.paginasCaps=capsAtuais; o.capitulos=total;
+        o.paginasTotal=capsAtuais.reduce((a,b)=>a+(Number(b)||0),0); }
+    }catch(e){ fecharBalao(); toast(erroSalvar(e)); return; }
+    fecharBalao();
+    try{ await carregarObras(); await telaObra(id); }catch(e){}
+    toast("Capítulo salvo · "+pags+" página(s)");
   };
   telaEditorCapitulo=async function(id,n){
     if(window.__arcusRegistrarNav13) window.__arcusRegistrarNav13("telaEditorCapitulo",[id,n]);
     obraEditorAtual=id; capituloEditorAtual=n;
-    const o=OBRAS.find(x=>x.id===id);
-    let texto="", capSalvoEm=0;
-    if(o&&n<=o.capitulos){
-      try{ const c=await capRef(id,n).get(); texto=c.exists?c.data().texto||"":"";
-        capSalvoEm=c.exists?(c.data().atualizadoEm||0):0; }
-      catch(e){ falhou(); return; }
-    }
+    /* fila local de rascunho pendente tenta enviar antes de ler */
+    await tentarEnviarFilaLocal().catch(()=>{});
+    let texto="", capSalvoEm=0, erroLeitura=null;
+    /* le o capitulo SEMPRE, mesmo n>contador: capitulo orfao do
+       salvamento parcial antigo (texto gravado, contador parado)
+       volta a aparecer em vez de abrir vazio por cima dele */
+    try{ const c=await capRef(id,n).get();
+      texto=c.exists?c.data().texto||"":"";
+      capSalvoEm=c.exists?(c.data().atualizadoEm||0):0; }
+    catch(e){ erroLeitura=e; }
+    let privEm=0;
     try{
       const d=(await obraRef(id).collection("privado").doc("cap_"+n).get()).data();
+      privEm=d?(d.atualizadoEm||0):0;
       /* rascunho so manda se for mais novo que o capitulo salvo:
          texto velho nunca ressuscita por cima */
       if(d&&d.texto&&normalizarTexto(d.texto)!==normalizarTexto(texto)
-         &&(!capSalvoEm||(d.atualizadoEm||0)>=capSalvoEm)) texto=d.texto;
-    }catch(e){}
+         &&(!capSalvoEm||privEm>=capSalvoEm)) texto=d.texto;
+    }catch(e){ if(!erroLeitura) erroLeitura=e; }
+    const fila=lerFilaLocal(id,n);
+    if(fila&&fila.texto&&(fila.atualizadoEm||0)>=capSalvoEm
+       &&(fila.atualizadoEm||0)>=privEm
+       &&normalizarTexto(fila.texto)!==normalizarTexto(texto)) texto=fila.texto;
+    if(!texto&&erroLeitura){ toast(erroSalvar(erroLeitura)); return; }
     const metaCap=extrairMetaCapitulo(texto);
     nomeCapituloAtual=metaCap.nome||""; tituloCapituloAtual=metaCap.titulo||null;
     paginasEditor=dividirEmPaginas(texto);
@@ -9304,6 +9487,10 @@ telaPerfilAutora = async nick => {
     selecionarPalavraEditor:selecionarPalavraEditor,posicaoOffsetEditor:posicaoOffsetEditor,
     xNoSegmentoEditor:xNoSegmentoEditor,desenharFolhaEditor:desenharFolhaEditor,
     estadoFmtEditor:estadoFmtEditor,atualizarBotoesFmtEditor:atualizarBotoesFmtEditor,
+    capsDensos:capsDensos,erroSalvar:erroSalvar,codigoErroSalvar:codigoErroSalvar,
+    salvarRascunho:salvarRascunho,enviarRascPendente:enviarRascPendente,
+    cancelarRascunhoPendente:cancelarRascunhoPendente,
+    estadoRascunho:function(){ return {pendente:!!rascPendente,enviando:!!rascEnvioAtual}; },
     definirEditorTeste:function(e){ e=e||{};
       limpoAtual=e.limpo||""; imagensAtual=e.imagens||[];
       paginaEditorAtual=e.pagina||0;
@@ -9396,10 +9583,14 @@ telaPerfilAutora = async nick => {
         linha=linha.trim();
         if(!linha) return acc;
         if(!acc) return linha;
+        if(/\uE016$/.test(acc)) return acc+linha;
         if(/^[-—–]/.test(linha)) return acc+"\n"+linha;
         return acc+" "+linha;
       },"");
-    }).join("\n\n");
+    }).reduce(function(acc,bloco){
+      if(!acc) return bloco;
+      return /\uE016$/.test(acc)?acc+bloco:acc+"\n\n"+bloco;
+    },"");
     return t.replace(/ {2,}/g," ").trim();
   }
   /* regua = clone da folha real: mesmo textarea do editor (fonte, padding,
@@ -9601,7 +9792,9 @@ telaPerfilAutora = async nick => {
     }
     limpo.split(/\n\n+/).forEach(function(par){
       par.split("\n").forEach(function(trecho){
-        var palavras=trecho.split(/\s+/).filter(Boolean);
+        var palavras=trecho.split(/\s+/).filter(Boolean).reduce(function(acc,p){
+          return acc.concat(partirPalavraGigante(p,geoP.dir-geoP.esq,geoP.fonte));
+        },[]);
         if(!palavras.length) return;
         atual.push("");
         var linhaAtual=[];
@@ -9621,7 +9814,8 @@ telaPerfilAutora = async nick => {
             atual=[""]; y=geoP.topo; linhaAtual=[]; precisa=wp;
           }
           var antes=atual[atual.length-1];
-          atual[atual.length-1]=antes?antes+" "+palavra:palavra;
+          atual[atual.length-1]=antes
+            ?(/\uE016$/.test(antes)?antes+palavra:antes+" "+palavra):palavra;
           linhaAtual.push(palavra);
           if(linhasPalavra>1){ y+=geoP.linha*(linhasPalavra-1); linhaAtual=[palavra]; }
         });
@@ -9656,7 +9850,9 @@ telaPerfilAutora = async nick => {
     var pags=[],atual=[],tam=0;
     limpo.split(/\n\n+/).forEach(function(par){
       par.split("\n").forEach(function(trecho){
-        var palavras=trecho.split(/\s+/).filter(Boolean);
+        var palavras=trecho.split(/\s+/).filter(Boolean).reduce(function(acc,p){
+          return acc.concat(partirPalavraGigante(p,304,15));
+        },[]);
         if(!palavras.length) return;
         var linha="";
         palavras.forEach(function(palavra){
@@ -9664,7 +9860,7 @@ telaPerfilAutora = async nick => {
             if(linha){ atual.push(linha); linha=""; }
             pags.push(atual); atual=[]; tam=0;
           }
-          linha=linha?linha+" "+palavra:palavra;
+          linha=linha?(/\uE016$/.test(linha)?linha+palavra:linha+" "+palavra):palavra;
         });
         if(linha){ atual.push(linha); tam+=linha.length+2; }
       });
@@ -9736,7 +9932,8 @@ telaPerfilAutora = async nick => {
       else if(c==="\uE011"){ despejar(); estado.b=false; }
       else if(c==="\uE012"){ despejar(); estado.i=true; }
       else if(c==="\uE013"){ despejar(); estado.i=false; }
-      else if(c==="\uE014"||c==="\uE015"){ /* sublinhado: mesma largura */ }
+      else if(c==="\uE014"||c==="\uE015"||c==="\uE016"
+        ||c==="\uE000"||c==="\uE001"){ /* invisivel: largura zero */ }
       else if(c==="*"&&t[idx+1]==="*"){ despejar(); estado.b=!estado.b; idx++; }
       else if(c==="_"&&t[idx+1]==="_"){ idx++; }
       else if(c==="*"){ despejar(); estado.i=!estado.i; }
@@ -9820,6 +10017,57 @@ telaPerfilAutora = async nick => {
     });
     return segs.filter(function(s){ return s.dir-s.esq>=42; });
   }
+  /* palavra gigante (URL, letra segurada sem espaco) partida em
+     pedacos que cabem na coluna cheia, ligados pelo marcador
+     invisivel \uE016: cada pedaco e uma linha normal, entao a
+     paginacao consome so as linhas que cabem ate o fundo e o
+     resto continua na pagina seguinte -- nenhuma pagina contem
+     linha alem do fundo. Formatacao aberta no corte fecha no
+     pedaco e reabre no seguinte. */
+  function partirPalavraGigante(palavra,larguraMax,fonte){
+    larguraMax=larguraMax||304; fonte=fonte||15;
+    var contFinal=/\uE016$/.test(palavra);
+    var resto=contFinal?palavra.slice(0,-1):palavra;
+    if(larguraPalavra(resto,fonte)<=larguraMax) return [palavra];
+    var pedacos=[], estado={b:false,i:false,u:false};
+    var marcasFmt={"\uE010":["b",true],"\uE011":["b",false],
+      "\uE012":["i",true],"\uE013":["i",false],
+      "\uE014":["u",true],"\uE015":["u",false]};
+    while(larguraPalavra(resto,fonte)>larguraMax){
+      var lo=1, hi=resto.length;
+      while(lo<hi){
+        var meio=Math.ceil((lo+hi)/2);
+        if(larguraPalavra(resto.slice(0,meio),fonte)<=larguraMax) lo=meio;
+        else hi=meio-1;
+      }
+      var corte=lo;
+      while(corte<resto.length
+        &&!/[^\uE000\uE001\uE010-\uE016]/.test(resto.slice(0,corte))) corte++;
+      if(corte<resto.length){
+        var cc=resto.charCodeAt(corte-1);
+        if(cc>=0xD800&&cc<=0xDBFF&&corte>1) corte--;
+      }
+      var pedaco=resto.slice(0,corte);
+      resto=resto.slice(corte);
+      for(var i=0;i<pedaco.length;i++){
+        var info=marcasFmt[pedaco[i]];
+        if(info) estado[info[0]]=info[1];
+      }
+      var fechos=(estado.u?"\uE015":"")+(estado.i?"\uE013":"")+(estado.b?"\uE011":"");
+      var aberturas=(estado.b?"\uE010":"")+(estado.i?"\uE012":"")+(estado.u?"\uE014":"");
+      pedacos.push(pedaco+fechos+"\uE016");
+      resto=aberturas+resto;
+    }
+    pedacos.push(resto+(contFinal?"\uE016":""));
+    return pedacos;
+  }
+  /* junta tokens sem inventar espaco apos pedaco de palavra partida */
+  function juntarTokens(tokens){
+    return (tokens||[]).reduce(function(acc,tok){
+      if(!acc) return tok;
+      return /\uE016$/.test(acc)?acc+tok:acc+" "+tok;
+    },"");
+  }
   /* preenche uma linha: palavras fluem pelos segmentos da esquerda
      pra direita (antes da imagem, depois da imagem) */
   function preencherLinha(palavras,inicio,geo,retangulos,y){
@@ -9862,7 +10110,9 @@ telaPerfilAutora = async nick => {
     var unidades=[];
     limpo.split(/\n\n+/).forEach(function(par){
       par.split("\n").forEach(function(trecho){
-        var palavras=trecho.split(/\s+/).filter(Boolean);
+        var palavras=trecho.split(/\s+/).filter(Boolean).reduce(function(acc,p){
+          return acc.concat(partirPalavraGigante(p,304,15));
+        },[]);
         if(palavras.length) unidades.push(palavras);
       });
     });
@@ -9909,7 +10159,7 @@ telaPerfilAutora = async nick => {
           if(fimParagrafo){ u++; idxPalavra=0; y+=geo.gap; }
         }
         pags.push({
-          pars:ordemPars.map(function(k){ return parsMap[k].join(" "); }),
+          pars:ordemPars.map(function(k){ return juntarTokens(parsMap[k]); }),
           linhas:linhas,imagens:imgsPagina,retangulos:rets
         });
         if(u>=unidades.length) break;
@@ -9924,7 +10174,9 @@ telaPerfilAutora = async nick => {
      geometria: tela cheia, mesma pagina, so maior */
   function layoutPaginaFixa(pars,imagens,geo,primeira){
     var unidades=(pars||[]).map(function(p){
-      return String(p).split(/\s+/).filter(Boolean);
+      return String(p).split(/\s+/).filter(Boolean).reduce(function(acc,pal){
+        return acc.concat(partirPalavraGigante(pal,geo.dir-geo.esq,geo.fonte));
+      },[]);
     }).filter(function(p){ return p.length; });
     var rets=(imagens||[]).map(function(img){ return retanguloImagem(img,geo); });
     var y=geo.topo+(primeira?geo.titulo:0);
@@ -9964,6 +10216,7 @@ telaPerfilAutora = async nick => {
     }
     var t=String(texto||"");
     for(var idx=0;idx<t.length;idx++){
+      if(t[idx]==="\uE016") continue;
       var info=marcas[t[idx]];
       if(info){ despejar(); estado[info[0]]=info[1]; }
       else trecho+=t[idx];
@@ -10016,6 +10269,7 @@ telaPerfilAutora = async nick => {
     layoutPaginaFixa:layoutPaginaFixa,htmlLinhasLayout:htmlLinhasLayout,
     paginarComImagens:paginarComImagens,normalizarParagrafos:normalizarParagrafos,
     unidadesDoTexto:unidadesDoTexto,larguraPalavra:larguraPalavra,
+    partirPalavraGigante:partirPalavraGigante,juntarTokens:juntarTokens,
     larguraTrechoFormatado:larguraTrechoFormatado,larguraLinhaMontada:larguraLinhaMontada,
     htmlFormatado:htmlFormatadoLayout,
     proporcaoImagem:proporcaoImagem};
