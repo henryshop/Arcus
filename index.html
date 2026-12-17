@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#17102b">
-<script>window.ARCUS_VERSAO = "2026-12-17 08:05";</script>
+<script>window.ARCUS_VERSAO = "2026-12-17 08:25";</script>
 <script>
 /* ===== boot seguro: independe do app; nunca fica em carregando/preto ===== */
 (function(){
@@ -7639,6 +7639,13 @@ telaPerfilAutora = async nick => {
   /* selecao/cursor do modelo (offsets na pagina) + modo imagem */
   let selIniEditor=0, selFimEditor=0, valorOcultoEditor="";
   let modoEditarImagem=false, sincronizandoOculto=false;
+  /* versao do modelo x versao que o textarea oculto conhece:
+     evento de textarea velho (pos-refluxo) e descartado em vez de
+     ressuscitar texto que ja mudou de pagina. ignorarFim... cobre
+     o compositionend que o navegador dispara ao forcarmos o
+     encerramento da composicao pelo toque. */
+  let versaoModeloEditor=0, versaoOcultoEditor=0;
+  let ignorarFimComposicaoEditor=false;
   /* alca do cursor: aparece ao posicionar o cursor pelo toque e
      some ao digitar ou selecionar (como a alca nativa) */
   let mostrarAlcaEditor=false, ultimaPosCaretEditor=null;
@@ -7782,8 +7789,15 @@ telaPerfilAutora = async nick => {
     const ta=campoOcultoEditor(); if(!ta) return;
     sincronizandoOculto=true;
     try{
-      if(!compondoEditor&&ta.value!==limpoAtual) ta.value=limpoAtual;
-      valorOcultoEditor=ta.value;
+      if(!compondoEditor){
+        if(ta.value!==limpoAtual) ta.value=limpoAtual;
+        valorOcultoEditor=ta.value;
+        versaoOcultoEditor=versaoModeloEditor;
+      }
+      /* compondo: NAO tocar em valor/selecao nem na base do diff
+         (valorOcultoEditor) -- quem manda e a sessao do Gboard ate
+         ela encerrar; tocar aqui era o cursor desenhado num lugar
+         e a edicao real em outro. */
       ancorarOcultoEditor();
       /* ja focado nao refoca: refocar fazia o navegador rolar de novo */
       if(focar&&!modoEditarImagem&&document.activeElement!==ta)
@@ -7797,6 +7811,47 @@ telaPerfilAutora = async nick => {
     }catch(e){}
     sincronizandoOculto=false;
   }
+  /* Encerra/commita a composicao do Gboard ANTES de posicionar o
+     cursor pelo toque/arrastar alca/formatar/trocar de pagina.
+     Antes o toque mudava so a selecao do modelo e o sincronizar
+     pulava valor/selecao durante a composicao: caret desenhado =
+     modelo, digitar/apagar = regiao de composicao antiga, e a
+     tecla seguinte anulava o toque (cursor "voltava" pro meio da
+     pagina e a ultima linha era inalcancavel). Atribuir valor +
+     selecao encerra a sessao do IME no Chrome Android sem tirar
+     o foco (teclado nao desce/sobe); o texto em composicao ja
+     esta no modelo (cada input durante a composicao entrou pelo
+     diff), entao nada se perde. Depois do commit, modelo e
+     textarea sao o mesmo texto e a mesma selecao. */
+  function encerrarComposicaoEditor(semRefluxo){
+    if(!compondoEditor) return false;
+    const ta=campoOcultoEditor();
+    compondoEditor=false;
+    ignorarFimComposicaoEditor=true;
+    setTimeout(()=>{ ignorarFimComposicaoEditor=false; },300);
+    if(ta){
+      sincronizandoOculto=true;
+      try{
+        ta.value=limpoAtual;
+        valorOcultoEditor=ta.value;
+        versaoOcultoEditor=versaoModeloEditor;
+        if(document.activeElement===ta){
+          const ini=Math.max(0,Math.min(selIniEditor,ta.value.length));
+          const fim=Math.max(ini,Math.min(selFimEditor,ta.value.length));
+          ta.setSelectionRange(ini,fim);
+        }
+      }catch(e){}
+      sincronizandoOculto=false;
+    }
+    /* refluxo adiado durante a composicao roda agora, antes de o
+       toque posicionar: repaginar depois do toque moveria o
+       cursor recem-posicionado. Quem vai editar no modelo em
+       seguida (Enter/colar/salvar) pede semRefluxo e repagina
+       uma vez so, ja com a edicao aplicada. */
+    if(!semRefluxo&&refluxoPendente&&cursorRefluxo)
+      aplicarRefluxoTotal(cursorRefluxo[0],cursorRefluxo[1],true);
+    return true;
+  }
   function camadaImagensEditor(){ return document.getElementById("camada-imagens-editor"); }
   function sincronizar(){
     imagensAtual.forEach(img=>img.pagina=paginaEditorAtual);
@@ -7805,6 +7860,7 @@ telaPerfilAutora = async nick => {
   function carregarPaginaAtual(){
     const r=parseImgs(paginasEditor[paginaEditorAtual]||"");
     limpoAtual=r.limpo; imagensAtual=r.imagens;
+    versaoModeloEditor++;
     imagemSel=imagemSelId?imagensAtual.findIndex(x=>x.id===imagemSelId):-1;
     if(imagemSel<0) imagemSelId=null;
     selIniEditor=Math.max(0,Math.min(selIniEditor,limpoAtual.length));
@@ -7833,6 +7889,28 @@ telaPerfilAutora = async nick => {
       fundo:516*k,fonte:15*k,linha:24.75*k,gap:24.75*k,
       titulo:tituloAlturaEditor()*k};
   }
+  /* casa um token do layout com o modelo a partir do ponteiro:
+     pula espaco entre palavras, marcador invisivel so de um lado
+     e pulado nesse lado, letra visivel casa na ordem. Devolve
+     ini/fim reais no modelo (fim inclui fecho/\uE016 do modelo). */
+  function mapearPalavraEditor(palavra,ponteiro,limite){
+    let i=Math.max(0,ponteiro);
+    const teto=Math.min(limite==null?limpoAtual.length:limite,limpoAtual.length);
+    while(i<teto&&/[ \t]/.test(limpoAtual[i])) i++;
+    const ini=i;
+    for(const c of String(palavra||"")){
+      if(FMT_TODAS.indexOf(c)>=0){
+        if(limpoAtual[i]===c) i++;
+        continue;
+      }
+      while(i<teto&&FMT_TODAS.indexOf(limpoAtual[i])>=0) i++;
+      if(limpoAtual.startsWith(c,i)) i+=c.length;
+      else break; /* token nasce do modelo: nao deveria divergir */
+    }
+    let fim=i;
+    while(fim<teto&&"\uE011\uE013\uE015\uE016".indexOf(limpoAtual[fim])>=0) fim++;
+    return {ini:ini,fim:fim};
+  }
   function layoutEditor(k){
     const L=window.__arcusLayout;
     const geo=geoEditor(k);
@@ -7850,12 +7928,26 @@ telaPerfilAutora = async nick => {
         yAlt+=geo.linha+Math.max(0,(p.quebras||0)-1)*geo.linha;
       });
     }
-    /* offsets de cada segmento no texto da pagina */
-    let ponteiro=0;
+    /* offsets de cada segmento no texto da pagina: cada palavra
+       nasce com ini/fim no modelo por casamento SEQUENCIAL de
+       caracteres a partir do ponteiro, dentro da unidade dela.
+       Apagado o indexOf da palavra inteira: na palavra gigante
+       fundida, se a fronteira do pedaco no editor diferia da
+       gravada (marcador \uE016 no meio), a busca retornava -1, o
+       ponteiro travava e tocar na linha mapeava pro comeco dela.
+       Aqui marcador so do token (fecho/reabertura do corte) e
+       pulado no token, marcador so do modelo e pulado no modelo,
+       e as letras visiveis casam uma a uma na ordem -- fronteira
+       diferente nao quebra nada. */
+    let ponteiro=0, unidadeAtual=-1;
     const segmentos=[];
     linhas.forEach(linha=>{
+      const un=unidadesEd[linha.unidade]||{ini:0,fim:limpoAtual.length};
+      if(linha.unidade!==unidadeAtual){
+        unidadeAtual=linha.unidade;
+        if(ponteiro<un.ini) ponteiro=un.ini;
+      }
       if(linha.branco||!linha.segmentos.length){
-        const un=unidadesEd[linha.unidade]||{ini:0,fim:0};
         const off=linha.branco?Math.min(limpoAtual.length,un.fim+(linha.ordemBranco||1))
           :un.ini;
         segmentos.push({y:linha.y,esq:geo.esq,dir:geo.dir,altura:geo.linha,
@@ -7865,9 +7957,9 @@ telaPerfilAutora = async nick => {
       linha.segmentos.forEach(seg=>{
         let ini=-1,fim=-1;
         seg.palavras.forEach(palavra=>{
-          const busca=palavra.split("\uE016").join("");
-          const pos=limpoAtual.indexOf(busca,ponteiro);
-          if(pos>=0){ if(ini<0) ini=pos; fim=pos+busca.length; ponteiro=fim; }
+          const m=mapearPalavraEditor(palavra,ponteiro,un.fim);
+          if(ini<0) ini=m.ini;
+          fim=m.fim; ponteiro=m.fim;
         });
         if(ini<0){ ini=ponteiro; fim=ponteiro; }
         segmentos.push({y:linha.y,esq:seg.esq,dir:seg.dir,
@@ -7903,12 +7995,21 @@ telaPerfilAutora = async nick => {
       /* fim do ultimo subsegmento alcanca o fim do bloco (marcadores) */
       if(expandidos.length) expandidos[expandidos.length-1].fim=seg.fim;
     });
-    /* excesso alem do fundo nao desenha escondido nem deslocado:
-       e proxima pagina. A palavra gigante ja vem partida em
-       pedacos que cabem na linha (paginarComImagens/paginarMedido),
-       entao nenhuma pagina contem linha alem do fundo; durante a
-       composicao, o excesso so aparece apos o refluxo repaginar. */
-    const dentro=expandidos.filter(seg=>seg.y+(seg.altura||geo.linha)<=geo.fundo+0.5);
+    /* excesso alem do fundo e proxima pagina -- EXCETO o segmento
+       do cursor durante a composicao/refluxo pendente: filtrar
+       ele escondia o que a pessoa esta digitando na ultima linha
+       e prendia o caret (editar as cegas ate a palavra fechar).
+       Ele desenha na margem abaixo do fundo (a folha tem 560, o
+       fundo e 516: a linha do excesso cabe visivel) ate o
+       refluxo repaginar e ela nascer na pagina seguinte. */
+    const dentro=expandidos.filter(seg=>{
+      if(seg.y+(seg.altura||geo.linha)<=geo.fundo+0.5) return true;
+      const contemCursor=(compondoEditor||refluxoPendente)
+        &&((selIniEditor>=seg.ini&&selIniEditor<=seg.fim)
+          ||(selFimEditor>=seg.ini&&selFimEditor<=seg.fim));
+      if(contemCursor){ seg.excesso=true; return true; }
+      return false;
+    });
     return {geo:geo,segmentos:dentro};
   }
   /* nenhum segmento do DESENHO FINAL pode cruzar o retangulo de
@@ -8067,7 +8168,14 @@ telaPerfilAutora = async nick => {
   function posicaoOffsetEditor(offset,segmentos,geo,k){
     if(!segmentos.length) return {x:geo.esq,y:geo.topo+geo.titulo};
     const seg=segmentos.find(sg=>sg.branco?offset===sg.ini:(offset<sg.fim&&offset>=sg.ini));
-    if(seg) return {x:Math.min(seg.dir,xNoSegmentoEditor(seg,offset,k)),y:seg.y};
+    if(seg){
+      /* sem clamp cego na borda direita: x real medido; se passar
+         da folha, o caret desce pra linha seguinte visivel em vez
+         de congelar no fim da linha anterior */
+      const x=xNoSegmentoEditor(seg,offset,k);
+      if(x<=geo.paginaW-4*k) return {x:x,y:seg.y};
+      return {x:geo.esq,y:Math.min(geo.paginaH-geo.linha,seg.y+geo.linha)};
+    }
     /* cursor depois do fim de um segmento so com espaco/marcador
        no meio (espaco recem-digitado, ainda sem proxima palavra):
        avanca a largura do espaco na mesma linha; se estourar a
@@ -8080,16 +8188,18 @@ telaPerfilAutora = async nick => {
       if(/^[ \uE010-\uE016]*$/.test(meio)){
         const x=xNoSegmentoEditor(anterior,offset,k);
         if(x<=anterior.dir+0.5) return {x:x,y:anterior.y};
-        return {x:geo.esq,y:Math.min(geo.fundo-geo.linha,anterior.y+geo.linha)};
+        return {x:geo.esq,y:Math.min(geo.paginaH-geo.linha,anterior.y+geo.linha)};
       }
       const soQuebras=meio.replace(/[\uE010-\uE016]/g,"");
       if(/^\n+$/.test(soQuebras))
-        return {x:geo.esq,y:Math.min(geo.fundo-geo.linha,
+        return {x:geo.esq,y:Math.min(geo.paginaH-geo.linha,
           anterior.y+soQuebras.length*geo.linha)};
     }
     const seg2=segmentos.find(sg=>offset<=sg.fim)
       ||segmentos[segmentos.length-1];
-    return {x:Math.min(seg2.dir,xNoSegmentoEditor(seg2,offset,k)),y:seg2.y};
+    const x2=xNoSegmentoEditor(seg2,offset,k);
+    if(x2<=geo.paginaW-4*k) return {x:x2,y:seg2.y};
+    return {x:geo.esq,y:Math.min(geo.paginaH-geo.linha,seg2.y+geo.linha)};
   }
   /* alcas desenhadas embaixo das pontas: cursor sozinho tem uma;
      selecao tem DUAS (inicio/fim), arrastaveis pra expandir pelo
@@ -8104,6 +8214,11 @@ telaPerfilAutora = async nick => {
     el.addEventListener("pointerdown",e=>{
       if(modoEditarImagem) return;
       e.preventDefault(); e.stopPropagation();
+      /* pegar a alca encerra a composicao antes: arrastar com a
+         sessao do Gboard aberta movia so o desenho e a edicao
+         continuava na regiao antiga */
+      encerrarComposicaoEditor();
+      if(!el.isConnected) return;
       try{ el.setPointerCapture(e.pointerId); }catch(err){}
       el.dataset.arrastando="1";
       const folha=campoEditor(); if(!folha) return;
@@ -8280,7 +8395,9 @@ telaPerfilAutora = async nick => {
         }
       });
       Array.prototype.slice.call(container.children).forEach(el=>{
-        if(!usados.has(el)&&!el.dataset.arrastando) el.remove();
+        /* no que saiu da lista sai do DOM sempre: alca em arrasto
+           que nao e mais desejada ficava de fantasma na folha */
+        if(!usados.has(el)){ delete el.dataset.arrastando; el.remove(); }
       });
     };
     reconciliar(folha,desejados);
@@ -8346,15 +8463,19 @@ telaPerfilAutora = async nick => {
           return {texto:antigo.slice(0,pos)+antigo.slice(fimAntigo),cursor:pos};
       }
     }
-    return {texto:novo,cursor:fimNovo,ini:ini,removido:removido,inserido:inserido};
+    return {texto:novo,cursor:fimNovo,ini:ini,fimAntigo:fimAntigo,
+      fimNovo:fimNovo,removido:removido,inserido:inserido};
   }
   /* edicao programatica no modelo (Enter, colar, formatar) */
   function aplicarEdicaoModelo(ini,fim,inserido,selApos){
+    /* Enter/colar durante a composicao: commita sem refluxo (o
+       refluxo da edicao logo abaixo repagina uma vez so) */
+    encerrarComposicaoEditor(true);
     mostrarAlcaEditor=false;
     const bruto=limpoAtual.slice(0,ini)+inserido+limpoAtual.slice(fim);
     const limpo=limparMarcadoresFmt(bruto,ini+inserido.length);
     const norm=normalizarEditorComCursor(limpo.texto,limpo.cursor);
-    limpoAtual=norm.texto;
+    limpoAtual=norm.texto; versaoModeloEditor++;
     sincronizar();
     const iniGlobal=offsetGlobalEditor(paginaEditorAtual,
       selApos?selApos[0]:norm.cursor);
@@ -8924,6 +9045,11 @@ telaPerfilAutora = async nick => {
     };
     folha.addEventListener("pointerdown",e=>{
       if(modoEditarImagem) return; /* texto travado editando imagem */
+      /* tocar encerra a composicao e roda o refluxo pendente
+         ANTES de calcular a ancora: com a sessao aberta o toque
+         era anulado pela tecla seguinte e a ultima linha ficava
+         inalcancavel; repaginar depois do toque moveria o cursor */
+      encerrarComposicaoEditor();
       gestoFolha={id:e.pointerId,x:e.clientX,y:e.clientY,
         ancora:offsetDoToque(e),selecionando:false,porSegurar:false,
         rolando:false,scrollIni:window.scrollY||0,
@@ -9046,6 +9172,7 @@ telaPerfilAutora = async nick => {
         const sel=selecaoEditor();
         if(sel.ini===0&&sel.fim===0){
           e.preventDefault();
+          encerrarComposicaoEditor(true);
           sincronizar(); paginaEditorAtual--; carregarPaginaAtual();
           selIniEditor=selFimEditor=limpoAtual.length;
           desenharFolhaEditor({cursorIni:limpoAtual.length,manterFoco:true});
@@ -9056,6 +9183,7 @@ telaPerfilAutora = async nick => {
         const sel=selecaoEditor();
         if(sel.ini>=limpoAtual.length&&sel.fim>=limpoAtual.length){
           e.preventDefault();
+          encerrarComposicaoEditor(true);
           sincronizar(); paginaEditorAtual++; carregarPaginaAtual();
           selIniEditor=selFimEditor=0;
           desenharFolhaEditor({cursorIni:0,manterFoco:true});
@@ -9065,8 +9193,19 @@ telaPerfilAutora = async nick => {
     });
     ta.addEventListener("input",e=>digitarPagina(ta,e));
     ta.addEventListener("paste",aoColar);
-    ta.addEventListener("compositionstart",()=>{ compondoEditor=true; });
+    ta.addEventListener("compositionstart",()=>{
+      compondoEditor=true;
+      valorOcultoEditor=ta.value;
+      versaoOcultoEditor=versaoModeloEditor;
+    });
     ta.addEventListener("compositionend",()=>{
+      if(ignorarFimComposicaoEditor){
+        /* fim disparado pelo commit forcado do toque: modelo e
+           textarea ja estao sincronizados no ponto tocado */
+        ignorarFimComposicaoEditor=false;
+        compondoEditor=false;
+        return;
+      }
       compondoEditor=false;
       digitarPagina(ta,{inputType:"insertCompositionText"});
     });
@@ -9181,6 +9320,7 @@ telaPerfilAutora = async nick => {
   function aplicarRefluxoTotal(iniGlobal,fimGlobal,manterFoco){
     if(compondoEditor){ refluxoPendente=true; cursorRefluxo=[iniGlobal,fimGlobal]; return; }
     cancelAnimationFrame(timerRefluxo); refluxoPendente=false;
+    versaoModeloEditor++;
     sincronizar();
     const antes=assinaturaPaginasEditor();
     const paginaAntes=paginaEditorAtual;
@@ -9241,16 +9381,48 @@ telaPerfilAutora = async nick => {
     if(modoEditarImagem) return;
     mostrarAlcaEditor=false; /* digitando a alca some */
     const novo=campo.value;
-    const diff=aplicarDiffTexto(valorOcultoEditor,novo,evento&&evento.inputType);
-    /* fim de composicao sem diff novo: mantem o modelo ja aplicado
-       durante a composicao (ex.: apagar marcador) */
-    if(!(diff.texto===novo&&novo===valorOcultoEditor&&limpoAtual!==novo))
-      limpoAtual=diff.texto;
+    const compondo=compondoEditor||(evento&&evento.isComposing);
+    /* trava de versao: evento de textarea velho pos-refluxo (o
+       modelo ja repaginou e o campo foi ressincronizado) nao pode
+       substituir o modelo pelo texto pre-refluxo -- era a linha
+       duplicada/fantasma e o texto que subia de pagina sumindo */
+    if(!compondo&&versaoOcultoEditor!==versaoModeloEditor){
+      sincronizarOculto(false); desenharFolhaEditor();
+      return;
+    }
+    const antigo=valorOcultoEditor;
+    const diff=aplicarDiffTexto(antigo,novo,evento&&evento.inputType);
+    /* diff aplicado NO MODELO no offset conhecido, nunca
+       limpoAtual = textarea inteiro: se a base divergiu (so por
+       marcador invisivel apagado), aplica se o trecho removido
+       confere no modelo; se nao confere, e base velha e o evento
+       e descartado sem ressuscitar nada. */
+    if(limpoAtual===antigo){
+      limpoAtual=limpoAtual.slice(0,diff.ini)+diff.inserido
+        +limpoAtual.slice(diff.fimAntigo);
+      /* apagar so marcador invisivel: o diff ja resolveu a letra
+         visivel vizinha na direcao do apagar */
+      if(diff.texto!==novo) limpoAtual=diff.texto;
+    }else if(compondo
+      &&limpoAtual.slice(diff.ini,diff.ini+diff.removido.length)===diff.removido){
+      limpoAtual=limpoAtual.slice(0,diff.ini)+diff.inserido
+        +limpoAtual.slice(diff.ini+diff.removido.length);
+    }else if(novo===antigo){
+      /* fim de composicao sem diff novo: mantem o modelo ja
+         aplicado durante a composicao */
+    }else{
+      if(!compondo){ sincronizarOculto(false); desenharFolhaEditor(); }
+      return;
+    }
+    versaoModeloEditor++;
     selIniEditor=campo.selectionStart==null?diff.cursor:campo.selectionStart;
     selFimEditor=campo.selectionEnd==null?selIniEditor:campo.selectionEnd;
     if(diff.texto!==novo){ selIniEditor=selFimEditor=diff.cursor; }
+    selIniEditor=Math.max(0,Math.min(selIniEditor,limpoAtual.length));
+    selFimEditor=Math.max(selIniEditor,Math.min(selFimEditor,limpoAtual.length));
     valorOcultoEditor=novo;
-    if(compondoEditor||(evento&&evento.isComposing)){
+    versaoOcultoEditor=versaoModeloEditor;
+    if(compondo){
       /* composicao do Gboard mora no textarea oculto estavel: o
          modelo acompanha e a folha (so desenho) redesenha, sem
          tocar no campo nem repaginar no meio da palavra */
@@ -9259,7 +9431,8 @@ telaPerfilAutora = async nick => {
     }
     const limpo=limparMarcadoresFmt(limpoAtual,selIniEditor);
     const norm=normalizarEditorComCursor(limpo.texto,limpo.cursor);
-    limpoAtual=norm.texto; selIniEditor=selFimEditor=norm.cursor;
+    limpoAtual=norm.texto; versaoModeloEditor++;
+    selIniEditor=selFimEditor=norm.cursor;
     sincronizar();
     desenharFolhaEditor();
     agendarRefluxoTotal(offsetGlobalEditor(paginaEditorAtual,norm.cursor),
@@ -9267,6 +9440,7 @@ telaPerfilAutora = async nick => {
     salvarRascunho();
   };
   mudarPaginaNova=function(d){
+    encerrarComposicaoEditor();
     mostrarAlcaEditor=false;
     if(refluxoPendente&&cursorRefluxo) aplicarRefluxoTotal(cursorRefluxo[0],cursorRefluxo[1],false);
     else sincronizar();
@@ -9284,6 +9458,10 @@ telaPerfilAutora = async nick => {
   };
   formatarPagina=function(tipo){
     if(modoEditarImagem) return;
+    /* B/I/U com composicao aberta: commita e repagina antes de
+       capturar a selecao, senao o marcador entra num offset e a
+       composicao continua em outro */
+    encerrarComposicaoEditor();
     const sel=selecaoEditor(), par=FMT_MARCAS[tipo];
     if(!par) return;
     const estadoIni=estadoFmtEditor(sel.ini)[tipo];
@@ -9295,6 +9473,7 @@ telaPerfilAutora = async nick => {
          abria um par novo: clicar de novo nunca desligava. */
       const inserido=estadoIni?par[1]+par[0]:par[0]+par[1];
       limpoAtual=limpoAtual.slice(0,sel.ini)+inserido+limpoAtual.slice(sel.ini);
+      versaoModeloEditor++;
       selIniEditor=selFimEditor=sel.ini+1;
       sincronizar(); desenharFolhaEditor(); sincronizarOculto(true);
       atualizarBotoesFmtEditor(); salvarRascunho();
@@ -9306,6 +9485,7 @@ telaPerfilAutora = async nick => {
     const sem=trecho.split(par[0]).join("").split(par[1]).join("");
     const prefixo=(novo[0]===par[0]||novo[0]===par[1])?1:0;
     limpoAtual=limpoAtual.substring(0,sel.ini)+novo+limpoAtual.substring(sel.fim);
+    versaoModeloEditor++;
     sincronizar();
     aplicarRefluxoTotal(offsetGlobalEditor(paginaEditorAtual,sel.ini+prefixo),
       offsetGlobalEditor(paginaEditorAtual,sel.ini+prefixo+sem.length),true);
@@ -9392,6 +9572,7 @@ telaPerfilAutora = async nick => {
     toast("Capítulo apagado");
   };
   salvarCapituloPaginado=async function(){
+    encerrarComposicaoEditor(true);
     cancelarRefluxoPendente();
     const id=obraEditorAtual,n=capituloEditorAtual;
     const o=OBRAS.find(x=>x.id===id);
@@ -9706,6 +9887,13 @@ telaPerfilAutora = async nick => {
     selecionarPalavraEditor:selecionarPalavraEditor,posicaoOffsetEditor:posicaoOffsetEditor,
     xNoSegmentoEditor:xNoSegmentoEditor,desenharFolhaEditor:desenharFolhaEditor,
     estadoFmtEditor:estadoFmtEditor,atualizarBotoesFmtEditor:atualizarBotoesFmtEditor,
+    encerrarComposicaoEditor:encerrarComposicaoEditor,
+    mapearPalavraEditor:mapearPalavraEditor,
+    sincronizarOculto:sincronizarOculto,
+    estadoEditorTeste:function(){ return {limpo:limpoAtual,
+      selIni:selIniEditor,selFim:selFimEditor,compondo:compondoEditor,
+      versaoModelo:versaoModeloEditor,versaoOculto:versaoOcultoEditor,
+      valorOculto:valorOcultoEditor,refluxoPendente:refluxoPendente}; },
     capsDensos:capsDensos,erroSalvar:erroSalvar,codigoErroSalvar:codigoErroSalvar,
     salvarRascunho:salvarRascunho,enviarRascPendente:enviarRascPendente,
     cancelarRascunhoPendente:cancelarRascunhoPendente,
@@ -9716,6 +9904,10 @@ telaPerfilAutora = async nick => {
       selIniEditor=e.selIni||0;
       selFimEditor=e.selFim==null?selIniEditor:e.selFim;
       mostrarAlcaEditor=!!e.alca; compondoEditor=!!e.compondo;
+      versaoModeloEditor++;
+      valorOcultoEditor=e.valorOculto!=null?e.valorOculto:limpoAtual;
+      versaoOcultoEditor=e.versaoOculto==null?versaoModeloEditor:e.versaoOculto;
+      refluxoPendente=!!e.refluxoPendente;
       modoEditarImagem=!!e.modoImagem; }};
 })();
 </script>
