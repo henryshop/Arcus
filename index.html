@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#17102b">
-<script>window.ARCUS_VERSAO = "2026-12-16 21:15";</script>
+<script>window.ARCUS_VERSAO = "2026-12-16 21:55";</script>
 <script>
 /* ===== boot seguro: independe do app; nunca fica em carregando/preto ===== */
 (function(){
@@ -408,7 +408,7 @@ if(auth) auth.onAuthStateChanged(async u=>{
   let cache = null;
   try{ cache = JSON.parse(localStorage.getItem("arcus_perfil_"+u.uid)); }catch(e){}
   if(cache){
-    meuNome = cache.nome; meuUsuario = cache.usuario; premiumAte = cache.premiumAte; minhaFoto = cache.foto || ""; if(cache.banner) meuBanner = cache.banner;
+    meuNome = cache.nome; meuUsuario = cache.usuario; premiumAte = cache.premiumAte; minhaFoto = cache.foto || ""; minhaBio = normalizarBio(cache.bio||""); if(cache.banner) meuBanner = cache.banner;
     plano = ehAdmin || (cache.plano==="premium" && (!premiumAte || premiumAte>Date.now())) ? "premium" : "gratis";
     if(!dentroDoApp) entrarApp();
   }
@@ -438,6 +438,7 @@ async function carregarPerfil(u){
     if(d.nome) meuNome = d.nome;
     if(d.usuario) meuUsuario = d.usuario;
     if(d.foto) minhaFoto = d.foto;
+    if(typeof d.bio==="string") minhaBio = normalizarBio(d.bio);
     if(Array.isArray(d.estante) && d.estante.length) estanteIds = d.estante;
     if(d.progresso) LIVROS.forEach(l=>{ if(d.progresso[l.id]) l.lidas = Math.max(l.lidas||0, d.progresso[l.id]); });
     plano = ehAdmin || d.plano==="premium" ? "premium" : "gratis"; premiumAte = 0;
@@ -448,7 +449,7 @@ async function carregarPerfil(u){
         if(fim > Date.now()){ plano="premium"; premiumAte=fim; }
       }
     }
-    localStorage.setItem("arcus_perfil_"+u.uid, JSON.stringify({nome:meuNome, usuario:meuUsuario, plano, premiumAte, foto:minhaFoto, banner:(typeof meuBanner!=="undefined"?meuBanner:"")}));
+    localStorage.setItem("arcus_perfil_"+u.uid, JSON.stringify({nome:meuNome, usuario:meuUsuario, plano, premiumAte, foto:minhaFoto, bio:minhaBio||"", banner:(typeof meuBanner!=="undefined"?meuBanner:"")}));
     /* documento completo: sem isto a Gestao mostrava "Sem nome" sem email */
     db.collection("usuarios").doc(u.uid).set({nome:meuNome, usuario:meuUsuario, email:u.email||""},{merge:true}).catch(()=>{});
   }catch(e){}
@@ -1556,6 +1557,45 @@ function salvarPaginaAutora(id){
 let meuNome = "Leitor(a)";
 let minhaFoto = "";
 let meuUsuario = "leitor";
+let minhaBio = "";
+/*BIO-PURO-INICIO*/
+function limitarBioTexto(v){
+  var linhas=String(v==null?"":v).replace(/\r/g,"").split("\n").slice(0,5);
+  return Array.from(linhas.join("\n")).slice(0,150).join("");
+}
+function normalizarBio(v){
+  return limitarBioTexto(String(v==null?"":v).trim());
+}
+function bioHTML(v){
+  var texto=normalizarBio(v);
+  if(!texto) return "";
+  var escapado=texto.replace(/[&<>"']/g,function(c){
+    return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]; });
+  var comLinks=escapado.replace(
+    /(https?:\/\/[^\s<]+|www\.[^\s<]+|(?:instagram\.com|tiktok\.com|vm\.tiktok\.com)\/[^\s<]+)/gi,
+    function(url){
+      var fim="";
+      while(url && /[.,!?;:)\]}]$/.test(url)){ fim=url.slice(-1)+fim; url=url.slice(0,-1); }
+      if(!url) return fim;
+      var href=/^https?:\/\//i.test(url)?url:"https://"+url;
+      return '<a href="'+href+'" target="_blank" rel="noopener noreferrer" '
+        +'style="color:#c4b5fd;font-weight:700;text-decoration:none;word-break:break-all">'
+        +url+"</a>"+fim;
+    });
+  return comLinks.replace(/\n/g,"<br>");
+}
+function limitarBio(campo){
+  if(!campo) return;
+  var antes=campo.value, depois=limitarBioTexto(antes);
+  if(depois!==antes){
+    var pos=Math.min(campo.selectionStart||depois.length,depois.length);
+    campo.value=depois;
+    try{ campo.setSelectionRange(pos,pos); }catch(e){}
+  }
+  var contador=document.getElementById("bio-contador");
+  if(contador) contador.textContent=Array.from(campo.value).length+" / 150 · até 5 linhas";
+}
+/*BIO-PURO-FIM*/
 function telaEditarPerfil(){
   mostrar(`
     <button class="voltar" onclick="telaPerfil()">← Meu perfil</button>
@@ -1570,6 +1610,8 @@ function telaEditarPerfil(){
         <p class="muted" style="font-size:12.5px;margin:6px 0 0">O nome pode repetir — várias pessoas podem ter o mesmo nome.</p></div>
       <div class="campo"><label>Usuário (@)</label><input id="edit-usuario" value="${meuUsuario}">
         <p class="muted" style="font-size:12.5px;margin:6px 0 0">O usuário é único: é por ele que as pessoas te encontram na pesquisa. Se já estiver sendo usado, não dá pra trocar.</p></div>
+      <div class="campo"><label>Bio</label><textarea id="edit-bio" rows="5" oninput="limitarBio(this)" placeholder="Ex.: 20 anos&#10;Escrevo romance ✨&#10;IG: @usuario" style="width:100%;box-sizing:border-box;resize:vertical">${esc(minhaBio||"")}</textarea>
+        <p class="muted" id="bio-contador" style="font-size:12.5px;margin:6px 0 0">${Array.from(minhaBio||"").length} / 150 · até 5 linhas</p></div>
       <p id="erro-usuario" style="color:#fca5a5;font-size:13.5px;display:none"></p>
       <button class="btn" style="width:100%" onclick="salvarPerfil()">Salvar</button>
     </div>
@@ -1601,29 +1643,45 @@ async function salvarPerfil(){
   }
   if(nome) meuNome = nome;
   if(usuario) meuUsuario = usuario;
-  if(usuarioAtual){ try{ await db.collection("usuarios").doc(usuarioAtual.uid).set({nome:meuNome,usuario:meuUsuario,foto:minhaFoto||""},{merge:true});
-    localStorage.setItem("arcus_perfil_"+usuarioAtual.uid, JSON.stringify({nome:meuNome,usuario:meuUsuario,plano,premiumAte,foto:minhaFoto}));
+  minhaBio = normalizarBio((document.getElementById("edit-bio")||{}).value||"");
+  if(usuarioAtual){ try{ await db.collection("usuarios").doc(usuarioAtual.uid).set({nome:meuNome,usuario:meuUsuario,foto:minhaFoto||"",bio:minhaBio},{merge:true});
+    localStorage.setItem("arcus_perfil_"+usuarioAtual.uid, JSON.stringify({nome:meuNome,usuario:meuUsuario,plano,premiumAte,foto:minhaFoto,bio:minhaBio}));
     await publicarPerfilPublico(); }catch(e){ toast("Não consegui salvar na nuvem: "+(e.code||"erro")); } }
   toast("Perfil atualizado");
   telaPerfil();
 }
 async function telaPerfil(){
-  let meusSeguidores = window.__seguidoresCacheN || 0;
-  if(!meusSeguidores && usuarioAtual){ try{ meusSeguidores = (JSON.parse(localStorage.getItem("arcus_seguidores_"+usuarioAtual.uid)||"null")||{}).n || 0; }catch(e){} }
-  if(meusSeguidores) window.__seguidoresCacheN = meusSeguidores;
+  /* numeros nascem da fonte canonica (pessoas deduplicadas em cache);
+     nenhum pintor antigo repinta depois */
+  let meusSeguidores = 0, meuSeguindo = 0;
+  if(usuarioAtual){ try{
+    const segP=JSON.parse(localStorage.getItem("arcus_seguidores_pessoas_"+usuarioAtual.uid)||"null");
+    const sdoP=JSON.parse(localStorage.getItem("arcus_seguindo_pessoas_"+usuarioAtual.uid)||"null");
+    const cont=JSON.parse(localStorage.getItem("arcus_contagens_v2_"+meuUsuario)||"null")||{};
+    meusSeguidores = Array.isArray(segP) ? segP.length
+      : (cont.seguidores!=null ? cont.seguidores : (window.__seguidoresCacheN||0));
+    meuSeguindo = Array.isArray(sdoP) ? sdoP.length
+      : (cont.seguindo!=null ? cont.seguindo
+         : new Set((seguindo||[]).map(n=>n==="arcus-oficial"?"arcus":n)).size);
+  }catch(e){} }
+  window.__seguidoresCacheN = meusSeguidores;
+  window.__seguindoCacheN = meuSeguindo;
   if(aba!=="perfil") return;
   mostrar(`
     <div class="card" style="text-align:center">
       <div style="display:flex;justify-content:center">${meuAvatar(88)}</div>
       <h3 id="meu-nome" style="margin:12px 0 2px;font-size:22px">${meuNome}</h3>
       <p class="muted" id="meu-usuario" style="margin:0;font-size:13.5px">@${meuUsuario}</p>
+      ${minhaBio ? `<div style="margin:10px auto 0;max-width:420px;line-height:1.5;font-size:14.5px">${bioHTML(minhaBio)}</div>` : ""}
       <div style="margin-top:10px"><span class="tag" style="font-size:13px;padding:7px 16px">${ehAdmin ? "👑 Administrador" : plano==="premium" ? "Premium" + (premiumAte ? " · faltam " + Math.ceil((premiumAte-Date.now())/86400000) + " dias" : "") : "Plano grátis"}</span></div>
-      <button class="btn sec" style="margin-top:14px;padding:10px 22px" onclick="telaEditarPerfil()">Editar perfil</button>
+      <div style="display:flex;gap:10px;margin-top:14px">
+        <button class="btn sec" style="flex:1;padding:10px 12px" onclick="telaEditarPerfil()">Editar perfil</button>
+        <button class="btn sec" style="flex:1;padding:10px 12px" onclick="telaDetalhesConta()">Detalhes da conta</button>
+      </div>
       <div class="stats" style="margin-top:20px;display:flex;justify-content:center;gap:56px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:16px 2px">
         <div class="stat" style="background:none;border:none;padding:0;cursor:pointer" onclick="telaListaSeguidores()"><b>${meusSeguidores}</b><small>seguidores</small></div>
-        <div class="stat" style="background:none;border:none;padding:0;cursor:pointer" onclick="telaListaSeguindo()"><b>${seguindo.length}</b><small>seguindo</small></div>
+        <div class="stat" style="background:none;border:none;padding:0;cursor:pointer" onclick="telaListaSeguindo()"><b>${meuSeguindo}</b><small>seguindo</small></div>
       </div>
-      <button class="btn sec" style="margin-top:16px;width:100%" onclick="telaDetalhesConta()">Detalhes da conta</button>
       ${plano==="premium" ? "" : `<button class="btn" style="margin-top:10px;width:100%" onclick="telaAssinar()">Assinar por R$10/mês</button>`}
     </div>
     ${plano==="gratis" ? `
@@ -2994,7 +3052,7 @@ carregarPerfil = async u => { await perfilBaseSeguir(u); await carregarSeguindo(
 /* ===== pesquisa de pessoas pelo @ ===== */
 async function publicarPerfilPublico(){
   if(!db || !usuarioAtual || !meuUsuario) return;
-  try{ const dados = {nome:meuNome||"", usuario:meuUsuario, uid:usuarioAtual.uid};
+  try{ const dados = {nome:meuNome||"", usuario:meuUsuario, uid:usuarioAtual.uid, bio:normalizarBio(typeof minhaBio!=="undefined"?minhaBio:"")};
     if(minhaFoto) dados.foto = minhaFoto;
     await db.collection("perfis").doc(meuUsuario).set(dados,{merge:true}); invalidarFonteUnica("perfis"); }catch(e){}
 }
@@ -3887,9 +3945,9 @@ function verTudoObras(nick, tipo){
     <div class="grade">${lista.map(l=>cartaoObraPerfil(l)).join("")}</div>`);
 }
 telaPerfilAutora = async nick => {
-  let nome = "", foto = "", banner = "", uidDela = "";
+  let nome = "", foto = "", banner = "", uidDela = "", bio = "";
   try{ const c=JSON.parse(localStorage.getItem("arcus_perfil_publico_"+nick)||"null");
-    if(c){ nome=c.nome||""; foto=c.foto||""; banner=c.banner||""; uidDela=c.uid||""; } }catch(e){}
+    if(c){ nome=c.nome||""; foto=c.foto||""; banner=c.banner||""; uidDela=c.uid||""; bio=c.bio||""; } }catch(e){}
   /* leituras em PARALELO e todas com teto: antes eram em fila e a do
      documento do perfil nao tinha teto nenhum, entao a soma das esperas
      passava do watchdog de 6s e o aviso de conexao aparecia em todo
@@ -3907,9 +3965,10 @@ telaPerfilAutora = async nick => {
   if(docPerfil){
     nome=docPerfil.nome||nome; foto=docPerfil.foto||foto;
     banner=docPerfil.banner||banner; uidDela=docPerfil.uid||uidDela;
-    try{ localStorage.setItem("arcus_perfil_publico_"+nick, JSON.stringify({nome, foto, banner, uid:uidDela})); }catch(e){}
+    if(typeof docPerfil.bio==="string") bio=docPerfil.bio;
+    try{ localStorage.setItem("arcus_perfil_publico_"+nick, JSON.stringify({nome, foto, banner, bio, uid:uidDela})); }catch(e){}
   }
-  if(nick===meuUsuario){ nome=meuNome; foto=minhaFoto; banner=meuBanner; }
+  if(nick===meuUsuario){ nome=meuNome; foto=minhaFoto; banner=meuBanner; bio=minhaBio||""; }
   const totalSeguidores = totalSeguidoresLido!=null
     ? totalSeguidoresLido : (contCache.seguidores||0);
   /* seguindo NUNCA conta documentos seguir/* (cada pessoa tem doc
@@ -3933,6 +3992,7 @@ telaPerfilAutora = async nick => {
     <div style="text-align:center;margin:10px 0 4px;position:relative">
       <h2 style="margin:0 0 2px">${esc(nome||nick)}</h2>
       <p class="muted" style="margin:0">@${nick}</p>
+      ${bio ? `<div style="margin:10px auto 0;max-width:420px;line-height:1.5;font-size:14.5px">${bioHTML(bio)}</div>` : ""}
       ${nick!==meuUsuario?`<button class="btn ${seguindo.includes(nick)?"sec":""}" style="margin-top:14px;padding:12px 34px" onclick="alternarSeguir('${nick}')">${seguindo.includes(nick)?"Seguindo ✓":(segueVoce?"Seguir de volta":"Seguir")}</button>`:""}
       <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:18px">
         ${numero(obras.length,"obras")}${numero(totalSeguidores,"seguidores")}${numero(totalSeguindo,"seguindo")}
@@ -4216,15 +4276,8 @@ telaPerfil = async () => {
   try{
     const u=(await db.collection("usuarios").doc(usuarioAtual.uid).get()).data()||{};
     if(u.usuario && u.usuario!==meuUsuario) meuUsuario=u.usuario;
-    const [seg, seguindoQ] = await Promise.all([
-      db.collection("seguir").doc(meuUsuario).get(),
-      db.collection("seguir").where("seguidores","array-contains",usuarioAtual.uid).get()
-    ]);
-    const nSeg=((seg.data()||{}).seguidores||[]).length;
-    const elSeg=app.querySelector('[onclick="telaListaSeguidores()"] b');
-    const elSeguindo=app.querySelector('[onclick="telaListaSeguindo()"] b');
-    if(elSeg && (nSeg>0 || !(window.__seguidoresCacheN>0))) elSeg.textContent=nSeg;
-    if(elSeguindo) elSeguindo.textContent=seguindoQ.size;
+    /* contagem apagada daqui: quem pinta seguidores/seguindo e so a
+       fonte canonica de pessoas deduplicadas (rodada 11:05) */
   }catch(e){}
 };
 const telaBuscaAntesOlho = telaBusca;
@@ -4316,19 +4369,7 @@ telaListaSeguidores = async () => {
         <span style="font-size:20px;color:var(--muted)">›</span></button>`).join("")
       : '<p class="muted">Ninguém te segue ainda.</p>'}</div>`);
 };
-/* contagens certas sem re-render (sem piscada/tremida): so troca o numero */
-const telaPerfilAntesRodada2 = telaPerfil;
-telaPerfil = async () => {
-  await telaPerfilAntesRodada2();
-  if(aba!=="perfil" || !db || !usuarioAtual) return;
-  try{
-    const [seguidores] = await Promise.all([seguidoresMesclados(meuUsuario, usuarioAtual.uid), carregarSeguindo()]);
-    const elSeg=app.querySelector('[onclick="telaListaSeguidores()"] b');
-    const elSeguindo=app.querySelector('[onclick="telaListaSeguindo()"] b');
-    if(elSeg && (seguidores.length>0 || !(window.__seguidoresCacheN>0)) && elSeg.textContent!=String(seguidores.length)) elSeg.textContent=seguidores.length;
-    if(elSeguindo && elSeguindo.textContent!=String(seguindoUids.length||seguindo.length)) elSeguindo.textContent=seguindoUids.length||seguindo.length;
-  }catch(e){}
-};
+/* pintor de contagem da rodada2 apagado: fonte unica canonica */
 /* perfil da pessoa: botao e contagens pela conta */
 const telaPerfilAutoraAntesRodada2 = telaPerfilAutora;
 telaPerfilAutora = async nick => {
@@ -4345,10 +4386,7 @@ telaPerfilAutora = async nick => {
       btn.textContent = jaSegue ? "Seguindo ✓" : (uidDela&&meusSeguidores.includes(uidDela) ? "Seguir de volta" : "Seguir");
       btn.classList.toggle("sec", !!jaSegue);
     }
-    const nums=app.querySelectorAll("div b");
-    /* segundo numero da fileira = seguidores */
-    const rotulos=[...app.querySelectorAll("div div")].filter(e=>e.textContent.trim()==="seguidores");
-    if(rotulos.length && rotulos[0].previousElementSibling) rotulos[0].previousElementSibling.textContent=seguidoresDela.length;
+    /* numero apagado: fonte canonica pinta */
   }catch(e){}
 };
 </script>
@@ -4555,13 +4593,9 @@ telaPerfilAutora = async nick => {
     await telaPerfilVideo();
     if(aba!=="perfil" || !db || !usuarioAtual) return;
     try{
-      const [seguidores] = await Promise.all([
-        seguidoresMesclados(meuUsuario, usuarioAtual.uid), carregarSeguindo()]);
-      const elSeg=app.querySelector('[onclick="telaListaSeguidores()"] b');
-      const elSeguindo=app.querySelector('[onclick="telaListaSeguindo()"] b');
+      await carregarSeguindo();
       const elEstante=document.getElementById("qtd-estante");
-      if(elSeg && (seguidores.length>0 || !(window.__seguidoresCacheN>0))) elSeg.textContent=seguidores.length;
-      if(elSeguindo) elSeguindo.textContent=Math.max(seguindoUids.length, seguindo.length);
+      /* numeros sociais: so a fonte canonica pinta */
       if(elEstante) elEstante.textContent = LIVROS.length
         ? estanteIds.filter(id=>LIVROS.some(l=>l.id===id)).length
         : [...new Set(estanteIds)].length;
@@ -4586,9 +4620,7 @@ telaPerfilAutora = async nick => {
         btn.textContent = jaSegue ? "Seguindo ✓" : (segueVoce ? "Seguir de volta" : "Seguir");
         btn.classList.toggle("sec", !!jaSegue);
       }
-      const rotulos=[...app.querySelectorAll("div div")].filter(e=>e.textContent.trim()==="seguidores");
-      if(rotulos.length && rotulos[0].previousElementSibling)
-        rotulos[0].previousElementSibling.textContent=seguidoresDela.length;
+      /* numero apagado: fonte canonica pinta */
     }catch(e){}
   };
 })();
@@ -4606,12 +4638,28 @@ telaPerfilAutora = async nick => {
   document.head.appendChild(st);
 
   let qtdNaoVistas=0, geracaoBadge=0, atualizandoBadge=false, timerBadge=null;
+  let marcandoVistas=null, notificacoesAbertas=false, uidCacheBadge="";
+  const chaveQtd=()=>usuarioAtual ? "arcus_notif_qtd_"+usuarioAtual.uid : "";
+  function salvarQtdCache(){
+    try{ if(chaveQtd()) localStorage.setItem(chaveQtd(), String(qtdNaoVistas)); }catch(e){}
+  }
+  /* pinta do cache na abertura, sem esperar ler o banco */
+  function pintarCacheBolinha(){
+    if(!usuarioAtual) return;
+    if(uidCacheBadge!==usuarioAtual.uid){
+      uidCacheBadge=usuarioAtual.uid;
+      try{ qtdNaoVistas=Math.max(0, Number(localStorage.getItem(chaveQtd()))||0); }
+      catch(e){ qtdNaoVistas=0; }
+    }
+    decorarBadgeNotificacoes();
+  }
 
   function bolinhaNav(){
     const btn=document.querySelector('#nav button[data-aba="estudio"]');
     if(!btn) return null;
     let b=btn.querySelector(".badge-notif-nav");
     if(!b){ b=document.createElement("span"); b.className="badge-notif badge-notif-nav"; btn.appendChild(b); }
+    btn.querySelectorAll(".badge-notif-nav").forEach(x=>{ if(x!==b) x.remove(); });
     return b;
   }
   function botaoSegmentoNotificacoes(){
@@ -4635,6 +4683,7 @@ telaPerfilAutora = async nick => {
         bolinhaSeg.className="badge-notif badge-notif-seg";
         seg.appendChild(bolinhaSeg);
       }
+      seg.querySelectorAll(".badge-notif-seg").forEach(x=>{ if(x!==bolinhaSeg) x.remove(); });
     }
     /* Dentro do Estudio a bolinha fica no balao Notificacoes; fora, no botao Estudio. */
     pintarBolinha(bolinhaNav(), !seg);
@@ -4724,36 +4773,52 @@ telaPerfilAutora = async nick => {
   async function atualizarBadgeNotificacoes(){
     if(!db || !usuarioAtual || !dentroDoApp || atualizandoBadge) return;
     const segAtual=botaoSegmentoNotificacoes();
-    if(segAtual && segAtual.classList.contains("sel")){ marcarNotificacoesVistas(); return; }
+    if(notificacoesAbertas || (segAtual && segAtual.classList.contains("sel"))){
+      if(!notificacoesAbertas) marcarNotificacoesVistas();
+      return; /* nao reconta com Notificacoes aberta */
+    }
+    if(marcandoVistas){ try{ await marcandoVistas; }catch(e){} }
+    if(notificacoesAbertas) return;
     atualizandoBadge=true;
     const geracao=geracaoBadge;
     try{
       const [itens, vistas]=await Promise.all([coletarNotificacoes(), lerVistas()]);
-      if(geracao!==geracaoBadge) return;
+      if(geracao!==geracaoBadge || notificacoesAbertas) return;
       const vistasSet=new Set(vistas.ids);
       qtdNaoVistas=[...itens.keys()].filter(chave=>!vistasSet.has(chave)).length;
+      salvarQtdCache();
       decorarBadgeNotificacoes();
     }catch(e){}
     finally{ atualizandoBadge=false; }
   }
   function agendarBadge(){
     clearTimeout(timerBadge);
-    timerBadge=setTimeout(atualizarBadgeNotificacoes, 500);
+    timerBadge=setTimeout(atualizarBadgeNotificacoes, 0);
   }
-  async function marcarNotificacoesVistas(){
+  function marcarNotificacoesVistas(){
+    notificacoesAbertas=true;
+    if(marcandoVistas) return marcandoVistas;
     geracaoBadge++;
     qtdNaoVistas=0;
+    salvarQtdCache();
     decorarBadgeNotificacoes();
-    if(!db || !usuarioAtual) return;
-    try{
-      const [itens, vistas]=await Promise.all([coletarNotificacoes(), lerVistas()]);
-      itens.forEach((quando,chave)=>{
-        if(!vistas.ids.includes(chave)) vistas.ids.push(chave);
-        vistas.em=Math.max(vistas.em, quando);
-      });
-      vistas.em=Math.max(vistas.em, Date.now());
-      salvarVistas(vistas);
-    }catch(e){}
+    if(!db || !usuarioAtual) return Promise.resolve();
+    marcandoVistas=(async()=>{
+      try{
+        const [itens, vistas]=await Promise.all([coletarNotificacoes(), lerVistas()]);
+        itens.forEach((quando,chave)=>{
+          if(!vistas.ids.includes(chave)) vistas.ids.push(chave);
+          vistas.em=Math.max(vistas.em, quando);
+        });
+        vistas.em=Math.max(vistas.em, Date.now());
+        salvarVistas(vistas); /* grava as vistas antes de qualquer recontagem */
+        qtdNaoVistas=0;
+        salvarQtdCache();
+        decorarBadgeNotificacoes();
+      }catch(e){}
+      finally{ marcandoVistas=null; }
+    })();
+    return marcandoVistas;
   }
 
   /* Curtida nova ganha data, pra uma re-curtida contar como notificacao nova. */
@@ -4763,7 +4828,12 @@ telaPerfilAutora = async nick => {
   }
 
   const mostrarBadge=mostrar;
-  mostrar=html=>{ mostrarBadge(html); decorarBadgeNotificacoes(); };
+  mostrar=html=>{
+    mostrarBadge(html);
+    const seg=botaoSegmentoNotificacoes();
+    if(!(seg && seg.classList.contains("sel"))) notificacoesAbertas=false;
+    decorarBadgeNotificacoes();
+  };
 
   const telaNotificacoesBadge=telaNotificacoes;
   telaNotificacoes=()=>{
@@ -4776,12 +4846,14 @@ telaPerfilAutora = async nick => {
     telaPagamentosEstudio=()=>{ const r=pagamentosBadge(); decorarBadgeNotificacoes(); return r; };
   }
   const carregarPerfilBadge=carregarPerfil;
-  carregarPerfil=async u=>{ const r=await carregarPerfilBadge(u); agendarBadge(); return r; };
+  carregarPerfil=async u=>{ pintarCacheBolinha(); const r=await carregarPerfilBadge(u); pintarCacheBolinha(); agendarBadge(); return r; };
   const entrarAppBadge=entrarApp;
-  entrarApp=()=>{ const r=entrarAppBadge(); agendarBadge(); return r; };
+  entrarApp=()=>{ pintarCacheBolinha(); const r=entrarAppBadge(); pintarCacheBolinha(); agendarBadge(); return r; };
+  window.__atualizarBolinhaArcus=atualizarBadgeNotificacoes;
 
   document.addEventListener("visibilitychange", ()=>{ if(!document.hidden) agendarBadge(); });
-  setInterval(()=>{ if(dentroDoApp && !document.hidden) atualizarBadgeNotificacoes(); }, 60000);
+  setInterval(()=>{ if(dentroDoApp && !document.hidden) atualizarBadgeNotificacoes(); }, 20000);
+  pintarCacheBolinha();
   decorarBadgeNotificacoes();
   agendarBadge();
 })();
@@ -4879,8 +4951,7 @@ telaPerfilAutora = async nick => {
         n = cache.n; /* leitura vazia/incompleta nao zera */
         window.__seguidoresCacheN = n;
       }
-      const elSeg = app.querySelector('[onclick="telaListaSeguidores()"] b');
-      if(elSeg && aba==="perfil") elSeg.textContent = n;
+      /* pintura apagada: fonte canonica */
       const elEstante = document.getElementById("qtd-estante");
       if(elEstante && aba==="perfil")
         elEstante.textContent = LIVROS.length
@@ -5017,21 +5088,7 @@ telaPerfilAutora = async nick => {
   telaPerfil = async () => {
     const cacheN = cacheSegN();
     if(cacheN) window.__seguidoresCacheN = cacheN;
-    /* guarda: nenhuma camada intermediaria escreve 0 por cima do cache (antes da pintura) */
-    let obs=null;
-    if(cacheN>0 && window.MutationObserver){
-      let escritasObs=0;
-      obs = new MutationObserver(()=>{
-        if(escritasObs>10) return;
-        const el=app.querySelector('[onclick="telaListaSeguidores()"] b');
-        if(el && el.textContent.trim()==="0" && el.textContent.trim()!==String(cacheN)){
-          escritasObs++; obs.disconnect(); el.textContent=cacheN;
-          obs.observe(app,{subtree:true,childList:true,characterData:true});
-        }
-      });
-      obs.observe(app,{subtree:true,childList:true,characterData:true});
-    }
-    try{ await telaPerfilDup(); } finally { if(obs) obs.disconnect(); }
+    await telaPerfilDup();
     if(aba!=="perfil" || !db || !usuarioAtual) return;
     try{
       const uids = await seguidoresMesclados(meuUsuario, usuarioAtual.uid);
@@ -5041,8 +5098,7 @@ telaPerfilAutora = async nick => {
         try{ localStorage.setItem("arcus_seguidores_"+usuarioAtual.uid,
           JSON.stringify({n,uids})); }catch(e){}
       } else if(cacheN>0) n = cacheN; /* leitura vazia/incompleta nao zera */
-      const el=app.querySelector('[onclick="telaListaSeguidores()"] b');
-      if(el && aba==="perfil" && el.textContent!=String(n)) el.textContent=n;
+      /* pintura apagada: fonte canonica */
     }catch(e){}
   };
 })();
@@ -5455,27 +5511,10 @@ telaPerfilAutora = async nick => {
   /* ---------- caches anti-oscilacao (2,3,11): numero nasce do cache, leitura vazia nunca zera ---------- */
   const lerN=(chave)=>{ try{ return Number(localStorage.getItem(chave)||0)||0; }catch(e){ return 0; } };
   const gravarN=(chave,n)=>{ if(n>0){ try{ localStorage.setItem(chave,String(n)); }catch(e){} } };
-  function cacheSeguindoN(){
-    try{ const pessoas=JSON.parse(localStorage.getItem("arcus_seguindo_pessoas_"+(usuarioAtual&&usuarioAtual.uid))||"null");
-      if(Array.isArray(pessoas)) return pessoas.length; }catch(e){}
-    if(window.__seguindoCacheN>0) return window.__seguindoCacheN;
-    if(!usuarioAtual) return 0;
-    let n=lerN("arcus_seguindo_qtd_"+usuarioAtual.uid);
-    if(!n){ try{ n=(JSON.parse(localStorage.getItem("arcus_seguindo_"+usuarioAtual.uid)||"[]")).length; }catch(e){} }
-    if(!n && typeof seguindo!=="undefined") n=Math.max(seguindo.length,(seguindoUids||[]).length);
-    return n||0;
-  }
   function pintarNumerosPerfil(){
+    /* seguidores/seguindo apagados daqui: fonte unica canonica.
+       Sobra so a estante, que nao e contagem social. */
     if(aba!=="perfil") return;
-    const elSeguindo=app.querySelector('[onclick="telaListaSeguindo()"] b');
-    if(elSeguindo){
-      const atual=Number(elSeguindo.textContent)||0;
-      const real=Math.max((seguindo||[]).length,(seguindoUids||[]).length);
-      let pessoasCache=null; try{ pessoasCache=JSON.parse(localStorage.getItem("arcus_seguindo_pessoas_"+(usuarioAtual&&usuarioAtual.uid))||"null"); }catch(e){}
-      const n=Array.isArray(pessoasCache)?pessoasCache.length:Math.max(atual,real,cacheSeguindoN());
-      if(n>0){ window.__seguindoCacheN=n; if(usuarioAtual) gravarN("arcus_seguindo_qtd_"+usuarioAtual.uid,n); }
-      if(elSeguindo.textContent!==String(n)) elSeguindo.textContent=n;
-    }
     const elEstante=document.getElementById("qtd-estante");
     if(elEstante && usuarioAtual){
       const cache=lerN("arcus_estante_qtd_"+usuarioAtual.uid);
@@ -5492,13 +5531,6 @@ telaPerfilAutora = async nick => {
       if(aba!=="perfil"||!usuarioAtual) return;
       obsGuarda.disconnect();
       try{
-      const elSeguindo=app.querySelector('[onclick="telaListaSeguindo()"] b');
-      if(elSeguindo && elSeguindo.textContent.trim()==="0"){
-        const n=cacheSeguindoN(); if(n>0){ __escritasGuarda++; elSeguindo.textContent=n; }
-      } else if(elSeguindo && Number(elSeguindo.textContent)>0){
-        window.__seguindoCacheN=Number(elSeguindo.textContent);
-        gravarN("arcus_seguindo_qtd_"+usuarioAtual.uid,window.__seguindoCacheN);
-      }
       const elEstante=document.getElementById("qtd-estante");
       if(elEstante && elEstante.textContent.trim()==="0"){
         const n=lerN("arcus_estante_qtd_"+usuarioAtual.uid);
@@ -5560,7 +5592,6 @@ telaPerfilAutora = async nick => {
   /* ---------- 2,3: perfil pinta numeros do cache e confirma sem zerar ---------- */
   const telaPerfil12=telaPerfil;
   telaPerfil=async()=>{
-    const cache=cacheSeguindoN(); if(cache) window.__seguindoCacheN=cache;
     await telaPerfil12();
     pintarNumerosPerfil();
     if(aba==="perfil"&&db&&usuarioAtual){
@@ -5680,7 +5711,7 @@ telaPerfilAutora = async nick => {
     ultimaAtualizacao=agora;
     const y=window.scrollY;
     try{ await Promise.allSettled([carregarObras(), pessoasSeguindo(true),
-      (typeof atualizarBadgeNotificacoes==="function"?atualizarBadgeNotificacoes():Promise.resolve())]); }catch(e){}
+      (window.__atualizarBolinhaArcus?window.__atualizarBolinhaArcus():Promise.resolve())]); }catch(e){}
     /* sem restaurar y antigo: se a pessoa rolou enquanto carregava,
        voltar pro y de antes era a puxada pra cima */
     pintarContagensExatas();
@@ -5839,13 +5870,10 @@ telaPerfilAutora = async nick => {
     return Object.values(mapa||{}).reduce((s,n)=>s+(Number(n)||0),0);
   }
   function pintarContagensExatas(){
+    /* seguindo apagado daqui (era Math.max/cache velho = piscada 5->2):
+       quem pinta seguidores/seguindo e so a fonte canonica 11:05.
+       Sobra paginas lidas, que nao e contagem social. */
     if(aba!=="perfil") return;
-    const pessoas=cachePessoas("seguindo");
-    const nSeguindo=pessoas?pessoas.length:new Set(seguindoUids||[]).size||new Set(seguindo||[]).size;
-    window.__seguindoCacheN=nSeguindo;
-    if(usuarioAtual){ try{ localStorage.setItem("arcus_seguindo_qtd_"+usuarioAtual.uid,String(nSeguindo)); }catch(e){} }
-    const elS=$('[onclick="telaListaSeguindo()"] b');
-    if(elS&&elS.textContent!==String(nSeguindo)) elS.textContent=nSeguindo;
     const total=totalPaginasExato();
     window.__paginasLidasCacheN=total;
     $$(".stat").forEach(st=>{
@@ -5854,19 +5882,6 @@ telaPerfilAutora = async nick => {
         val.textContent=total;
     });
   }
-  if(window.MutationObserver){ let pintando=false,timerExato=null,disparosExato=0,janelaExato=0;
-    const obsExato=new MutationObserver(()=>{ if(pintando) return;
-      clearTimeout(timerExato);
-      timerExato=setTimeout(()=>{ /* coalescencia + teto: nunca loop */
-        const agora=Date.now();
-        if(agora-janelaExato>2000){ janelaExato=agora; disparosExato=0; }
-        if(++disparosExato>30) return;
-        pintando=true; obsExato.disconnect();
-        try{ pintarContagensExatas(); }catch(e){}
-        obsExato.observe(app,{subtree:true,childList:true,characterData:true});
-        pintando=false;
-      },60); });
-    obsExato.observe(app,{subtree:true,childList:true,characterData:true}); }
 
   /* 13: migracao unica local (a da nuvem fica na camada de paginas) */
   function migracaoPaginasLocal(){
@@ -6382,11 +6397,7 @@ telaPerfilAutora = async nick => {
         btn.textContent=segue?"Seguindo ✓":(segueVoce?"Seguir de volta":"Seguir");
       }
     });
-    const elS=app.querySelector('[onclick="telaListaSeguindo()"] b');
-    if(elS && typeof aba!=="undefined" && aba==="perfil"){
-      const pessoas=usuarioAtual?lerJ2("arcus_seguindo_pessoas_"+usuarioAtual.uid,null):null;
-      elS.textContent=Array.isArray(pessoas)?pessoas.length:new Set(seguindo||[]).size;
-    }
+    /* contagem apagada: fonte canonica pinta */
   }
   function aplicarEstadoSeguir(nick,uidDela,segue){
     seguindo=segue?[...new Set([...(seguindo||[]),nick])]:(seguindo||[]).filter(x=>x!==nick);
@@ -6667,36 +6678,11 @@ telaPerfilAutora = async nick => {
     db.collection("usuarios").doc(usuarioAtual.uid)
       .set({seguindo,seguindoUids},{merge:true}).catch(()=>{});
   };
-  function pintarNumeros13(nSeguidores,nSeguindo){
-    const elSeg=app.querySelector('[onclick="telaListaSeguidores()"] b');
-    const elSeguindo=app.querySelector('[onclick="telaListaSeguindo()"] b');
-    if(elSeg&&nSeguidores!=null&&elSeg.textContent!==String(nSeguidores)) elSeg.textContent=nSeguidores;
-    if(elSeguindo&&nSeguindo!=null&&elSeguindo.textContent!==String(nSeguindo)) elSeguindo.textContent=nSeguindo;
-  }
-  function guardaNumeros13(nSeguidores,nSeguindo){
-    if(!window.MutationObserver) return ()=>{};
-    let pintando=false;
-    const obs=new MutationObserver(()=>{
-      if(pintando) return; pintando=true;
-      obs.disconnect();
-      try{ pintarNumeros13(nSeguidores,nSeguindo); }catch(e){}
-      pintando=false;
-    });
-    obs.observe(app,{subtree:true,childList:true,characterData:true});
-    const teto=setTimeout(()=>obs.disconnect(),6000);
-    return ()=>{ clearTimeout(teto); obs.disconnect(); };
-  }
+  /* pintarNumeros13/guarda apagados: fonte unica canonica */
   const telaPerfil13=telaPerfil;
   telaPerfil=async()=>{
-    /* abre primeiro; contagens chegam depois, com teto: perfil nunca trava */
+    /* contagem apagada daqui: fonte canonica 11:05 pinta uma vez */
     await telaPerfil13();
-    if(db&&usuarioAtual&&aba==="perfil"){
-      const teto=new Promise(r=>setTimeout(()=>r(null),4000));
-      Promise.race([contagensMinhas13().catch(()=>null),teto]).then(contagens=>{
-        if(contagens&&aba==="perfil")
-          pintarNumeros13(contagens.seguidores.length,contagens.seguindoPessoas.length);
-      }).catch(()=>{});
-    }
   };
   const telaPerfilAutora13=telaPerfilAutora;
   telaPerfilAutora=async nick=>{
@@ -6746,8 +6732,7 @@ telaPerfilAutora = async nick => {
     await alternarSeguir13(nick);
     if(db&&usuarioAtual){
       try{
-        const {seguidores,seguindoPessoas}=await contagensMinhas13();
-        if(aba==="perfil") pintarNumeros13(seguidores.length,seguindoPessoas.length);
+        await contagensMinhas13(); /* so cache; pintura e da fonte canonica */
       }catch(e){}
     }
   };
@@ -7096,28 +7081,6 @@ telaPerfilAutora = async nick => {
       btn.innerHTML=icones[abaBtn]+"<span>"+(rotulo?rotulo.textContent:abaBtn)+"</span>";
       if(badge) btn.appendChild(badge);
     });
-  })();
-
-  /* ================= 10: bolinha tambem no Estudio da barra ================= */
-  (function badge13(){
-    const btn=document.querySelector('#nav button[data-aba="estudio"]');
-    if(!btn) return;
-    let b=btn.querySelector(".badge-notif-nav");
-    if(!b){
-      b=document.createElement("span");
-      b.className="badge-notif badge-notif-nav";
-      b.style.display="none";
-      btn.appendChild(b);
-    }
-    const pintar=()=>{
-      const n=Number(String(b.textContent).replace(/\D/g,""))||0;
-      const quer=n>0?"inline-flex":"none";
-      if(b.style.display!==quer) b.style.display=quer;
-    };
-    if(window.MutationObserver){
-      new MutationObserver(pintar).observe(b,{childList:true,characterData:true,attributes:true,attributeFilter:["style"]});
-    }
-    pintar();
   })();
 
   /* ================= 12/13: Atualizar atualiza tudo ================= */
@@ -11171,127 +11134,6 @@ window.__arcusLimitePuro=(function(){
     }catch(e){}
   }
 
-  /* ---------- 3: bolinha de notificacao que aparece ----------
-     Causa provavel: a contagem antiga so rodava no relogio de 60s/ao
-     entrar e exigia meuUsuario ja carregado; trocando de conta ela lia
-     vazio e pintava zero. Esta camada conta por uid+@, atualiza ao
-     trocar de aba/voltar/20s e pinta a propria bolinha. */
-  var qtdNotif1040=0, contandoNotif=false, vistasCache1040=null;
-  function quandoDe1040(v){
-    if(typeof v==="number") return v;
-    if(v&&typeof v.toMillis==="function") return v.toMillis();
-    return Number(v)||0;
-  }
-  async function coletarNotif1040(){
-    var itens=new Map(), uid=uidAtual();
-    if(!uid||typeof db==="undefined"||!db) return itens;
-    var idsConta=new Set([uid]);
-    try{ if(typeof meuUsuario!=="undefined"&&meuUsuario) idsConta.add(meuUsuario); }catch(e){}
-    try{
-      var q=await db.collection("perfis").where("uid","==",uid).get();
-      q.forEach(function(d){ idsConta.add(d.id);
-        var p=d.data()||{}; if(p.usuario) idsConta.add(p.usuario); });
-    }catch(e){}
-    await Promise.all([...idsConta].map(async function(id){
-      try{
-        var snap=await db.collection("notificacoes").doc(id).collection("itens").get();
-        snap.forEach(function(doc){
-          var n=doc.data()||{};
-          if(n.uid===uid) return;
-          try{ if(typeof meuUsuario!=="undefined"&&n.de===meuUsuario) return; }catch(e){}
-          var quando=quandoDe1040(n.quando);
-          itens.set("conta:"+(n.tipo||"item")+":"+(n.de||n.uid||doc.id)+":"+quando,quando);
-        });
-      }catch(e){}
-    }));
-    var obras=new Set();
-    (typeof OBRAS!=="undefined"?OBRAS:[]).forEach(function(o){
-      if(o&&!o.catalogo) obras.add(String(o.id)); });
-    (typeof LIVROS!=="undefined"?LIVROS:[]).forEach(function(l){
-      if(l&&l.autorUid===uid) obras.add(String(l.id)); });
-    await Promise.all([...obras].map(async function(obraId){
-      try{
-        var snap=await lerComentariosSnap(obraId);
-        snap.forEach(function(doc){
-          var c=doc.data()||{};
-          if(c.uid!==uid)
-            itens.set("comentario:"+obraId+":"+doc.id,quandoDe1040(c.quando));
-        });
-      }catch(e){}
-      try{
-        var snap2=await lerVotosSnap(obraId);
-        snap2.forEach(function(doc){
-          var v=doc.data()||{};
-          if(v.curtiu&&doc.id!==uid){
-            var quando=quandoDe1040(v.quando);
-            itens.set("curtida:"+obraId+":"+doc.id+":"+quando,quando);
-          }
-        });
-      }catch(e){}
-    }));
-    return itens;
-  }
-  async function lerVistas1040(){
-    var uid=uidAtual(), vistas={em:0,ids:[]};
-    var local=lerJ("arcus_notif_vistas_"+uid,null);
-    if(local&&Array.isArray(local.ids))
-      vistas={em:Number(local.em)||0,ids:local.ids.slice()};
-    try{
-      var d=(await db.collection("usuarios").doc(uid).get()).data()||{};
-      vistas.em=Math.max(vistas.em,Number(d.notificacoesVistasEm)||0);
-      (d.notificacoesVistasIds||[]).forEach(function(id){
-        if(vistas.ids.indexOf(id)<0) vistas.ids.push(id); });
-    }catch(e){}
-    vistasCache1040=vistas;
-    return vistas;
-  }
-  function pintarBolinha1040(){
-    try{
-      var btn=document.querySelector('#nav button[data-aba="estudio"]');
-      if(btn){
-        var b=btn.querySelector("#badge-notif-1040");
-        if(!b){
-          b=document.createElement("span");
-          b.id="badge-notif-1040";
-          b.className="badge-notif badge-notif-nav";
-          btn.appendChild(b);
-        }
-        var texto=qtdNotif1040>99?"99+":String(qtdNotif1040);
-        if(b.textContent!==texto) b.textContent=texto;
-        var disp=qtdNotif1040>0?"inline-flex":"none";
-        if(b.style.display!==disp) b.style.display=disp;
-      }
-      var seg=[...document.querySelectorAll(".segmento button")].find(function(x){
-        return x.textContent.trim().startsWith("Notificações"); });
-      if(seg){
-        var bs=seg.querySelector("#badge-notif-seg-1040");
-        if(!bs){
-          bs=document.createElement("span");
-          bs.id="badge-notif-seg-1040";
-          bs.className="badge-notif badge-notif-seg";
-          seg.appendChild(bs);
-        }
-        var texto2=qtdNotif1040>99?"99+":String(qtdNotif1040);
-        if(bs.textContent!==texto2) bs.textContent=texto2;
-        var disp2=qtdNotif1040>0?"inline-flex":"none";
-        if(bs.style.display!==disp2) bs.style.display=disp2;
-      }
-    }catch(e){}
-  }
-  async function atualizarBolinha1040(){
-    if(contandoNotif||!uidAtual()) return;
-    try{ if(typeof dentroDoApp!=="undefined"&&!dentroDoApp) return; }catch(e){}
-    contandoNotif=true;
-    try{
-      var res=await Promise.all([coletarNotif1040(),lerVistas1040()]);
-      var vistas=new Set(res[1].ids);
-      qtdNotif1040=[...res[0].keys()].filter(function(k){return !vistas.has(k);}).length;
-      pintarBolinha1040();
-    }catch(e){}
-    contandoNotif=false;
-  }
-  window.__atualizarBolinhaArcus=atualizarBolinha1040;
-
   /* ---------- 6: catalogo em lancamentos (pastas) na Gestao ----------
      Cada JSON importado vira uma pasta: codigo de lote (data/hora) +
      nome do arquivo gravados em cada obra (lote, loteNome, loteEm).
@@ -11605,7 +11447,6 @@ window.__arcusLimitePuro=(function(){
     garantirConfig1040();
     normalizarCatalogo();
     reconciliarEstante();
-    pintarBolinha1040();
   }
   if(window.MutationObserver&&appEl){
     var aplicando=false;
@@ -11622,7 +11463,7 @@ window.__arcusLimitePuro=(function(){
     var irParaAntes1040=irPara;
     irPara=function(nome){
       var r=irParaAntes1040(nome);
-      setTimeout(function(){ rodada1040(); atualizarBolinha1040(); },350);
+      setTimeout(function(){ rodada1040(); },350);
       return r;
     };
   }
@@ -11643,32 +11484,13 @@ window.__arcusLimitePuro=(function(){
       return r;
     };
   }
-  if(typeof telaNotificacoes==="function"){
-    var telaNotifAntes1040=telaNotificacoes;
-    telaNotificacoes=function(){
-      var r=telaNotifAntes1040();
-      qtdNotif1040=0; pintarBolinha1040();
-      setTimeout(atualizarBolinha1040,800);
-      return r;
-    };
-  }
-  document.addEventListener("visibilitychange",function(){
-    if(!document.hidden) atualizarBolinha1040();
-  });
-  setInterval(function(){
-    try{
-      if(uidAtual()&&typeof dentroDoApp!=="undefined"&&dentroDoApp&&!document.hidden)
-        atualizarBolinha1040();
-    }catch(e){}
-  },20000);
-  setTimeout(function(){ rodada1040(); atualizarBolinha1040(); },1200);
+  setTimeout(function(){ rodada1040(); },1200);
   rodada1040();
 
   window.__arcusRodada1040Teste={reconciliarIds:reconciliarIds,
     deveMostrarLimite:deveMostrarLimite,premiumOuAdmin:premiumOuAdmin,
     normalizarCatalogo:normalizarCatalogo,reconciliarEstante:reconciliarEstante,
-    garantirConfig1040:garantirConfig1040,
-    qtdNotif:function(){ return qtdNotif1040; }};
+    garantirConfig1040:garantirConfig1040};
 })();
 </script>
 
@@ -12582,7 +12404,7 @@ function arcusPodePersistirContagem(leituraCompleta){
   /* ================= 3: perfil oficial @arcus ====================== */
   var oficialNick=lerJ("arcus_oficial_nick","arcus")||"arcus";
   var oficialCache=lerJ("arcus_oficial_perfil",null)||
-    {nome:"Arcus",usuario:oficialNick,foto:"",banner:"",uid:"arcus-oficial"};
+    {nome:"Arcus",usuario:oficialNick,foto:"",banner:"",bio:"",uid:"arcus-oficial"};
   oficialCache.uid="arcus-oficial"; /* nunca herda uid de admin do cache */
   async function carregarOficial(criarSeAdmin){
     if(typeof db==="undefined"||!db) return oficialCache;
@@ -12605,7 +12427,7 @@ function arcusPodePersistirContagem(leituraCompleta){
            do admin (catalogo ligado ao perfil dele) e os numeros do
            @arcus viravam espelho dos numeros do admin (2/2) */
         oficialCache={nome:p.nome||"Arcus",usuario:oficialNick,
-          foto:p.foto||"",banner:p.banner||"",uid:"arcus-oficial",
+          foto:p.foto||"",banner:p.banner||"",bio:normalizarBio(p.bio||""),uid:"arcus-oficial",
           emailVinculado:p.emailVinculado||"",authUid:p.authUid||""};
         if(p.uid!=="arcus-oficial"&&souAdmin())
           db.collection("perfis").doc(doc.id)
@@ -12616,10 +12438,10 @@ function arcusPodePersistirContagem(leituraCompleta){
       }
       if(criarSeAdmin&&souAdmin()){
         var novo={nome:"Arcus",usuario:oficialNick,uid:"arcus-oficial",
-          foto:"",banner:"",oficial:true,verificado:true,atual:true,
+          foto:"",banner:"",bio:"",oficial:true,verificado:true,atual:true,
           atualizadoEm:Date.now()};
         await db.collection("perfis").doc(oficialNick).set(novo,{merge:true}); invalidarFonteUnica("perfis");
-        oficialCache={nome:"Arcus",usuario:oficialNick,foto:"",banner:"",
+        oficialCache={nome:"Arcus",usuario:oficialNick,foto:"",banner:"",bio:"",
           uid:"arcus-oficial",emailVinculado:"",authUid:""};
         gravarJ("arcus_oficial_perfil",oficialCache);
       }
@@ -12860,7 +12682,8 @@ function arcusPodePersistirContagem(leituraCompleta){
     if(!nick) throw new Error("usuario-invalido");
     var dados={nome:oficialCache.nome||"Arcus",usuario:nick,
       uid:"arcus-oficial",foto:oficialCache.foto||"",
-      banner:oficialCache.banner||"",oficial:true,verificado:true,
+      banner:oficialCache.banner||"",bio:normalizarBio(oficialCache.bio||""),
+      oficial:true,verificado:true,
       atual:true,atualizadoEm:Date.now()};
     if(oficialCache.emailVinculado) dados.emailVinculado=oficialCache.emailVinculado;
     if(oficialCache.authUid) dados.authUid=oficialCache.authUid;
@@ -12892,6 +12715,7 @@ function arcusPodePersistirContagem(leituraCompleta){
     var nome=document.getElementById("arcus-nome").value.trim();
     var nick=document.getElementById("arcus-usuario").value.trim();
     if(nome) oficialCache.nome=nome;
+    oficialCache.bio=normalizarBio((document.getElementById("arcus-bio")||{}).value||"");
     try{
       await salvarOficial(nick||oficialNick);
       if(typeof toast==="function") toast("Perfil Arcus salvo");
@@ -13239,6 +13063,7 @@ function arcusPodePersistirContagem(leituraCompleta){
       +'<div style="text-align:center;margin:10px 0 4px">'
       +'<h2 style="margin:0 0 2px">'+escH(oficialCache.nome||"Arcus")+SELO+'</h2>'
       +'<p class="muted" style="margin:0">@'+escH(oficialNick)+'</p>'
+      +(oficialCache.bio?'<div style="margin:10px auto 0;max-width:420px;line-height:1.5;font-size:14.5px">'+bioHTML(oficialCache.bio)+'</div>':"")
       +'<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:18px">'
       +numeroOficial(obras.length,"obras","")
       +numeroOficial(dados.seguidores,"seguidores","seguidores")
@@ -13247,6 +13072,8 @@ function arcusPodePersistirContagem(leituraCompleta){
       +'<div class="card" style="margin-top:18px"><h3 style="margin-top:0">Editar perfil oficial</h3>'
       +'<div class="campo"><label>Nome</label><input id="arcus-nome" value="'+escH(oficialCache.nome||"Arcus")+'"></div>'
       +'<div class="campo"><label>Usuário (@)</label><input id="arcus-usuario" value="'+escH(oficialNick)+'"></div>'
+      +'<div class="campo"><label>Bio</label><textarea id="arcus-bio" rows="5" oninput="limitarBio(this)" placeholder="Ex.: Livros para quem ama ler ✨" style="width:100%;box-sizing:border-box;resize:vertical">'+escH(oficialCache.bio||"")+'</textarea>'
+      +'<p class="muted" id="bio-contador" style="font-size:12.5px;margin:6px 0 0">'+Array.from(oficialCache.bio||"").length+' / 150 · até 5 linhas</p></div>'
       +'<div style="display:flex;gap:8px;flex-wrap:wrap;margin:10px 0">'
       +'<label class="btn sec" style="flex:1;text-align:center;cursor:pointer">Trocar foto'
       +'<input type="file" accept="image/*" style="display:none" onchange="trocarFotoArcus(this)"></label>'
@@ -13281,6 +13108,7 @@ function arcusPodePersistirContagem(leituraCompleta){
             try{
               meuNome=oficial.nome||"Arcus";
               meuUsuario=oficialNick;
+              minhaBio=normalizarBio(oficial.bio||"");
               if(oficial.foto) minhaFoto=oficial.foto;
               if(typeof meuBanner!=="undefined") meuBanner=oficial.banner||"";
               plano="premium";
@@ -13479,7 +13307,11 @@ function arcusPodePersistirContagem(leituraCompleta){
   }
   function sincronizarSeguindoCanonico(){
     var pessoas=pessoasSeguindoCache();
-    if(!pessoas) return null;
+    if(!pessoas){
+      try{ seguindo=[...new Set((seguindo||[]).map(function(n){
+        return n==="arcus-oficial"?"arcus":n; }))]; }catch(e){}
+      return null;
+    }
     try{
       seguindo=pessoas.map(function(p){ return p.usuario; });
       seguindoUids=pessoas.map(function(p){ return p.uid; }).filter(Boolean);
@@ -13487,22 +13319,12 @@ function arcusPodePersistirContagem(leituraCompleta){
     window.__seguindoCacheN=pessoas.length;
     return pessoas.length;
   }
-  function pintarSeguindoCanonico(){
-    if(typeof aba==="undefined"||aba!=="perfil") return;
-    var n=sincronizarSeguindoCanonico();
-    if(n==null) return; /* sem cache canonico: nao inventa numero */
-    var el=appEl.querySelector('[onclick="telaListaSeguindo()"] b');
-    if(el&&el.textContent.trim()!==String(n)) el.textContent=n;
-    try{ localStorage.setItem("arcus_seguindo_qtd_"+uidAtual(),String(n)); }
-    catch(e){}
-  }
+  /* pintarSeguindoCanonico apagado: fonte unica 11:05 pinta */
   if(typeof telaPerfil==="function"){
     var telaPerfilAntes1133=telaPerfil;
     telaPerfil=async function(){
       sincronizarSeguindoCanonico(); /* nasce certo, sem oscilar */
-      var r=await telaPerfilAntes1133();
-      pintarSeguindoCanonico();
-      return r;
+      return telaPerfilAntes1133();
     };
   }
 
@@ -13549,7 +13371,6 @@ function arcusPodePersistirContagem(leituraCompleta){
       setTimeout(function(){
         agendado=false; aplicando=true; obs.disconnect();
         try{
-          pintarSeguindoCanonico();
           converterBotaoVoltar();
           var teste=window.__arcusRodada1105Teste;
           if(teste&&teste.decorarSelo
@@ -13562,10 +13383,8 @@ function arcusPodePersistirContagem(leituraCompleta){
     });
     obs.observe(appEl,{childList:true,subtree:true,characterData:true});
   }
-  pintarSeguindoCanonico();
   converterBotaoVoltar();
   window.__arcusRodada1133Teste={
-    pintarSeguindoCanonico:pintarSeguindoCanonico,
     sincronizarSeguindoCanonico:sincronizarSeguindoCanonico,
     ehPerfilPublico:ehPerfilPublico};
 })();
