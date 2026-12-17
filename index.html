@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#17102b">
-<script>window.ARCUS_VERSAO = "2026-12-16 21:55";</script>
+<script>window.ARCUS_VERSAO = "2026-12-16 22:40";</script>
 <script>
 /* ===== boot seguro: independe do app; nunca fica em carregando/preto ===== */
 (function(){
@@ -3177,26 +3177,65 @@ async function carregarNotificacoesSeguidor(){
   const el = document.getElementById("notif-seguidores");
   if(!el || !db || !meuUsuario) return;
   try{
-    const snap = await db.collection("notificacoes").doc(meuUsuario).collection("itens").get();
-    const lista = snap.docs.map(d=>d.data()).sort((a,b)=>b.quando-a.quando);
-    /* foto/@ vem do perfil publico ATUAL de quem notificou (por uid,
-       senao pelo @ gravado): trocar foto/@ atualiza a notificacao
-       antiga tambem. A foto gravada no item nao e usada. */
+    /* Destinos mesclados: @ atual + uid + @ antigos (apelidos atual:false
+       do mesmo uid). Quem trocou de @ nao perde notificacao gravada no
+       destino antigo; duplicada (mesmo item no @ e no uid) entra uma vez. */
+    const destinos = new Set([meuUsuario]);
+    if(usuarioAtual && usuarioAtual.uid){
+      destinos.add(usuarioAtual.uid);
+      try{
+        const q = await db.collection("perfis")
+          .where("uid","==",usuarioAtual.uid).get();
+        q.forEach(d=>{ destinos.add(d.id);
+          const pf = d.data()||{}; if(pf.usuario) destinos.add(pf.usuario); });
+      }catch(e){}
+    }
+    const porChave = new Map();
+    await Promise.all([...destinos].map(async destino=>{
+      try{
+        const snap = await db.collection("notificacoes").doc(destino)
+          .collection("itens").get();
+        snap.forEach(doc=>{
+          const n = doc.data()||{};
+          if(usuarioAtual && n.uid && n.uid===usuarioAtual.uid) return;
+          const chave = [n.tipo||"item", n.uid||n.de||"", n.quando||0,
+            n.titulo||"", n.estado||""].join("|");
+          if(!porChave.has(chave)) porChave.set(chave, n);
+        });
+      }catch(e){}
+    }));
+    const lista = [...porChave.values()].sort((a,b)=>b.quando-a.quando);
+    /* Foto/@/nome/bio vem do perfil publico ATUAL de quem notificou.
+       Item novo tem uid: busca direto. Item antigo so tem o @ da epoca:
+       resolve em duas etapas, @ antigo -> uid do apelido -> perfil
+       atual desse uid. A foto gravada no item nao e usada. */
+    const escolherAtual = docs => docs.slice().sort((a,b)=>
+      ((b.atual!==false)-(a.atual!==false))
+      || ((b.atualizadoEm||0)-(a.atualizadoEm||0)))[0] || null;
+    const perfisPorUid = async uid=>{
+      const docs = [];
+      const q = await db.collection("perfis").where("uid","==",uid).get()
+        .catch(()=>null);
+      if(q) q.forEach(d=>docs.push({id:d.id,...(d.data()||{})}));
+      return escolherAtual(docs);
+    };
     const perfis = {};
-    await Promise.all([...new Set(lista.filter(n=>n.tipo!=="pagamento" && n.tipo!=="moderacao")
+    await Promise.all([...new Set(lista
+      .filter(n=>n.tipo!=="pagamento" && n.tipo!=="moderacao")
       .map(n=>n.uid||n.de).filter(Boolean))].map(async chave=>{
       try{
-        let docs=[];
-        const q = await db.collection("perfis").where("uid","==",chave).get()
-          .catch(()=>null);
-        if(q) q.forEach(d=>docs.push({id:d.id,...(d.data()||{})}));
-        if(!docs.length){
-          const d = await db.collection("perfis").doc(chave).get().catch(()=>null);
-          if(d && d.exists) docs.push({id:d.id,...(d.data()||{})});
+        let perfil = await perfisPorUid(chave);
+        if(!perfil){
+          const d = await db.collection("perfis").doc(chave).get()
+            .catch(()=>null);
+          if(d && d.exists){
+            const apelido = {id:d.id,...(d.data()||{})};
+            perfil = (apelido.uid && apelido.uid!==chave)
+              ? (await perfisPorUid(apelido.uid)) || apelido
+              : apelido;
+          }
         }
-        docs.sort((a,b)=>((b.atual!==false)-(a.atual!==false))
-          || ((b.atualizadoEm||0)-(a.atualizadoEm||0)));
-        if(docs[0]) perfis[chave]=docs[0];
+        if(perfil) perfis[chave] = perfil;
       }catch(e){}
     }));
     window.__notifModeracao = lista;
@@ -3220,12 +3259,14 @@ async function carregarNotificacoesSeguidor(){
         <div style="flex:1;min-width:0"><h4>Pagamento recebido</h4><p>${esc(n.texto||"Seu pagamento foi feito.")}<br>${tempoAtras(n.quando)}</p></div>
       </button>`;
       const perfil = perfis[n.uid||n.de] || {};
-      const nick = perfil.usuario || perfil.id || n.de || "";
-      const foto = perfil.foto || "";
+      const nick = String(perfil.usuario || perfil.id || n.de || "")
+        .replace(/[^a-z0-9._-]/gi,"");
+      const foto = /^(data:image\/|https?:)[^'"<>\s]+$/.test(perfil.foto||"")
+        ? perfil.foto : "";
       return `
-      <button class="item" style="width:100%;text-align:left" onclick="telaPerfilAutora('${esc(nick)}')">
+      <button class="item" style="width:100%;text-align:left" onclick="telaPerfilAutora('${nick}')">
         ${foto?`<img src="${foto}" style="width:48px;height:48px;border-radius:50%;object-fit:cover">`:avatarPadrao(48,perfil.nome||nick)}
-        <div style="flex:1;min-width:0"><h4>@${esc(nick)} começou a seguir você</h4><p>${tempoAtras(n.quando)}</p></div>
+        <div style="flex:1;min-width:0"><h4>@${esc(nick)} começou a seguir você</h4><p>${perfil.nome?esc(perfil.nome)+" · ":""}${tempoAtras(n.quando)}</p></div>
       </button>`;
     }).join("") : '<p class="muted">Nenhuma notificação ainda.</p>';
   }catch(e){ el.innerHTML = '<p class="muted">Não consegui carregar as notificações.</p>'; }
@@ -4999,17 +5040,21 @@ telaPerfilAutora = async nick => {
 <script>
 /* ===== perfis duplicados por @ antigo + seguidores sem oscilar 2026-12-14 ===== */
 (function(){
-  /* --- 1a: publicar perfil carimba atualizadoEm e apaga perfis antigos do proprio uid --- */
+  /* --- 1a: publicar perfil carimba atualizadoEm e marca @ antigos como apelido --- */
   async function limparPerfisAntigos(){
     if(!db || !usuarioAtual || !meuUsuario) return;
     try{
       const u=(await db.collection("usuarios").doc(usuarioAtual.uid).get()).data()||{};
       const atual = u.usuario || meuUsuario;
       const q=await db.collection("perfis").where("uid","==",usuarioAtual.uid).get();
+      /* @ antigo vira apelido (atual:false + uid): e a ponte das
+         notificacoes antigas ate a conta. Nunca apagar. */
       await Promise.all(q.docs
-        .filter(d=>d.id!==atual && d.id!==meuUsuario)
-        .map(async d=>{ try{ await d.ref.set({atual:false},{merge:true}); }catch(e){}
-          try{ await d.ref.delete(); }catch(e){} }));
+        .filter(d=>d.id!==atual && d.id!==meuUsuario
+          && (d.data()||{}).atual!==false)
+        .map(async d=>{ try{ await d.ref.set(
+          {atual:false, uid:usuarioAtual.uid, usuario:d.id},
+          {merge:true}); }catch(e){} }));
     }catch(e){}
   }
   const publicarBaseDup = publicarPerfilPublico;
@@ -5020,7 +5065,7 @@ telaPerfilAutora = async nick => {
       .set({atualizadoEm:Date.now(),atual:true},{merge:true}); }catch(e){}
     await limparPerfisAntigos();
   };
-  /* trocar de @: apagar perfis/{@antigo} na hora */
+  /* trocar de @: perfis/{@antigo} vira apelido, nunca apaga */
   const salvarBaseDup = salvarPerfil;
   salvarPerfil = async () => {
     const antigo = meuUsuario;
@@ -5041,11 +5086,13 @@ telaPerfilAutora = async nick => {
     }catch(e){}
     await salvarBaseDup();
     if(db && usuarioAtual && antigo && meuUsuario && antigo!==meuUsuario){
-      try{ await db.collection("perfis").doc(antigo).delete(); invalidarFonteUnica("perfis"); }catch(e){}
+      try{ await db.collection("perfis").doc(antigo).set(
+        {atual:false, uid:usuarioAtual.uid, usuario:antigo},{merge:true});
+        invalidarFonteUnica("perfis"); }catch(e){}
     }
     await limparPerfisAntigos();
   };
-  /* abrir o app: limpar perfis antigos do proprio uid */
+  /* abrir o app: marcar @ antigos do proprio uid como apelido */
   const carregarBaseDup = carregarPerfil;
   carregarPerfil = async u => { await carregarBaseDup(u); limparPerfisAntigos(); };
 
@@ -12700,7 +12747,9 @@ function arcusPodePersistirContagem(leituraCompleta){
           ops.push(db.collection("seguir").doc(nick)
             .set({seguidores:seg.seguidores},{merge:true}));
         await Promise.allSettled(ops);
-        await db.collection("perfis").doc(nickAntigo).delete().then(()=>invalidarFonteUnica("perfis")).catch(function(){});
+        await db.collection("perfis").doc(nickAntigo).set(
+          {atual:false,uid:"arcus-oficial",usuario:nickAntigo,oficial:true},
+          {merge:true}).then(()=>invalidarFonteUnica("perfis")).catch(function(){});
         if(typeof carregarObras==="function") await carregarObras();
       }catch(e){}
     }
