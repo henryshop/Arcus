@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#17102b">
-<script>window.ARCUS_VERSAO = "2026-12-16 19:55";</script>
+<script>window.ARCUS_VERSAO = "2026-12-16 20:10";</script>
 <script>
 /* ===== boot seguro: independe do app; nunca fica em carregando/preto ===== */
 (function(){
@@ -1710,11 +1710,24 @@ const esc = t => String(t||"").replace(/[&<>"']/g, c=>"&#"+c.charCodeAt(0)+";");
 async function carregarDenuncias(){
   try{
     const q = await db.collection("denuncias").get(), el = document.getElementById("g-denuncias");
-    if(el) el.innerHTML = q.docs.map(d=>{ const x=d.data(); return `<div class="item"><div style="flex:1;overflow-wrap:anywhere"><h4>${esc(x.livro)}</h4><p>${esc(x.motivo)} · ${esc(x.email)}<br>${esc(x.texto)}</p></div></div>`; }).join("") || '<p class="muted">Nenhuma denúncia.</p>';
+    cacheHtmlGestao.denuncias = q.docs.map(d=>{ const x=d.data(); return `<div class="item"><div style="flex:1;overflow-wrap:anywhere"><h4>${esc(x.livro)}</h4><p>${esc(x.motivo)} · ${esc(x.email)}<br>${esc(x.texto)}</p></div></div>`; }).join("") || '<p class="muted">Nenhuma denúncia.</p>';
+    preencherSemPuxar(el, cacheHtmlGestao.denuncias);
   }catch(e){}
 }
 /* ===== Gestao: contas em tela propria (busca + filtro + datas) ===== */
 let gestaoContasDados = [], gestaoContasBusca = "", gestaoContasOrdem = "recentes";
+/* ultimos HTML carregados: reabrir a Gestao nasce com numeros completos */
+let cacheHtmlGestao = {codigos:"", denuncias:"", pagamentos:""};
+/* preencher secao assincrona sem puxar a rolagem: se a secao esta acima
+   do que a pessoa esta vendo e muda de altura, compensa o scrollY pelo
+   mesmo delta, entao o conteudo na tela fica parado */
+function preencherSemPuxar(el, html){
+  if(!el) return;
+  const antes = el.getBoundingClientRect();
+  el.innerHTML = html;
+  const delta = el.getBoundingClientRect().height - antes.height;
+  if(delta && antes.top < 0) window.scrollTo(0, window.scrollY + delta);
+}
 function tempoGestao(v){
   if(!v) return 0;
   if(typeof v.toMillis === "function") return v.toMillis();
@@ -1741,13 +1754,13 @@ function filtrarContasGestao(lista, busca, ordem){
 function renderGestaoContasLista(){
   const el = document.getElementById("g-contas-lista"); if(!el) return;
   const lista = filtrarContasGestao(gestaoContasDados.slice(), gestaoContasBusca, gestaoContasOrdem);
-  el.innerHTML = lista.map(c => `<div class="item"><div style="flex:1;min-width:0;overflow-wrap:anywhere">
+  preencherSemPuxar(el, lista.map(c => `<div class="item"><div style="flex:1;min-width:0;overflow-wrap:anywhere">
       <h4>${esc(c.nome)}</h4>
       <p>${c.usuario ? "@"+esc(c.usuario)+" · " : ""}${esc(c.email || "sem e-mail")}<br>
       Criada em ${dataGestao(c.criadoEm)}<br>Última entrada: ${dataGestao(c.ultimoAcesso)}</p>
       <span class="tag">${c.plano==="premium" ? "Premium fixo" : "Conta"}</span></div>
       ${c.plano==="premium" ? `<button class="btn sec" style="padding:9px 14px;color:#fca5a5" onclick="tirarPremium('${c.uid}')">Tirar Premium</button>` : ""}
-    </div>`).join("") || '<p class="muted">Nenhuma conta encontrada.</p>';
+    </div>`).join("") || '<p class="muted">Nenhuma conta encontrada.</p>');
 }
 function telaGestaoContas(){
   mostrar(`
@@ -1776,12 +1789,13 @@ async function carregarGestao(){
     const linha = (titulo, texto, tag, acao) => `<div class="item"><div style="flex:1;min-width:0;overflow-wrap:anywhere"><h4>${titulo}</h4><p>${texto}</p><span class="tag">${tag}</span></div>${acao}</div>`;
     const botao = (fn, rotulo) => `<button class="btn sec" style="padding:9px 14px;color:#fca5a5" onclick="${fn}">${rotulo}</button>`;
     const cod = document.getElementById("g-codigos");
-    if(cod) cod.innerHTML = cs.docs.sort((a,b)=>(b.data().criadoEm?.seconds||0)-(a.data().criadoEm?.seconds||0)).map(d=>{
+    cacheHtmlGestao.codigos = cs.docs.sort((a,b)=>(b.data().criadoEm?.seconds||0)-(a.data().criadoEm?.seconds||0)).map(d=>{
       const c = d.data(), quem = contas[c.usadoPor];
       let st = "Disponível · " + c.dias + " dias";
       if(c.usadoEm){ const resta = Math.ceil((c.usadoEm.toMillis()+c.dias*86400000-Date.now())/86400000); st = resta>0 ? "Ativo · faltam "+resta+" dias" : "Vencido"; }
       return linha(esc(c.nome || "Código avulso"), d.id + (c.contato ? " · "+esc(c.contato) : "") + (quem ? "<br>Usado por "+esc(quem.email) : ""), st, botao("excluirCodigo('"+d.id+"')","Excluir"));
     }).join("") || '<p class="muted">Nenhum código ainda.</p>';
+    preencherSemPuxar(cod, cacheHtmlGestao.codigos);
     gestaoContasDados = us.docs.map(d=>{
       const c = d.data() || {}, pf = perfilPorUid[d.id] || {};
       const souEu = usuarioAtual && d.id===usuarioAtual.uid;
@@ -1816,16 +1830,16 @@ function telaGestao(){
     <button class="voltar" onclick="telaPerfil()">← Perfil</button>
     <h2 style="margin-top:0">Gestão do Arcus</h2>
     <h2>Códigos e Premium criados</h2>
-    <div class="lista" id="g-codigos"><div class="girando" style="margin:10px auto"></div></div>
+    <div class="lista" id="g-codigos">${cacheHtmlGestao.codigos || '<div class="girando" style="margin:10px auto"></div>'}</div>
     <h2>Denúncias recebidas</h2>
-    <div class="lista" id="g-denuncias"></div>
+    <div class="lista" id="g-denuncias">${cacheHtmlGestao.denuncias}</div>
     <button class="item" style="width:100%;text-align:left;margin-top:22px" onclick="telaGestaoContas()">
-      <div style="flex:1"><h4>Contas cadastradas: <span id="g-contas-total">…</span></h4><p>Nome, @, e-mail, criação e última entrada</p></div>
+      <div style="flex:1"><h4>Contas cadastradas: <span id="g-contas-total">${gestaoContasDados.length || "…"}</span></h4><p>Nome, @, e-mail, criação e última entrada</p></div>
       <span class="seta-gestao">›</span>
     </button>
     <h2>Pagamentos do mês</h2>
     <p class="muted" style="font-size:13.5px;line-height:1.55">O Arcus calcula sozinho: 60% das assinaturas são das autoras, divididos pelas páginas lidas de cada uma no mês (dia 1 ao último dia); 40% ficam com a plataforma. O pagamento é feito dia 5 do mês seguinte, com baixa e comprovante. Só você e a Nicoly veem este ranking.</p>
-    <div class="lista" id="g-pagamentos"><div class="girando" style="margin:10px auto"></div></div>
+    <div class="lista" id="g-pagamentos">${cacheHtmlGestao.pagamentos || '<div class="girando" style="margin:10px auto"></div>'}</div>
     <h2>Criar novo usuário Premium</h2>
     <div class="card">
       <div class="campo"><label>Nome da pessoa</label><input id="novo-usuario-nome" placeholder="Ex.: Maria Clara"></div>
@@ -2437,10 +2451,11 @@ async function carregarPagamentos(){
           +'<span class="tag">'+(x.pago?("Pago"+(x.pagoEm?" em "+new Date(x.pagoEm).toLocaleDateString("pt-BR"):"")):("Aguardando pagamento · dia "+diaPagamento(x.mes)))+' · '+moeda(Number(x.valor||0))+'</span>'
           +'<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">'+acoes+'</div></div></div>'; }).join("")
       : '<h3 style="margin:18px 0 6px">Pagamentos gerados e histórico</h3><p class="muted">Nenhum pagamento gerado ainda. Feche um mês acima para gerar.</p>';
-    el.innerHTML = rankingMesHtml(passado,"Mês anterior ("+nomeMes(anterior)+")")
+    cacheHtmlGestao.pagamentos = rankingMesHtml(passado,"Mês anterior ("+nomeMes(anterior)+")")
       + rankingMesHtml(atual,"Mês atual em andamento ("+nomeMes(mes)+")")
       + geradosHtml;
-  }catch(e){ el.innerHTML='<p class="muted">Não consegui carregar os pagamentos. Confira as regras do Firebase (coleções leituras e pagamentos).</p>'; }
+    preencherSemPuxar(el, cacheHtmlGestao.pagamentos);
+  }catch(e){ preencherSemPuxar(el,'<p class="muted">Não consegui carregar os pagamentos. Confira as regras do Firebase (coleções leituras e pagamentos).</p>'); }
 }
 async function fecharMesPagamentos(mes){
   mes = mes || mesAtual();
@@ -3167,7 +3182,7 @@ document.addEventListener("visibilitychange", async ()=>{
 const gestaoBase = telaGestao;
 telaGestao = () => {
   gestaoBase();
-  app.insertAdjacentHTML("beforeend", `<div class="lista" id="g-obras" style="margin-top:22px"><div class="girando" style="margin:10px auto"></div></div>
+  app.insertAdjacentHTML("beforeend", `<div class="lista" id="g-obras" style="margin-top:22px">${gestaoObrasCarregado ? htmlBotoesObrasGestao() : '<div class="girando" style="margin:10px auto"></div>'}</div>
     <h2>Importar catálogo</h2><p class="muted">Escolha o arquivo catalogo.json (só precisa uma vez).</p>
     <input type="file" accept=".json" onchange="this.files[0] && this.files[0].text().then(importarCatalogo)">`);
   listarObras();
@@ -3185,6 +3200,7 @@ window.atualizarBolinhaGestao = async function(){
 };
 /* ===== Gestao: obras em telas proprias (capas, busca, filtro) ===== */
 let gestaoObrasDados = {analise:[], bloqueado:[], publicado:[]};
+let gestaoObrasCarregado = false;
 let gestaoObrasTipo = "analise", gestaoObrasBusca = "", gestaoObrasOrdem = "recentes", gestaoObrasArea = "todas";
 const GESTAO_OBRAS_TITULOS = {analise:"Obras para aprovar", bloqueado:"Obras bloqueadas", publicado:"Obras no ar"};
 function filtrarObrasGestao(lista, busca, ordem, area){
@@ -3219,17 +3235,17 @@ function renderGestaoObrasLista(){
   const tipo = gestaoObrasTipo;
   const lista = filtrarObrasGestao((gestaoObrasDados[tipo]||[]).slice(), gestaoObrasBusca, gestaoObrasOrdem,
     tipo==="analise" ? gestaoObrasArea : "todas");
-  if(!lista.length){ el.innerHTML = '<p class="muted">Nenhuma obra encontrada.</p>'; return; }
+  if(!lista.length){ preencherSemPuxar(el, '<p class="muted">Nenhuma obra encontrada.</p>'); return; }
   if(tipo==="analise" && gestaoObrasArea==="todas"){
     const gratis = lista.filter(o=>o.area==="gratis"), premium = lista.filter(o=>o.area!=="gratis");
-    el.innerHTML =
+    preencherSemPuxar(el,
       `<h3 style="margin:6px 0 10px">Grátis (${gratis.length})</h3>` +
       (gratis.length ? `<div class="grade">${gratis.map(o=>cartaoObraGestao(o,tipo)).join("")}</div>` : '<p class="muted">Nenhuma obra grátis aqui.</p>') +
       `<h3 style="margin:22px 0 10px">Premium (${premium.length})</h3>` +
-      (premium.length ? `<div class="grade">${premium.map(o=>cartaoObraGestao(o,tipo)).join("")}</div>` : '<p class="muted">Nenhuma obra Premium aqui.</p>');
+      (premium.length ? `<div class="grade">${premium.map(o=>cartaoObraGestao(o,tipo)).join("")}</div>` : '<p class="muted">Nenhuma obra Premium aqui.</p>'));
     return;
   }
-  el.innerHTML = `<div class="grade">${lista.map(o=>cartaoObraGestao(o,tipo)).join("")}</div>`;
+  preencherSemPuxar(el, `<div class="grade">${lista.map(o=>cartaoObraGestao(o,tipo)).join("")}</div>`);
 }
 function telaGestaoObras(tipo){
   gestaoObrasTipo = GESTAO_OBRAS_TITULOS[tipo] ? tipo : "analise";
@@ -3246,13 +3262,26 @@ function telaGestaoObras(tipo){
         <option value="antigas" ${gestaoObrasOrdem==="antigas"?"selected":""}>Mais antigas primeiro</option>
       </select></div>
     ${gestaoObrasTipo==="analise" ? `<div class="segmento">
-      <button class="${gestaoObrasArea==="todas"?"sel":""}" onclick="gestaoObrasArea='todas';telaGestaoObras('analise')">Todas</button>
-      <button class="${gestaoObrasArea==="gratis"?"sel":""}" onclick="gestaoObrasArea='gratis';telaGestaoObras('analise')">Grátis</button>
-      <button class="${gestaoObrasArea==="paga"?"sel":""}" onclick="gestaoObrasArea='paga';telaGestaoObras('analise')">Premium</button>
+      <button class="${gestaoObrasArea==="todas"?"sel":""}" onclick="gestaoObrasArea='todas';this.parentElement.querySelectorAll('button').forEach(b=>b.classList.toggle('sel',b===this));renderGestaoObrasLista()">Todas</button>
+      <button class="${gestaoObrasArea==="gratis"?"sel":""}" onclick="gestaoObrasArea='gratis';this.parentElement.querySelectorAll('button').forEach(b=>b.classList.toggle('sel',b===this));renderGestaoObrasLista()">Grátis</button>
+      <button class="${gestaoObrasArea==="paga"?"sel":""}" onclick="gestaoObrasArea='paga';this.parentElement.querySelectorAll('button').forEach(b=>b.classList.toggle('sel',b===this));renderGestaoObrasLista()">Premium</button>
     </div>` : ""}
     <div id="g-obras-lista"><div class="girando" style="margin:10px auto"></div></div>`);
   renderGestaoObrasLista();
   listarObras();
+}
+function htmlBotoesObrasGestao(){
+  const gratis = gestaoObrasDados.analise.filter(o=>o.area==="gratis").length;
+  const premium = gestaoObrasDados.analise.length - gratis;
+  const botaoSecao = (tipo, detalhe, bolinha) => `
+    <button class="item" style="width:100%;text-align:left" onclick="telaGestaoObras('${tipo}')">
+      <div style="flex:1"><h4>${GESTAO_OBRAS_TITULOS[tipo]}: ${gestaoObrasDados[tipo].length}</h4><p>${detalhe}</p></div>
+      ${bolinha ? `<span class="badge" title="Obras aguardando aprovação">${bolinha}</span>` : ""}
+      <span class="seta-gestao">›</span>
+    </button>`;
+  return botaoSecao("analise", "Grátis " + gratis + " · Premium " + premium, gestaoObrasDados.analise.length) +
+    botaoSecao("bloqueado", "Tiradas do ar — dá para reler e subir de novo", 0) +
+    botaoSecao("publicado", "Publicadas no Arcus", 0);
 }
 async function listarObras(){
   try{
@@ -3265,24 +3294,12 @@ async function listarObras(){
       tempo:tempoGestao(x.atualizadoEm) || tempoGestao(x.criadoEm)
     };});
     gestaoObrasDados = {analise:simples(analise), publicado:simples(publicado), bloqueado:simples(bloqueado)};
+    gestaoObrasCarregado = true;
     pintarBolinhaGestao(analise.length);
     const total = document.getElementById("g-obras-total");
     if(total) total.textContent = (gestaoObrasDados[gestaoObrasTipo]||[]).length;
     renderGestaoObrasLista();
-    const el = document.getElementById("g-obras");
-    if(!el) return;
-    const gratis = gestaoObrasDados.analise.filter(o=>o.area==="gratis").length;
-    const premium = gestaoObrasDados.analise.length - gratis;
-    const botaoSecao = (tipo, detalhe, bolinha) => `
-      <button class="item" style="width:100%;text-align:left" onclick="telaGestaoObras('${tipo}')">
-        <div style="flex:1"><h4>${GESTAO_OBRAS_TITULOS[tipo]}: ${gestaoObrasDados[tipo].length}</h4><p>${detalhe}</p></div>
-        ${bolinha ? `<span class="badge" title="Obras aguardando aprovação">${bolinha}</span>` : ""}
-        <span class="seta-gestao">›</span>
-      </button>`;
-    el.innerHTML =
-      botaoSecao("analise", "Grátis " + gratis + " · Premium " + premium, analise.length) +
-      botaoSecao("bloqueado", "Tiradas do ar — dá para reler e subir de novo", 0) +
-      botaoSecao("publicado", "Publicadas no Arcus", 0);
+    preencherSemPuxar(document.getElementById("g-obras"), htmlBotoesObrasGestao());
   }catch(e){}
 }
 async function moderar(id,status){
@@ -3294,7 +3311,7 @@ async function revisar(id,total,tipo){
   const voltar = tipo && GESTAO_OBRAS_TITULOS[tipo]
     ? `<button class="voltar" onclick="telaGestaoObras('${tipo}')">← ${GESTAO_OBRAS_TITULOS[tipo]}</button>`
     : `<button class="voltar" onclick="telaGestao()">← Gestão</button>`;
-  mostrar(`${voltar}${html}`);
+  mostrar(`<div data-gestao-revisao="1">${voltar}${html}</div>`);
 }
 async function importarCatalogo(json){
   try{
@@ -4581,13 +4598,27 @@ telaPerfilAutora = async nick => {
       && (!telaAtual || telaAtual.tipo==="aba")) ? "" : "none";
     if(nav) nav.style.display = (!dentroDoApp || html.includes("leitor-tela")
       || html.includes("detalhe-topo") || html.includes("carregando-perfil")) ? "none" : "";
-    /* altura reservada durante a troca: conteudo nao colapsa, rolagem nao salta */
+    /* altura reservada so no re-render da MESMA tela: reservar ao trocar
+       de tela deixava altura fantasma que depois colapsava puxando a
+       rolagem. Marcador exato de titulo: o Perfil tem o BOTAO "Gestao do
+       Arcus", e o marcador solto confundia Perfil com a propria Gestao,
+       preservando a rolagem do Perfil (Gestao nascia no meio). */
     const y = window.scrollY, altura = app.offsetHeight;
-    const mesmaTela = ["Gestão do Arcus","Configurações","Estúdio da autora"].some(m=>
+    const mesmaTela = ['<h2 style="margin-top:0">Gestão do Arcus</h2>',
+      "<h2>Configurações</h2>","<h2>Estúdio da autora</h2>"].some(m=>
       html.includes(m) && app.innerHTML.includes(m));
-    if(altura) app.style.minHeight = altura + "px";
+    /* telas da Gestao: entrar numa diferente nasce no topo, sempre;
+       re-render da mesma preserva a posicao da pessoa */
+    const marcadoresGestao = ["data-gestao-revisao", "data-perfil-oficial-gestao",
+      '<h2 style="margin-top:0">Gestão do Arcus</h2>',
+      "Contas cadastradas:", "Obras para aprovar:", "Obras bloqueadas:",
+      "Obras no ar:", "<h2>Arquivos lançados</h2>"];
+    const gestaoNova = marcadoresGestao.find(m=>html.includes(m));
+    const gestaoAntiga = marcadoresGestao.find(m=>app.innerHTML.includes(m));
+    if(altura && mesmaTela) app.style.minHeight = altura + "px";
     mostrarV2(html);
-    if(y && (mesmaTela || !usuarioMexeu) && window.scrollY !== y) window.scrollTo(0, y);
+    if(gestaoNova && gestaoNova !== gestaoAntiga) window.scrollTo(0, 0);
+    else if(y && (mesmaTela || !usuarioMexeu) && window.scrollY !== y) window.scrollTo(0, y);
     setTimeout(()=>{ app.style.minHeight = ""; }, 800);
   };
 
@@ -5337,21 +5368,18 @@ telaPerfilAutora = async nick => {
     ["g-codigos","g-denuncias","g-contas","g-pagamentos","g-obras"].forEach(id=>{
       const el=document.getElementById(id);
       if(el && el.querySelector(".girando"))
-        el.innerHTML='<p class="muted">Não consegui carregar agora. Sai e entra de novo na Gestão.</p>';
+        preencherSemPuxar(el,'<p class="muted">Não consegui carregar agora. Sai e entra de novo na Gestão.</p>');
       else if(el && !el.innerHTML.trim())
-        el.innerHTML='<p class="muted">Nada aqui ainda.</p>';
+        preencherSemPuxar(el,'<p class="muted">Nada aqui ainda.</p>');
     });
   }
   const telaGestao12=telaGestao;
   telaGestao=()=>{
-    /* entrando na Gestao (vindo de outra tela) nasce no topo;
-       re-render ja estando nela preserva a posicao, sem puxar */
-    const entrandoGestao=!app.innerHTML.includes("Gestão do Arcus");
+    /* nascer no topo e preservar posicao no re-render e do mostrar();
+       aqui so limpa duplicados, sem scroll forcado puxando a pessoa */
     telaGestao12();
     limparGestao();
-    if(entrandoGestao){ window.scrollTo(0,0);
-      requestAnimationFrame(()=>{ window.scrollTo(0,0); limparGestao(); }); }
-    else requestAnimationFrame(()=>{ limparGestao(); });
+    requestAnimationFrame(()=>{ limparGestao(); });
     setTimeout(()=>{ limparGestao(); fimSpinnersGestao(); },6000);
   };
 
@@ -7018,6 +7046,7 @@ telaPerfilAutora = async nick => {
   };
   ["telaLivro","telaPerfilAutora","telaLeitor","telaObra","telaEditorCapitulo",
    "telaComentarios","telaBusca","telaAssinar","telaGestao","telaEditarPerfil",
+   "telaGestaoContas","telaGestaoObras","revisar",
    "telaNovaObra","telaNotificacoes","telaListaSeguindo","telaListaSeguidores",
    "telaPagamentosEstudio","verTudoObras","telaDenuncia","telaPersonagens",
    "telaFichaPersonagem","telaSecaoObra","telaPersonagensObra","verTudoEstudio",
@@ -7029,6 +7058,8 @@ telaPerfilAutora = async nick => {
       return antes(...args);
     };
   });
+  /* sub-telas da Gestao definidas depois desta camada registram aqui */
+  window.__arcusRegistrarNav13=registrarNav13;
   /* ================= 15: fileira de generos rola pro lado =================
      Causa: a fileira tinha pan-x, mas os chips sao botoes e a regra global
      de botoes forcava touch-action:pan-y neles; o gesto comeca no chip. */
@@ -11209,6 +11240,7 @@ window.__arcusLimitePuro=(function(){
     return pastasCatalogo;
   }
   window.gerenciarCatalogoArcus=async function(){
+    if(window.__arcusRegistrarNav13) __arcusRegistrarNav13("gerenciarCatalogoArcus",[]);
     carregandoCatalogo("Carregando arquivos lançados...");
     try{
       var pastas=await lerPastasCatalogo();
@@ -11229,6 +11261,7 @@ window.__arcusLimitePuro=(function(){
   };
   window.abrirPastaCatalogoArcus=function(i){
     var p=pastasCatalogo[i]; if(!p) return;
+    if(window.__arcusRegistrarNav13) __arcusRegistrarNav13("abrirPastaCatalogoArcus",[i]);
     var html='<button class="voltar" onclick="gerenciarCatalogoArcus()">← Arquivos lançados</button>'
       +'<h2>📁 '+escCat(p.nome)+'</h2>'
       +'<p class="muted">'+escCat(dataLote(p.em))+' · '+p.obras.length+' obra(s)</p>'
@@ -11264,7 +11297,8 @@ window.__arcusLimitePuro=(function(){
     try{
       var n=await apagarCatalogo1040(p.lote);
       if(typeof carregarObras==="function") await carregarObras();
-      await gerenciarCatalogoArcus(); /* lista ja sem a pasta, na hora */
+      /* volta de verdade: consome a pasta da pilha e a lista reabre sem ela */
+      try{ history.back(); }catch(e){ await gerenciarCatalogoArcus(); }
       if(typeof toast==="function") toast("Pasta apagada: "+n+" obra(s)");
     }catch(e){ if(typeof toast==="function") toast("Não consegui apagar a pasta"); }
     finally{ carregandoCatalogo(null); }
@@ -12752,38 +12786,7 @@ function arcusPodePersistirContagem(leituraCompleta){
     }catch(e){ return null; }
   }
   /* listas do oficial: padrao igual ao resto do app */
-  var origemListaOficial=null;
-  function snapshotTelaAtual(){
-    var topo=document.getElementById("topo");
-    var nav=document.getElementById("nav");
-    return {html:appEl?appEl.innerHTML:"",y:window.scrollY||0,
-      aba:(typeof aba!=="undefined"?aba:""),
-      topo:topo?topo.style.display:null,
-      nav:nav?nav.style.display:null};
-  }
-  window.voltarListaOficial=function(){
-    var origem=origemListaOficial; origemListaOficial=null;
-    navegar(); /* cancela abertura pendente e limpa o carregamento */
-    if(!origem||!origem.html){ telaPerfilArcusGestao(); return; }
-    try{ if(typeof aba!=="undefined"&&origem.aba) aba=origem.aba; }catch(e){}
-    window.__arcusPermitirFallback=true; /* snapshot nao e abertura velha */
-    mostrar(origem.html);
-    var topo=document.getElementById("topo");
-    if(topo&&origem.topo!=null) topo.style.display=origem.topo;
-    var nav=document.getElementById("nav");
-    if(nav&&origem.nav!=null) nav.style.display=origem.nav;
-    try{ if(typeof marcarAba==="function"&&origem.aba) marcarAba(origem.aba); }
-    catch(e){}
-    /* numeros da tela restaurada acompanham acoes feitas na lista */
-    var dados=dadosOficialDoCache();
-    appEl.querySelectorAll("[data-oficial-numero]").forEach(function(el){
-      var b=el.querySelector("b"); if(!b) return;
-      b.textContent=el.getAttribute("data-oficial-numero")==="seguidores"
-        ? dados.seguidores : dados.seguindo;
-    });
-    setTimeout(function(){ try{ window.scrollTo(0,origem.y||0); }catch(e){} },0);
-    decorarSelo();
-  };
+  /* voltar da lista e pela pilha de navegacao, sem snapshot */
   function desenharListaOficial(tipo,dados){
     var pessoas=tipo==="seguindo"?dados.seguindoPessoas:dados.seguidoresPessoas;
     var seguindoSet={};
@@ -12792,7 +12795,7 @@ function arcusPodePersistirContagem(leituraCompleta){
     var vazio=tipo==="seguindo"
       ? "O @"+oficialNick+" ainda não segue ninguém."
       : "Ninguém segue o @"+oficialNick+" ainda.";
-    mostrar('<button class="voltar-lista1105" onclick="voltarListaOficial()" '
+    mostrar('<button class="voltar" onclick="history.back()" '
       +'style="display:inline-flex;align-items:center;gap:6px;padding:9px 15px;'
       +'border-radius:999px;background:var(--card2);border:1px solid var(--line);'
       +'font-weight:800;font-size:13.5px;margin-bottom:16px;cursor:pointer;'
@@ -12838,7 +12841,7 @@ function arcusPodePersistirContagem(leituraCompleta){
   }
   window.abrirListaOficial=async function(tipo){
     if(!souAdmin()) return;
-    origemListaOficial=snapshotTelaAtual(); /* origem antes do loading */
+    if(window.__arcusRegistrarNav13) __arcusRegistrarNav13("abrirListaOficial",[tipo]);
     var genAbertura=geracaoNav;
     /* carregamento INSTANTANEO ao clicar; a busca vai em paralelo */
     if(typeof telaCarregandoArcus==="function") telaCarregandoArcus();
@@ -12950,6 +12953,7 @@ function arcusPodePersistirContagem(leituraCompleta){
   };
   window.telaPerfilArcusGestao=async function(){
     if(!souAdmin()) return;
+    if(window.__arcusRegistrarNav13) __arcusRegistrarNav13("telaPerfilArcusGestao",[]);
     navegar();
     if(typeof telaCarregandoArcus==="function") telaCarregandoArcus();
     await carregarOficial(true);
