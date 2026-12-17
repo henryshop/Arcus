@@ -9,7 +9,7 @@
 <meta name="theme-color" content="#17102b">
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.googleusercontent.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://www.gstatic.com; object-src 'none'; base-uri 'self'; form-action 'self'">
-<script>window.ARCUS_VERSAO = "2026-12-17 18:53";</script>
+<script>window.ARCUS_VERSAO = "2026-12-17 19:12";</script>
 <script>
 /* ===== lote1 XSS: validacao/escape de tudo que vem do Firestore/usuario ===== */
 function escTextoArcus(v){ return String(v==null?"":v).replace(/[&<>"']/g,function(c){
@@ -1234,11 +1234,13 @@ function trocarFotoPerfil(input){
   editarImagemArquivo(arq, {titulo:"Encaixar foto de perfil", largura:256, altura:256, redondo:true,
     aoSalvar: async url => {
       if(window.__arcusContaOficial===true){
-        if(await window.__arcusImagemOficial("foto",url)) toast("Foto atualizada ✓");
+        try{ if(await window.__arcusImagemOficial("foto",url)) toast("Foto atualizada ✓"); }
+        catch(e){ toast("Não consegui salvar — confere a internet e as regras"); }
         telaEditarPerfil(); return;
       }
       minhaFoto = url;
-      try{ if(usuarioAtual) localStorage.removeItem("arcus_sem_foto_"+usuarioAtual.uid); }catch(e){}
+      try{ if(usuarioAtual){ localStorage.removeItem("arcus_sem_foto_"+usuarioAtual.uid);
+        localStorage.removeItem("arcus_perfil_publicado_"+usuarioAtual.uid); } }catch(e){}
       try{ if(usuarioAtual){ const c=JSON.parse(localStorage.getItem("arcus_perfil_"+usuarioAtual.uid)||"{}"); c.foto=minhaFoto; if(typeof meuBanner!=="undefined"&&meuBanner) c.banner=meuBanner; localStorage.setItem("arcus_perfil_"+usuarioAtual.uid, JSON.stringify(c)); } }catch(e){}
       if(usuarioAtual && db) db.collection("usuarios").doc(usuarioAtual.uid).set({foto:minhaFoto},{merge:true})
         .then(()=>{ publicarPerfilPublico(); toast("Foto de perfil atualizada"); })
@@ -1249,13 +1251,15 @@ function trocarFotoPerfil(input){
 async function removerFotoPerfil(){
   if(!confirm("Remover sua foto de perfil?")) return;
   if(window.__arcusContaOficial===true){
-    if(await window.__arcusImagemOficial("foto","")) toast("Foto removida");
+    try{ if(await window.__arcusImagemOficial("foto","")) toast("Foto removida"); }
+    catch(e){ toast("Não consegui remover — confere a internet e as regras"); }
     telaEditarPerfil(); return;
   }
   minhaFoto="";
   try{
     if(usuarioAtual){
       localStorage.setItem("arcus_sem_foto_"+usuarioAtual.uid,"1");
+      localStorage.removeItem("arcus_perfil_publicado_"+usuarioAtual.uid);
       const c=JSON.parse(localStorage.getItem("arcus_perfil_"+usuarioAtual.uid)||"{}");
       c.foto=""; localStorage.setItem("arcus_perfil_"+usuarioAtual.uid, JSON.stringify(c));
       await db.collection("usuarios").doc(usuarioAtual.uid).set({foto:""},{merge:true});
@@ -1274,13 +1278,15 @@ async function removerFotoPerfil(){
 async function removerBannerPerfil(){
   if(!confirm("Remover seu banner?")) return;
   if(window.__arcusContaOficial===true){
-    if(await window.__arcusImagemOficial("banner","")) toast("Banner removido");
+    try{ if(await window.__arcusImagemOficial("banner","")) toast("Banner removido"); }
+    catch(e){ toast("Não consegui remover — confere a internet e as regras"); }
     telaEditarPerfil(); return;
   }
   meuBanner="";
   try{
     if(usuarioAtual){
       localStorage.setItem("arcus_sem_banner_"+usuarioAtual.uid,"1");
+      localStorage.removeItem("arcus_perfil_publicado_"+usuarioAtual.uid);
       const c=JSON.parse(localStorage.getItem("arcus_perfil_"+usuarioAtual.uid)||"{}");
       c.banner=""; localStorage.setItem("arcus_perfil_"+usuarioAtual.uid, JSON.stringify(c));
       await db.collection("usuarios").doc(usuarioAtual.uid).set({banner:""},{merge:true});
@@ -6115,7 +6121,9 @@ let meuBanner = "";
 const BANNER_PADRAO = "linear-gradient(120deg,#7c3aed,#db2777 55%,#2563eb)";
 function bannerHTML(banner, altura){
   const bannerSeguro=urlImgSegura(banner);
-  const fundo = bannerSeguro ? `background:url("${bannerSeguro}") center/cover` : `background:${BANNER_PADRAO}`;
+  /* aspas SIMPLES: url("...") dentro de style="..." fechava o
+     atributo e o banner nunca renderizava (area escura/vazia) */
+  const fundo = bannerSeguro ? `background:url('${bannerSeguro}') center/cover` : `background:${BANNER_PADRAO}`;
   return `<div style="height:${altura||150}px;border-radius:20px;${fundo};position:relative;overflow:hidden">
     ${bannerSeguro?"":`<div style="position:absolute;width:180px;height:70px;border-radius:50%;background:rgba(255,255,255,.28);filter:blur(6px);top:18px;left:-30px"></div>
     <div style="position:absolute;width:220px;height:80px;border-radius:50%;background:rgba(255,255,255,.2);filter:blur(8px);bottom:6px;right:-50px"></div>`}
@@ -6223,7 +6231,10 @@ function salvarEditorImagem(){
   const cv = document.createElement("canvas"); cv.width = e.largura; cv.height = e.altura;
   const k = e.largura / e.molduraW;
   cv.getContext("2d").drawImage(e.img, e.x*k, e.y*k, e.img.width*e.escala*k, e.img.height*e.escala*k);
-  const url = cv.toDataURL("image/jpeg", 0.82), aoSalvar = e.aoSalvar;
+  let url;
+  try{ url = cv.toDataURL("image/jpeg", 0.82); }
+  catch(err){ toast("Não consegui gerar essa imagem — tenta outra foto"); return; }
+  const aoSalvar = e.aoSalvar;
   fecharEditorImagem();
   if(aoSalvar) aoSalvar(url);
 }
@@ -6233,11 +6244,13 @@ function trocarBannerPerfil(input){
   editarImagemArquivo(arq, {titulo:"Encaixar banner", largura:800, altura:300,
     aoSalvar: async url => {
       if(window.__arcusContaOficial===true){
-        if(await window.__arcusImagemOficial("banner",url)) toast("Banner atualizado ✓");
+        try{ if(await window.__arcusImagemOficial("banner",url)) toast("Banner atualizado ✓"); }
+        catch(e){ toast("Não consegui salvar — confere a internet e as regras"); }
         telaEditarPerfil(); return;
       }
       meuBanner = url;
-      try{ if(usuarioAtual) localStorage.removeItem("arcus_sem_banner_"+usuarioAtual.uid); }catch(e){}
+      try{ if(usuarioAtual){ localStorage.removeItem("arcus_sem_banner_"+usuarioAtual.uid);
+        localStorage.removeItem("arcus_perfil_publicado_"+usuarioAtual.uid); } }catch(e){}
       try{ if(usuarioAtual){ const c=JSON.parse(localStorage.getItem("arcus_perfil_"+usuarioAtual.uid)||"{}"); c.banner=meuBanner; if(minhaFoto) c.foto=minhaFoto; localStorage.setItem("arcus_perfil_"+usuarioAtual.uid, JSON.stringify(c)); } }catch(e){}
       if(usuarioAtual && db) db.collection("usuarios").doc(usuarioAtual.uid).set({banner:meuBanner},{merge:true})
         .then(()=>{ publicarPerfilPublico(); toast("Banner atualizado"); })
@@ -19277,6 +19290,7 @@ function arcusPodePersistirContagem(leituraCompleta){
     await carregarOficial(true);
     oficialCache[campo]=url; await salvarOficial();
     if(campo==="foto") minhaFoto=url; else meuBanner=url;
+    return true;
   };
   window.salvarPerfilArcus=async function(){
     var nome=document.getElementById("arcus-nome").value.trim();
@@ -20002,6 +20016,9 @@ function arcusPodePersistirContagem(leituraCompleta){
           .forEach(function(img){
             if(img.closest("#leitor-tela")||img.closest("#pagina-editor")
               ||img.id==="corte-img"||img.id==="img-editor") return;
+            /* data: ja esta no aparelho, nao ha rede pra economizar;
+               lazy aqui so adiava a foto nova de aparecer */
+            if((img.getAttribute("src")||"").indexOf("data:")===0) return;
             img.loading="lazy"; img.decoding="async";
             img.setAttribute("referrerpolicy","no-referrer");
           });
