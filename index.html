@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#17102b">
-<script>window.ARCUS_VERSAO = "2026-12-17 09:40";</script>
+<script>window.ARCUS_VERSAO = "2026-12-17 09:45";</script>
 <script>
 /* ===== boot seguro: independe do app; nunca fica em carregando/preto ===== */
 (function(){
@@ -3222,6 +3222,13 @@ async function carregarNotificacoesSeguidor(){
         .replace(/[^a-z0-9._-]/gi,"");
       const foto = /^(data:image\/|https?:)[^'"<>\s]+$/.test(perfil.foto||"")
         ? perfil.foto : "";
+      if(n.tipo==="resposta-comentario"){
+        return `
+      <button class="item" style="width:100%;text-align:left" onclick="telaComentarios(${Number(n.livroId)||0})">
+        ${foto?`<img src="${foto}" style="width:48px;height:48px;border-radius:50%;object-fit:cover">`:avatarPadrao(48,perfil.nome||nick)}
+        <div style="flex:1;min-width:0"><h4>@${esc(nick)} respondeu seu comentário</h4><p>${n.titulo?esc(n.titulo)+" · ":""}${esc(n.texto||"")}<br>${tempoAtras(n.quando)}</p></div>
+      </button>`;
+      }
       return `
       <button class="item" style="width:100%;text-align:left" onclick="telaPerfilAutora('${nick}')">
         ${foto?`<img src="${foto}" style="width:48px;height:48px;border-radius:50%;object-fit:cover">`:avatarPadrao(48,perfil.nome||nick)}
@@ -9980,41 +9987,120 @@ telaPerfilAutora = async nick => {
     return function(){ el.remove(); };
   }
 
-  /* ---------- comentarios: editar/excluir o proprio ---------- */
+  /* ---------- comentarios: responder (so criadora), editar/excluir ----------
+     Resposta e comentario publico normal, visivel pra todo mundo,
+     encadeada embaixo do original. Identidade nunca vem do nome/foto
+     gravados na epoca: uid -> perfil publico ATUAL (foto, nome e @
+     acompanham a conta sozinhos se a pessoa trocar qualquer um). */
   const cacheComentarios={};
+  const autorUidPorObra={};
   let comentariosPrefetch=null;
+  async function resolverAutorUidObra(id){
+    const livro=(typeof LIVROS!=="undefined"?LIVROS:[]).find(x=>x.id===id);
+    if(livro&&livro.autorUid){ autorUidPorObra[id]=livro.autorUid; return livro.autorUid; }
+    if(autorUidPorObra[id]) return autorUidPorObra[id];
+    try{
+      const d=await db.collection("obras").doc(String(id)).get();
+      const uid=d.exists?((d.data()||{}).autorUid||""):"";
+      if(uid) autorUidPorObra[id]=uid;
+      return uid;
+    }catch(e){ return ""; }
+  }
+  function souCriadoraDaObra(livroId){
+    return !!(usuarioAtual&&autorUidPorObra[livroId]
+      &&autorUidPorObra[livroId]===usuarioAtual.uid);
+  }
+  async function perfisAtuaisComentarios(lista){
+    const porUid={}, porNick={};
+    try{
+      const snap=await lerPerfisSnap();
+      const candidatos={};
+      snap.forEach(d=>{
+        const pf=d.data()||{}; if(!pf.uid) return;
+        const nick=pf.usuario||d.id;
+        (candidatos[pf.uid]=candidatos[pf.uid]||[]).push(
+          {nick:nick,nome:pf.nome||"",foto:pf.foto||"",
+           atual:pf.atual!==false,quando:Number(pf.atualizadoEm)||0});
+      });
+      Object.keys(candidatos).forEach(uid=>{
+        const atual=candidatos[uid].slice().sort((a,b)=>
+          (b.atual-a.atual)||(b.quando-a.quando))[0];
+        porUid[uid]=atual;
+        candidatos[uid].forEach(x=>{ porNick[x.nick]=atual; });
+      });
+    }catch(e){}
+    lista.forEach(c=>{
+      /* comentario como @arcus oficial mantem a identidade oficial,
+         nunca vira o @ pessoal do admin que escreveu */
+      const atual=c.comoArcus
+        ? (porNick[c.nome]||null)
+        : ((c.uid&&porUid[c.uid])||porNick[c.nome]||null);
+      if(atual){
+        c.nomeAtual=atual.nick; c.nomeExibicao=atual.nome||"";
+        c.fotoAtual=atual.foto||"";
+      }else{
+        c.nomeAtual=c.nome||""; c.nomeExibicao=""; c.fotoAtual=c.foto||"";
+      }
+      if(!c.comoArcus&&usuarioAtual&&c.uid===usuarioAtual.uid){
+        c.nomeAtual=meuUsuario||c.nomeAtual;
+        c.fotoAtual=(typeof minhaFoto!=="undefined"&&minhaFoto)||c.fotoAtual;
+      }
+    });
+    return lista;
+  }
   async function buscarComentarios(id){
     const docs=(await lerComentariosSnap(id)).docs;
     const lista=docs.map(d=>Object.assign({id:d.id},d.data()))
       .sort((a,b)=>(b.quando||0)-(a.quando||0));
-    if(typeof fotoAtualDoPerfil==="function"){
-      await Promise.all(Array.from(new Set(lista.map(c=>c.nome))).map(n=>fotoAtualDoPerfil(n).catch(()=> "")));
-    }
+    await Promise.all([perfisAtuaisComentarios(lista),resolverAutorUidObra(id)]);
     lista.forEach(c=>cacheComentarios[c.id]=c);
     return lista;
   }
   function fotoComentario(c){
-    try{
-      if(typeof fotosPerfis!=="undefined"&&fotosPerfis[c.nome]) return fotosPerfis[c.nome];
-    }catch(e){}
-    return c.nome===meuUsuario?minhaFoto:(c.foto||"");
+    return c.fotoAtual||"";
   }
   function htmlComentario(c,livroId){
-    const proprio=usuarioAtual&&c.uid===usuarioAtual.uid||c.nome===meuUsuario;
+    const proprio=!!(usuarioAtual&&c.uid===usuarioAtual.uid);
     const podeExcluir=proprio||ehAdmin;
-    const menu=(proprio||podeExcluir)
+    const ehResposta=!!c.respostaA;
+    const podeResponder=!ehResposta&&souCriadoraDaObra(livroId);
+    const nick=c.nomeAtual||c.nome||"";
+    const botoes=[];
+    if(podeResponder) botoes.push('<button class="btn sec" style="width:100%;text-align:left;margin-bottom:6px" onclick="responderComentarioArcus('+Number(livroId)+',\''+c.id+'\')">Responder comentário</button>');
+    if(proprio) botoes.push('<button class="btn sec" style="width:100%;text-align:left;margin-bottom:6px" onclick="editarComentarioArcus('+Number(livroId)+',\''+c.id+'\')">Editar</button>');
+    if(podeExcluir) botoes.push('<button class="btn sec" style="width:100%;text-align:left;color:#fca5a5" onclick="excluirComentarioArcus('+Number(livroId)+',\''+c.id+'\')">Excluir</button>');
+    const menu=botoes.length
       ? '<div style="position:relative;margin-left:auto">'
         +'<button aria-label="Opções do comentário" style="background:none;border:0;color:inherit;font-size:20px;line-height:1;padding:4px 8px;cursor:pointer" onclick="menuComentarioArcus(this)">⋯</button>'
-        +'<div class="menu-comentario" style="display:none;position:absolute;right:0;top:calc(100% + 4px);z-index:60;min-width:170px;background:#241547;border:1px solid rgba(167,139,250,.5);border-radius:14px;padding:6px;box-shadow:0 16px 34px rgba(0,0,0,.45)">'
-        +(proprio?'<button class="btn sec" style="width:100%;text-align:left;margin-bottom:6px" onclick="editarComentarioArcus('+Number(livroId)+',\''+c.id+'\')">Editar</button>':"")
-        +(podeExcluir?'<button class="btn sec" style="width:100%;text-align:left;color:#fca5a5" onclick="excluirComentarioArcus('+Number(livroId)+',\''+c.id+'\')">Excluir</button>':"")
+        +'<div class="menu-comentario" style="display:none;position:absolute;right:0;top:calc(100% + 4px);z-index:60;min-width:190px;background:#241547;border:1px solid rgba(167,139,250,.5);border-radius:14px;padding:6px;box-shadow:0 16px 34px rgba(0,0,0,.45)">'
+        +botoes.join("")
         +'</div></div>'
       : "";
-    return '<div class="comentario" id="comentario-'+c.id+'">'
-      +'<span style="cursor:pointer" onclick="telaPerfilAutora(\''+esc(c.nome)+'\')">'
-      +avatarDe(fotoComentario(c),38,c.nome)+'</span>'
-      +'<div style="flex:1;min-width:0"><b style="cursor:pointer" onclick="telaPerfilAutora(\''+esc(c.nome)+'\')">@'+esc(c.nome)+'</b>'
+    const seloAutora=(autorUidPorObra[livroId]&&c.uid===autorUidPorObra[livroId])
+      ? ' <span style="font-size:11px;font-weight:800;color:#c4b5fd;border:1px solid rgba(167,139,250,.55);border-radius:999px;padding:2px 8px;vertical-align:2px">Autora</span>'
+      : "";
+    return '<div class="comentario" id="comentario-'+c.id+'"'
+      +(ehResposta?' style="margin-left:34px;border-left:2px solid rgba(167,139,250,.45);padding-left:12px"':"")+'>'
+      +'<span style="cursor:pointer" onclick="telaPerfilAutora(\''+esc(nick)+'\')">'
+      +avatarDe(fotoComentario(c),38,nick)+'</span>'
+      +'<div style="flex:1;min-width:0"><b style="cursor:pointer" onclick="telaPerfilAutora(\''+esc(nick)+'\')">@'+esc(nick)+'</b>'+seloAutora
+      +(c.nomeExibicao?' <span class="muted" style="font-size:12.5px">'+esc(c.nomeExibicao)+'</span>':"")
       +'<p class="texto-comentario">'+esc(c.texto)+'</p></div>'+menu+'</div>';
+  }
+  function htmlComentarios(lista,livroId){
+    const porId={};
+    lista.forEach(c=>{ porId[c.id]=c; });
+    const respostasPorPai={};
+    lista.filter(c=>c.respostaA&&porId[c.respostaA]).forEach(c=>{
+      (respostasPorPai[c.respostaA]=respostasPorPai[c.respostaA]||[]).push(c);
+    });
+    Object.values(respostasPorPai).forEach(rs=>
+      rs.sort((a,b)=>(a.quando||0)-(b.quando||0)));
+    return lista
+      .filter(c=>!c.respostaA||!porId[c.respostaA])
+      .map(c=>htmlComentario(c,livroId)
+        +(respostasPorPai[c.id]||[]).map(r=>htmlComentario(r,livroId)).join(""))
+      .join("");
   }
   async function recarregarComentarios(livroId){
     comentariosPrefetch=null;
@@ -10025,6 +10111,63 @@ telaPerfilAutora = async nick => {
     const menu=btn.parentNode.querySelector(".menu-comentario");
     document.querySelectorAll(".menu-comentario").forEach(m=>{ if(m!==menu) m.style.display="none"; });
     if(menu) menu.style.display=menu.style.display==="none"?"block":"none";
+  };
+  window.responderComentarioArcus=function(livroId,comId){
+    const caixa=document.getElementById("comentario-"+comId);
+    const original=cacheComentarios[comId];
+    if(!caixa||!original||original.respostaA||!souCriadoraDaObra(livroId)) return;
+    document.querySelectorAll(".menu-comentario").forEach(m=>m.style.display="none");
+    const antiga=document.getElementById("resposta-comentario-arcus");
+    if(antiga) antiga.remove();
+    const area=document.createElement("div");
+    area.id="resposta-comentario-arcus";
+    area.style.cssText="margin:4px 0 14px 34px;border-left:2px solid rgba(167,139,250,.45);padding-left:12px";
+    area.innerHTML='<label style="font-size:13px;font-weight:800">Responder @'
+      +esc(original.nomeAtual||original.nome||"")+'</label>'
+      +'<textarea maxlength="1000" rows="3" placeholder="Escreva sua resposta..." style="width:100%;border-radius:12px;padding:10px;font:inherit;margin-top:6px;box-sizing:border-box"></textarea>'
+      +'<div style="display:flex;gap:8px;margin-top:8px">'
+      +'<button class="btn" style="flex:1;background:#16a34a;color:#fff">Responder</button>'
+      +'<button class="btn sec" style="flex:1">Cancelar</button></div>';
+    caixa.after(area);
+    const campo=area.querySelector("textarea");
+    campo.focus();
+    area.querySelectorAll("button")[1].addEventListener("click",()=>area.remove());
+    area.querySelectorAll("button")[0].addEventListener("click",async()=>{
+      const texto=campo.value.trim();
+      if(!texto){ toast("A resposta não pode ficar vazia"); return; }
+      const fechar=balaoCarregando("Publicando resposta...");
+      try{
+        const ref=social(livroId).collection("comentarios").doc();
+        await ref.set({uid:usuarioAtual.uid,nome:meuUsuario,
+          foto:(typeof minhaFoto!=="undefined"&&minhaFoto)||"",
+          texto:texto,quando:Date.now(),respostaA:comId,
+          respostaParaUid:original.uid||""});
+        invalidarFonteUnica("comentarios:"+livroId);
+        if(original.uid&&original.uid!==usuarioAtual.uid){
+          const livro=(typeof LIVROS!=="undefined"?LIVROS:[])
+            .find(x=>x.id===livroId);
+          const item={eventoId:novoEventoIdArcus(),
+            tipo:"resposta-comentario",de:meuUsuario,uid:usuarioAtual.uid,
+            foto:(typeof minhaFoto!=="undefined"&&minhaFoto)||"",
+            livroId:String(livroId),titulo:livro?livro.titulo:"",
+            comentarioId:comId,respostaId:ref.id,texto:texto,
+            quando:Date.now()};
+          const destinos=new Set([original.uid]);
+          if(original.nome) destinos.add(original.nome);
+          if(original.nomeAtual) destinos.add(original.nomeAtual);
+          await Promise.allSettled([...destinos].map(destino=>
+            db.collection("notificacoes").doc(destino)
+              .collection("itens").doc(item.eventoId).set(item)));
+        }
+      }catch(e){
+        fechar();
+        toast("Não consegui responder: "+(e.code||e.message||"erro"));
+        return;
+      }
+      fechar();
+      await recarregarComentarios(livroId);
+      toast("Resposta publicada");
+    });
   };
   window.editarComentarioArcus=function(livroId,comId){
     const caixa=document.getElementById("comentario-"+comId);
@@ -10053,19 +10196,20 @@ telaPerfilAutora = async nick => {
       }catch(e){ fechar(); toast("Não consegui editar o comentário"); return; }
       fechar();
       await recarregarComentarios(livroId);
-      toast("Comentário editado");
+      toast(c.respostaA?"Resposta editada":"Comentário editado");
     });
   };
   window.excluirComentarioArcus=async function(livroId,comId){
     document.querySelectorAll(".menu-comentario").forEach(m=>m.style.display="none");
-    const fechar=balaoCarregando("Excluindo comentário...");
+    const c=cacheComentarios[comId];
+    const fechar=balaoCarregando(c&&c.respostaA?"Excluindo resposta...":"Excluindo comentário...");
     try{
       await social(livroId).collection("comentarios").doc(comId).delete();
       invalidarFonteUnica("comentarios:"+livroId);
-    }catch(e){ fechar(); toast("Não consegui excluir o comentário"); return; }
+    }catch(e){ fechar(); toast("Não consegui excluir"); return; }
     fechar();
     await recarregarComentarios(livroId);
-    toast("Comentário excluído");
+    toast(c&&c.respostaA?"Resposta excluída":"Comentário excluído");
   };
   carregarComentariosLivro=async function(id){
     const el=document.getElementById("comentarios-reais");
@@ -10078,7 +10222,7 @@ telaPerfilAutora = async nick => {
       }else lista=await buscarComentarios(id);
       const q=document.getElementById("qtd-comentarios");
       if(q) q.textContent=lista.length;
-      el.innerHTML=lista.map(c=>htmlComentario(c,id)).join("");
+      el.innerHTML=htmlComentarios(lista,id);
     }catch(e){}
   };
   telaComentarios=async function(id){
@@ -10089,7 +10233,7 @@ telaPerfilAutora = async nick => {
     mostrar('<button class="voltar" onclick="telaLivro('+Number(id)+')">← Voltar ao livro</button>'
       +'<h2 style="margin-top:0">Comentários</h2><p class="muted">'+esc(l?l.titulo:"")+'</p>'
       +'<div id="lista-comentarios-arcus">'
-      +(lista.map(c=>htmlComentario(c,id)).join("")||'<p class="muted">Seja a primeira a comentar.</p>')
+      +(htmlComentarios(lista,id)||'<p class="muted">Seja a primeira a comentar.</p>')
       +'</div>'
       +'<div class="campo" style="margin-top:18px"><label>Seu comentário</label>'
       +'<textarea id="novo-comentario" rows="3" maxlength="1000"></textarea></div>'
@@ -10153,7 +10297,7 @@ telaPerfilAutora = async nick => {
         const q=document.getElementById("qtd-comentarios");
         if(q) q.textContent=lista.length;
         const el=document.getElementById("comentarios-reais");
-        if(el) el.innerHTML=lista.map(c=>htmlComentario(c,id)).join("");
+        if(el) el.innerHTML=htmlComentarios(lista,id);
       }else if(document.getElementById("comentarios-reais")){
         await carregarComentariosLivro(id);
       }
@@ -10165,6 +10309,8 @@ telaPerfilAutora = async nick => {
   /* exposicao p/ testes */
   window.__arcusEditorTeste={normalizarTexto:normalizarTexto,semDobro:semDobro,
     parseImgs:parseImgs,marcaImg:marcaImg,htmlComentario:htmlComentario,
+    htmlComentarios:htmlComentarios,perfisAtuaisComentarios:perfisAtuaisComentarios,
+    souCriadoraDaObra:souCriadoraDaObra,autorUidPorObra:autorUidPorObra,
     cruzamentosEditor:cruzamentosEditor,paragrafosExplicitos:paragrafosExplicitos,
     aplicarDiffTexto:aplicarDiffTexto,alternarFormatoTrecho:alternarFormatoTrecho,
     converterFmtAntigo:converterFmtAntigo,limparMarcadoresFmt:limparMarcadoresFmt,
