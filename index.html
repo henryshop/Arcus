@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#17102b">
-<script>window.ARCUS_VERSAO = "2026-12-17 02:15";</script>
+<script>window.ARCUS_VERSAO = "2026-12-17 02:35";</script>
 <script>
 /* ===== boot seguro: independe do app; nunca fica em carregando/preto ===== */
 (function(){
@@ -7599,6 +7599,10 @@ telaPerfilAutora = async nick => {
   /* selecao/cursor do modelo (offsets na pagina) + modo imagem */
   let selIniEditor=0, selFimEditor=0, valorOcultoEditor="";
   let modoEditarImagem=false, sincronizandoOculto=false;
+  /* alca do cursor: aparece ao posicionar o cursor pelo toque e
+     some ao digitar ou selecionar (como a alca nativa) */
+  let mostrarAlcaEditor=false, ultimaPosCaretEditor=null;
+  let posicoesAlcasEditor={};
   let timerRefluxo=null, refluxoPendente=false, cursorRefluxo=null;
   function campoEditor(){ return document.getElementById("pagina-editor"); }
   function campoOcultoEditor(){ return document.getElementById("editor-oculto"); }
@@ -7683,10 +7687,40 @@ telaPerfilAutora = async nick => {
           palavras:seg.palavras,texto:seg.palavras.join(" "),ini:ini,fim:fim});
       });
     });
+    /* palavra gigante vira SUBSEGMENTOS por linha visual, cada um
+       com ini/fim/y proprios: antes era um bloco so com altura de
+       varias linhas e o caret ficava preso no topo/direita do
+       bloco, e tocar na 2a/3a linha caia sempre no comeco. */
+    const expandidos=[];
+    segmentos.forEach(seg=>{
+      if(!seg.quebra||(seg.altura||geo.linha)<=geo.linha+0.5){ expandidos.push(seg); return; }
+      const mapa=mapaSegmentoEditor(seg);
+      const largura=seg.dir-seg.esq;
+      let atual=[], y=seg.y;
+      const fechar=()=>{
+        if(!atual.length) return;
+        const ini=atual[0].modelo;
+        const fim=atual[atual.length-1].modelo+1;
+        expandidos.push({y:y,esq:seg.esq,dir:seg.dir,altura:geo.linha,
+          quebra:false,palavras:[limpoAtual.slice(ini,fim)],
+          texto:limpoAtual.slice(ini,fim),ini:ini,fim:fim});
+        atual=[]; y+=geo.linha;
+      };
+      mapa.forEach(m=>{
+        const candidato=atual.concat([m]).map(x=>x.caractere).join("");
+        if(atual.length&&medirTextoEditor(candidato,k,false,false)>largura) fechar();
+        atual.push(m);
+      });
+      fechar();
+      /* fim do ultimo subsegmento alcanca o fim do bloco (marcadores) */
+      if(expandidos.length) expandidos[expandidos.length-1].fim=seg.fim;
+    });
     /* excesso alem do fundo nao desenha escondido: e proxima pagina
-       (o refluxo repagina; aqui so nao renderiza fora da folha) */
-    const dentro=segmentos.filter(seg=>seg.y+(seg.altura||geo.linha)<=geo.fundo+0.5);
-    return {geo:geo,segmentos:dentro};
+       (o refluxo repagina; aqui so nao renderiza fora da folha).
+       "todos" guarda tambem o excesso: durante a composicao com a
+       pagina cheia o desenho desloca pra seguir o cursor. */
+    const dentro=expandidos.filter(seg=>seg.y+(seg.altura||geo.linha)<=geo.fundo+0.5);
+    return {geo:geo,segmentos:dentro,todos:expandidos};
   }
   /* nenhum segmento pode cruzar o retangulo de uma imagem */
   function cruzamentosEditor(){
@@ -7727,10 +7761,41 @@ telaPerfilAutora = async nick => {
     const t=semMarcadoresFmt(texto);
     try{
       if(!ctxMedidaEditor) ctxMedidaEditor=document.createElement("canvas").getContext("2d");
-      ctxMedidaEditor.font=(italico?"italic ":"")+(negrito?"bold ":"")
+      /* 800 = mesmo peso do desenho (font-weight:800); "bold" e 700
+         e media mais estreito que a folha */
+      ctxMedidaEditor.font=(italico?"italic ":"")+(negrito?"800 ":"")
         +(15*k)+"px Georgia,'Times New Roman',serif";
       return ctxMedidaEditor.measureText(t).width;
     }catch(e){ return t.length*15*k*0.48; }
+  }
+  /* estado de formatacao do modelo ate a posicao (marcadores) */
+  function estadoFmtEditor(pos){
+    const antes=limpoAtual.slice(0,Math.max(0,pos));
+    return {
+      negrito:antes.lastIndexOf(FMT_MARCAS.negrito[0])>antes.lastIndexOf(FMT_MARCAS.negrito[1]),
+      italico:antes.lastIndexOf(FMT_MARCAS.italico[0])>antes.lastIndexOf(FMT_MARCAS.italico[1])};
+  }
+  /* largura de um trecho do modelo medido por trechos formatados:
+     cada trecho com seu negrito/italico, nao a palavra inteira */
+  function medirTrechoEditor(texto,k,estadoIni){
+    let estado={negrito:!!(estadoIni&&estadoIni.negrito),
+      italico:!!(estadoIni&&estadoIni.italico)};
+    let largura=0, trecho="";
+    const despejar=()=>{
+      if(!trecho) return;
+      largura+=medirTextoEditor(trecho,k,estado.negrito,estado.italico);
+      trecho="";
+    };
+    String(texto||"").split("").forEach(c=>{
+      if(c===FMT_MARCAS.negrito[0]){ despejar(); estado.negrito=true; }
+      else if(c===FMT_MARCAS.negrito[1]){ despejar(); estado.negrito=false; }
+      else if(c===FMT_MARCAS.italico[0]){ despejar(); estado.italico=true; }
+      else if(c===FMT_MARCAS.italico[1]){ despejar(); estado.italico=false; }
+      else if(FMT_TODAS.indexOf(c)>=0){ /* sublinhado nao muda largura */ }
+      else trecho+=c;
+    });
+    despejar();
+    return largura;
   }
   /* mapa visivel->modelo de um segmento: pula marcadores de
      formatacao e colapsa o espaco entre palavras num so */
@@ -7749,35 +7814,109 @@ telaPerfilAutora = async nick => {
     return mapa;
   }
   function xNoSegmentoEditor(seg,offset,k){
-    const mapa=mapaSegmentoEditor(seg);
-    let prefixo="";
-    mapa.forEach(m=>{ if(m.modelo<offset) prefixo+=m.caractere; });
-    const antes=limpoAtual.slice(0,Math.max(0,offset));
-    const negrito=antes.lastIndexOf(FMT_MARCAS.negrito[0])>antes.lastIndexOf(FMT_MARCAS.negrito[1]);
-    const italico=antes.lastIndexOf(FMT_MARCAS.italico[0])>antes.lastIndexOf(FMT_MARCAS.italico[1]);
-    return Math.min(seg.dir,seg.esq+medirTextoEditor(prefixo,k,negrito,italico));
+    const ate=Math.max(seg.ini,Math.min(offset,seg.fim));
+    const largura=medirTrechoEditor(limpoAtual.slice(seg.ini,ate),k,
+      estadoFmtEditor(seg.ini));
+    return Math.min(seg.dir,seg.esq+largura);
   }
   function offsetPorPontoEditor(x,y,k){
     const lay=layoutEditor(k), geo=lay.geo, segs=lay.segmentos;
     if(!segs.length) return 0;
-    let alvo=null, melhor=Infinity;
-    segs.forEach(seg=>{
-      const centro=seg.y+(seg.altura||geo.linha)/2;
-      const d=Math.abs(y-centro);
-      if(d<melhor){ melhor=d; alvo=seg; }
-    });
-    if(y<segs[0].y-geo.linha/2) return segs[0].ini;
+    if(y<segs[0].y-geo.linha/2) return 0; /* acima do texto: comeco da pagina */
     if(y>segs[segs.length-1].y+(segs[segs.length-1].altura||geo.linha)+geo.linha/2)
       return limpoAtual.length;
+    /* segmento pelo RETANGULO (x+y): antes era so a distancia do
+       centro Y, entao na mesma linha o empate ficava sempre com o
+       segmento da esquerda e as linhas do lado direito da imagem
+       eram inalcancaveis pelo toque. Linha (dy) manda; x desempata. */
+    let alvo=null, melhorDy=Infinity, melhorDx=Infinity;
+    segs.forEach(seg=>{
+      const altura=seg.altura||geo.linha;
+      const dy=y<seg.y?seg.y-y:(y>seg.y+altura?y-(seg.y+altura):0);
+      const dx=x<seg.esq?seg.esq-x:(x>seg.dir?x-seg.dir:0);
+      if(dy<melhorDy-0.5||(Math.abs(dy-melhorDy)<=0.5&&dx<melhorDx)){
+        melhorDy=dy; melhorDx=dx; alvo=seg;
+      }
+    });
     const mapa=mapaSegmentoEditor(alvo);
-    let melhorPos=alvo.ini, melhorDist=Infinity, prefixo="";
+    const estadoIni=estadoFmtEditor(alvo.ini);
+    let melhorPos=alvo.ini, melhorDist=Infinity;
     for(let i=0;i<=mapa.length;i++){
-      const px=alvo.esq+medirTextoEditor(prefixo,k,false,false);
+      const ate=i<mapa.length?mapa[i].modelo:alvo.fim;
+      const px=alvo.esq+medirTrechoEditor(limpoAtual.slice(alvo.ini,ate),k,estadoIni);
       const d=Math.abs(x-px);
-      if(d<melhorDist){ melhorDist=d; melhorPos=i<mapa.length?mapa[i].modelo:alvo.fim; }
-      if(i<mapa.length) prefixo+=mapa[i].caractere;
+      if(d<melhorDist){ melhorDist=d; melhorPos=ate; }
     }
     return Math.max(0,Math.min(melhorPos,limpoAtual.length));
+  }
+  /* palavra no offset (toque duplo / segurar): letras/numeros com
+     acento; marcador de formatacao dentro da palavra acompanha */
+  function selecionarPalavraEditor(offset){
+    const ehPalavra=c=>!!c&&/[\p{L}\p{N}_]/u.test(c);
+    const ehMarca=c=>FMT_TODAS.indexOf(c)>=0;
+    let ini=Math.max(0,Math.min(offset,limpoAtual.length));
+    let fim=ini;
+    if(!ehPalavra(limpoAtual[fim])&&ehPalavra(limpoAtual[fim-1])) ini=fim-1;
+    if(!ehPalavra(limpoAtual[ini])&&!ehPalavra(limpoAtual[ini-1])) return null;
+    while(ini>0&&(ehPalavra(limpoAtual[ini-1])
+      ||(ehMarca(limpoAtual[ini-1])&&ehPalavra(limpoAtual[ini-2])))) ini--;
+    fim=Math.max(fim,ini+1);
+    while(fim<limpoAtual.length&&(ehPalavra(limpoAtual[fim])
+      ||(ehMarca(limpoAtual[fim])&&ehPalavra(limpoAtual[fim+1])))) fim++;
+    return {ini:ini,fim:fim};
+  }
+  /* posicao desenhada (x,y) de um offset nos segmentos da folha */
+  function posicaoOffsetEditor(offset,segmentos,geo,k){
+    const seg=segmentos.find(sg=>offset<sg.fim&&offset>=sg.ini)
+      ||segmentos.find(sg=>offset<=sg.fim)
+      ||segmentos[segmentos.length-1];
+    if(!seg) return {x:geo.esq,y:geo.topo+geo.titulo};
+    return {x:xNoSegmentoEditor(seg,offset,k),y:seg.y};
+  }
+  /* alcas desenhadas embaixo das pontas: cursor sozinho tem uma;
+     selecao tem DUAS (inicio/fim), arrastaveis pra expandir pelo
+     paragrafo ate a pagina inteira. A folha e desenho, entao as
+     alcas nativas do teclado nao existem aqui. Somem ao digitar;
+     apagar (backspace) e B/I/U agem sobre a selecao sincronizada
+     no textarea oculto. */
+  function ligarAlcaEditor(el){
+    if(el.dataset.ligadaAlca) return; el.dataset.ligadaAlca="1";
+    let gesto=null, raf=0;
+    el.addEventListener("mousedown",e=>{ e.preventDefault(); e.stopPropagation(); });
+    el.addEventListener("pointerdown",e=>{
+      if(modoEditarImagem) return;
+      e.preventDefault(); e.stopPropagation();
+      try{ el.setPointerCapture(e.pointerId); }catch(err){}
+      el.dataset.arrastando="1";
+      const folha=campoEditor(); if(!folha) return;
+      const r=folha.getBoundingClientRect();
+      const ponta=el.dataset.ponta||"caret";
+      const pos=posicoesAlcasEditor[ponta]||ultimaPosCaretEditor||{x:0,y:0,k:1};
+      /* guarda a distancia dedo->ponta: arrastar nao pula */
+      gesto={id:e.pointerId,ponta:ponta,dy:e.clientY-(r.top+pos.y)};
+    });
+    el.addEventListener("pointermove",e=>{
+      if(!gesto||e.pointerId!==gesto.id) return;
+      e.preventDefault(); e.stopPropagation();
+      const folha=campoEditor(); if(!folha) return;
+      const r=folha.getBoundingClientRect();
+      const k=(r.width||360)/360;
+      const pos=offsetPorPontoEditor((e.clientX-r.left)/k,
+        (e.clientY-gesto.dy-r.top)/k,1);
+      if(gesto.ponta==="ini") selIniEditor=Math.min(pos,selFimEditor);
+      else if(gesto.ponta==="fim") selFimEditor=Math.max(pos,selIniEditor);
+      else selIniEditor=selFimEditor=pos;
+      mostrarAlcaEditor=true;
+      cancelAnimationFrame(raf);
+      raf=requestAnimationFrame(()=>{ sincronizarOculto(true); desenharFolhaEditor(); });
+    });
+    const soltar=e=>{
+      if(!gesto||e.pointerId!==gesto.id) return;
+      gesto=null; cancelAnimationFrame(raf); delete el.dataset.arrastando;
+      sincronizarOculto(true); desenharFolhaEditor();
+    };
+    el.addEventListener("pointerup",soltar);
+    el.addEventListener("pointercancel",soltar);
   }
   function desenharFolhaEditor(opcoes){
     opcoes=opcoes||{};
@@ -7793,6 +7932,23 @@ telaPerfilAutora = async nick => {
     const k=Math.min(1.25,Math.max(0.5,largura/360));
     const lay=layoutEditor(k), geo=lay.geo;
     segmentosRender=lay.segmentos;
+    /* composicao com a pagina cheia: o cursor passa do fundo antes
+       do refluxo (que so roda no fim da composicao). Em vez de o
+       caret cair no ultimo segmento visivel e ficar pra tras do
+       ponto de escrita, o desenho inteiro desloca pra cima e
+       segue o cursor; ao fechar a palavra o refluxo repagina. */
+    let segmentosDesenho=lay.segmentos, deslocY=0;
+    if(selIniEditor===selFimEditor&&lay.todos&&lay.todos.length){
+      const segCursorTodos=lay.todos.find(seg=>selIniEditor<seg.fim&&selIniEditor>=seg.ini)
+        ||lay.todos[lay.todos.length-1];
+      if(segCursorTodos&&segCursorTodos.y+geo.linha>geo.fundo+0.5
+         &&selIniEditor>=segCursorTodos.ini){
+        deslocY=geo.fundo-(segCursorTodos.y+geo.linha);
+        segmentosDesenho=lay.todos
+          .filter(seg=>seg.y+deslocY+geo.linha<=geo.fundo+0.5&&seg.y+deslocY>=-geo.linha)
+          .map(seg=>Object.assign({},seg,{y:seg.y+deslocY}));
+      }
+    }
     const desejados=[];
     if(paginaEditorAtual===0&&(tituloCapituloAtual&&tituloCapituloAtual.texto||nomeCapituloAtual)){
       const t=tituloCapituloAtual&&tituloCapituloAtual.texto;
@@ -7800,11 +7956,11 @@ telaPerfilAutora = async nick => {
         html:'<div style="'+(t?estiloTituloCapitulo(tituloCapituloAtual)
           :"font-family:Georgia,serif;font-size:"+(20*k)+"px;font-weight:800;color:#33261a;text-align:center")
           +'">'+esc(t?t:(nomeCapituloAtual+" · Capítulo "+capituloEditorAtual))+"</div>",
-        estilo:"position:absolute;left:0;top:0;width:100%;height:"+(tituloAlturaEditor()*k+30*k)
+        estilo:"position:absolute;left:0;top:"+deslocY.toFixed(1)+"px;width:100%;height:"+(tituloAlturaEditor()*k+30*k)
           +"px;display:flex;align-items:center;justify-content:center;padding:"
           +(24*k)+"px "+(28*k)+"px "+(6*k)+"px;box-sizing:border-box;pointer-events:none;z-index:1"});
     }
-    lay.segmentos.forEach((seg,i)=>{
+    segmentosDesenho.forEach((seg,i)=>{
       desejados.push({chave:"seg"+i,tag:"span",seg:seg,
         html:htmlFormatadoEditor(seg.texto),
         estilo:"position:absolute;left:"+seg.esq.toFixed(1)+"px;top:"+seg.y.toFixed(1)
@@ -7813,7 +7969,7 @@ telaPerfilAutora = async nick => {
           +"text-align:left;font-family:Georgia,'Times New Roman',serif;font-size:"
           +geo.fonte.toFixed(2)+"px;line-height:"+geo.linha.toFixed(1)+"px;color:#33261a;z-index:1;pointer-events:none"});
     });
-    if(!lay.segmentos.length){
+    if(!segmentosDesenho.length){
       desejados.push({chave:"dica",tag:"div",editavel:false,texto:"Toque para escrever…",
         estilo:"position:absolute;left:"+geo.esq+"px;top:"+(geo.topo+geo.titulo)
           +"px;font-family:Georgia,serif;font-style:italic;font-size:"+geo.fonte
@@ -7821,7 +7977,7 @@ telaPerfilAutora = async nick => {
     }
     /* selecao desenhada (atras do texto) + caret desenhado */
     if(!modoEditarImagem&&selFimEditor>selIniEditor){
-      lay.segmentos.forEach((seg,i)=>{
+      segmentosDesenho.forEach((seg,i)=>{
         const ini=Math.max(seg.ini,selIniEditor), fim=Math.min(seg.fim,selFimEditor);
         if(fim<=ini) return;
         const x1=xNoSegmentoEditor(seg,ini,k), x2=xNoSegmentoEditor(seg,fim,k);
@@ -7832,17 +7988,39 @@ telaPerfilAutora = async nick => {
       });
     }
     const taEditor=campoOcultoEditor();
+    const alcasVisiveis=mostrarAlcaEditor&&!compondoEditor&&!modoEditarImagem
+      &&taEditor&&document.activeElement===taEditor;
+    const desenharAlca=(ponta,pos)=>{
+      const tam=Math.max(22,26*k);
+      const topoAlca=Math.min(pos.y+geo.linha-2*k,geo.paginaH-tam-2);
+      posicoesAlcasEditor[ponta]={x:pos.x,y:pos.y,k:k};
+      desejados.push({chave:"alca-"+ponta,tag:"div",editavel:false,alca:true,ponta:ponta,
+        html:'<span style="position:absolute;left:50%;top:50%;width:'
+          +(7*k)+'px;height:'+(7*k)+'px;margin:'+(-3.5*k)+'px 0 0 '+(-3.5*k)
+          +'px;border-radius:50%;background:#fff;pointer-events:none"></span>',
+        estilo:"position:absolute;left:"+(pos.x-tam/2+1).toFixed(1)+"px;top:"
+          +topoAlca.toFixed(1)+"px;width:"+tam.toFixed(1)+"px;height:"
+          +tam.toFixed(1)+"px;background:#7c3aed;border:2px solid #fff;"
+          +"border-radius:0 50% 50% 50%;transform:rotate(45deg);"
+          +"box-shadow:0 4px 12px rgba(0,0,0,.35);z-index:4;"
+          +"pointer-events:auto;touch-action:none;cursor:grab"});
+    };
     if(!modoEditarImagem&&selIniEditor===selFimEditor&&taEditor
        &&document.activeElement===taEditor){
-      let cx=geo.esq, cy=geo.topo+geo.titulo;
-      const segCursor=lay.segmentos.find(seg=>selIniEditor<=seg.fim)
-        ||lay.segmentos[lay.segmentos.length-1];
-      if(segCursor){ cx=xNoSegmentoEditor(segCursor,selIniEditor,k); cy=segCursor.y; }
+      const posCaret=segmentosDesenho.length
+        ? posicaoOffsetEditor(selIniEditor,segmentosDesenho,geo,k)
+        : {x:geo.esq,y:geo.topo+geo.titulo+deslocY};
+      ultimaPosCaretEditor={x:posCaret.x,y:posCaret.y,k:k};
       desejados.push({chave:"caret",tag:"div",editavel:false,texto:"",
-        estilo:"position:absolute;left:"+cx.toFixed(1)+"px;top:"+(cy+3*k).toFixed(1)
+        estilo:"position:absolute;left:"+posCaret.x.toFixed(1)+"px;top:"+(posCaret.y+3*k).toFixed(1)
           +"px;width:2px;height:"+(geo.linha-6*k).toFixed(1)
           +"px;background:#7c3aed;border-radius:1px;z-index:3;pointer-events:none;"
           +"animation:arcus-piscar 1.06s step-end infinite"});
+      if(alcasVisiveis) desenharAlca("caret",posCaret);
+    }else if(alcasVisiveis&&selFimEditor>selIniEditor){
+      /* selecao: alca em cada ponta, arrastar expande/encolhe */
+      desenharAlca("ini",posicaoOffsetEditor(selIniEditor,segmentosDesenho,geo,k));
+      desenharAlca("fim",posicaoOffsetEditor(selFimEditor,segmentosDesenho,geo,k));
     }
     const desejadosImgs=[];
     imagensAtual.forEach((img,i)=>{
@@ -7879,12 +8057,15 @@ telaPerfilAutora = async nick => {
           if(el.dataset.assinatura!==assinatura){
             el.style.cssText=d.estilo;
             if(d.html!=null){ el.innerHTML=d.html;
-              if(d.img){ el.dataset.idx=d.idx; el.dataset.imgId=d.img.id; ligarArrasto(el); } }
+              if(d.img){ el.dataset.idx=d.idx; el.dataset.imgId=d.img.id; ligarArrasto(el); }
+              if(d.alca){ el.dataset.ponta=d.ponta||"caret"; ligarAlcaEditor(el); } }
             else if(el.textContent!==d.texto) el.textContent=d.texto;
             if(d.seg){ el.dataset.ini=d.seg.ini; el.dataset.fim=d.seg.fim; }
             el.dataset.assinatura=assinatura;
           }
-          if(container.children[indice]!==el)
+          /* no capturado (alca em arrasto) nunca e movido: mover
+             cancela a captura e o gesto morre */
+          if(!(d.alca&&el.dataset.arrastando)&&container.children[indice]!==el)
             container.insertBefore(el,container.children[indice]||null);
         }
       });
@@ -7939,6 +8120,7 @@ telaPerfilAutora = async nick => {
   }
   /* edicao programatica no modelo (Enter, colar, formatar) */
   function aplicarEdicaoModelo(ini,fim,inserido,selApos){
+    mostrarAlcaEditor=false;
     const bruto=limpoAtual.slice(0,ini)+inserido+limpoAtual.slice(fim);
     const limpo=limparMarcadoresFmt(bruto,ini+inserido.length);
     const norm=normalizarEditorComCursor(limpo.texto,limpo.cursor);
@@ -8265,6 +8447,7 @@ telaPerfilAutora = async nick => {
     }
     if(!imagensAtual.length) return; /* sem imagem o botao nao funciona */
     modoEditarImagem=true; imagemSelId=null; imagemSel=-1;
+    mostrarAlcaEditor=false;
     const ta=campoOcultoEditor(); if(ta) ta.blur();
     desenharFolhaEditor();
     toast("Toque numa imagem pra editar");
@@ -8350,7 +8533,7 @@ telaPerfilAutora = async nick => {
        touch-action:pan-y/pointercancel e o toque continua
        posicionando o cursor no pointerup. */
     folha.addEventListener("mousedown",e=>e.preventDefault());
-    let gestoFolha=null, rafToque=0;
+    let gestoFolha=null, rafToque=0, ultimoToqueFolha=null;
     const offsetDoToque=e=>{
       const r=folha.getBoundingClientRect();
       const k=(r.width||360)/360;
@@ -8359,12 +8542,28 @@ telaPerfilAutora = async nick => {
     folha.addEventListener("pointerdown",e=>{
       if(modoEditarImagem) return; /* texto travado editando imagem */
       gestoFolha={id:e.pointerId,x:e.clientX,y:e.clientY,
-        ancora:offsetDoToque(e),selecionando:false,
+        ancora:offsetDoToque(e),selecionando:false,porSegurar:false,
+        ancoraIni:null,ancoraFim:null,timerSegurar:0,
         selAntes:[selIniEditor,selFimEditor]};
+      /* segurar a palavra seleciona a palavra (com as duas alcas);
+         arrastar depois expande a partir dela */
+      const g=gestoFolha;
+      g.timerSegurar=setTimeout(()=>{
+        if(gestoFolha!==g||g.selecionando) return;
+        const palavra=selecionarPalavraEditor(g.ancora);
+        if(!palavra) return;
+        g.selecionando=true; g.porSegurar=true;
+        g.ancoraIni=palavra.ini; g.ancoraFim=palavra.fim;
+        selIniEditor=palavra.ini; selFimEditor=palavra.fim;
+        mostrarAlcaEditor=true;
+        try{ if(navigator.vibrate) navigator.vibrate(10); }catch(err){}
+        sincronizarOculto(true); desenharFolhaEditor();
+      },450);
     });
     folha.addEventListener("pointermove",e=>{
       if(!gestoFolha||e.pointerId!==gestoFolha.id||modoEditarImagem) return;
       const dx=e.clientX-gestoFolha.x, dy=e.clientY-gestoFolha.y;
+      if(Math.hypot(dx,dy)>8) clearTimeout(gestoFolha.timerSegurar);
       if(!gestoFolha.selecionando){
         /* mouse seleciona em qualquer direcao; dedo/caneta so no
            horizontal dominante, senao e rolagem da pagina */
@@ -8377,35 +8576,63 @@ telaPerfilAutora = async nick => {
       }
       e.preventDefault();
       const pos=offsetDoToque(e);
-      selIniEditor=Math.min(gestoFolha.ancora,pos);
-      selFimEditor=Math.max(gestoFolha.ancora,pos);
+      if(gestoFolha.ancoraIni!=null){
+        /* expandindo a partir da palavra segurada */
+        selIniEditor=Math.min(gestoFolha.ancoraIni,pos);
+        selFimEditor=Math.max(gestoFolha.ancoraFim,pos);
+      }else{
+        selIniEditor=Math.min(gestoFolha.ancora,pos);
+        selFimEditor=Math.max(gestoFolha.ancora,pos);
+      }
+      mostrarAlcaEditor=true;
       cancelAnimationFrame(rafToque);
       rafToque=requestAnimationFrame(()=>{ sincronizarOculto(false); desenharFolhaEditor(); });
     });
     folha.addEventListener("pointerup",e=>{
       if(!gestoFolha||e.pointerId!==gestoFolha.id) return;
       const g=gestoFolha; gestoFolha=null;
+      clearTimeout(g.timerSegurar);
       cancelAnimationFrame(rafToque);
       if(modoEditarImagem) return;
-      if(!g.selecionando){
-        /* toque: cursor no ponto tocado + teclado */
+      if(g.selecionando){
+        /* selecao pronta (arrasto ou segurar): alcas nas duas pontas,
+           apagar/B/I/U agem sobre ela */
+        mostrarAlcaEditor=selFimEditor>selIniEditor;
+        ultimoToqueFolha=null;
+      }else{
+        /* toque: cursor no ponto tocado + teclado + alca */
         if(Math.hypot(e.clientX-g.x,e.clientY-g.y)>12){
           /* arrastou sem selecionar (rolagem que o navegador nao
              assumiu): nao move cursor nem abre teclado */
           selIniEditor=g.selAntes[0]; selFimEditor=g.selAntes[1];
           desenharFolhaEditor(); return;
         }
-        selIniEditor=selFimEditor=g.ancora;
+        const agora=Date.now();
+        const duplo=ultimoToqueFolha&&agora-ultimoToqueFolha.quando<350
+          &&Math.hypot(e.clientX-ultimoToqueFolha.x,e.clientY-ultimoToqueFolha.y)<32;
+        const palavra=duplo?selecionarPalavraEditor(g.ancora):null;
+        if(palavra){
+          /* toque duplo: seleciona a palavra, alcas nas pontas */
+          selIniEditor=palavra.ini; selFimEditor=palavra.fim;
+          mostrarAlcaEditor=true; ultimoToqueFolha=null;
+        }else{
+          selIniEditor=selFimEditor=g.ancora;
+          mostrarAlcaEditor=true;
+          ultimoToqueFolha={quando:agora,x:e.clientX,y:e.clientY};
+        }
       }
       sincronizarOculto(true);
       desenharFolhaEditor();
     });
     folha.addEventListener("pointercancel",()=>{
       /* navegador assumiu a rolagem vertical: limpa a selecao em
-         curso e volta a que existia, sem focar/abrir teclado */
+         curso e volta a que existia, sem focar/abrir teclado.
+         Excecao: palavra ja selecionada segurando fica selecionada. */
       if(!gestoFolha) return;
       const g=gestoFolha; gestoFolha=null;
+      clearTimeout(g.timerSegurar);
       cancelAnimationFrame(rafToque);
+      if(g.porSegurar){ sincronizarOculto(true); desenharFolhaEditor(); return; }
       selIniEditor=g.selAntes[0]; selFimEditor=g.selAntes[1];
       sincronizarOculto(false);
       desenharFolhaEditor();
@@ -8455,7 +8682,7 @@ telaPerfilAutora = async nick => {
       desenharFolhaEditor();
     });
     ta.addEventListener("focus",()=>desenharFolhaEditor());
-    ta.addEventListener("blur",()=>setTimeout(()=>desenharFolhaEditor(),60));
+    ta.addEventListener("blur",()=>{ mostrarAlcaEditor=false; setTimeout(()=>desenharFolhaEditor(),60); });
     const controles=document.getElementById("img-controles");
     let rafSlider=0;
     const repaginarSlider=()=>{
@@ -8615,6 +8842,7 @@ telaPerfilAutora = async nick => {
   }
   digitarPagina=function(campo,evento){
     if(modoEditarImagem) return;
+    mostrarAlcaEditor=false; /* digitando a alca some */
     const novo=campo.value;
     const diff=aplicarDiffTexto(valorOcultoEditor,novo,evento&&evento.inputType);
     /* fim de composicao sem diff novo: mantem o modelo ja aplicado
@@ -8642,6 +8870,7 @@ telaPerfilAutora = async nick => {
     salvarRascunho();
   };
   mudarPaginaNova=function(d){
+    mostrarAlcaEditor=false;
     if(refluxoPendente&&cursorRefluxo) aplicarRefluxoTotal(cursorRefluxo[0],cursorRefluxo[1],false);
     else sincronizar();
     paginaEditorAtual=Math.min(paginasEditor.length-1,Math.max(0,paginaEditorAtual+d));
@@ -9025,7 +9254,16 @@ telaPerfilAutora = async nick => {
     htmlFormatadoEditor:htmlFormatadoEditor,semMarcadoresFmt:semMarcadoresFmt,
     normalizarEditorComCursor:normalizarEditorComCursor,
     proporcaoEfetiva:proporcaoEfetiva,htmlImgRecortada:htmlImgRecortada,
-    layoutEditor:layoutEditor};
+    layoutEditor:layoutEditor,offsetPorPontoEditor:offsetPorPontoEditor,
+    selecionarPalavraEditor:selecionarPalavraEditor,posicaoOffsetEditor:posicaoOffsetEditor,
+    xNoSegmentoEditor:xNoSegmentoEditor,desenharFolhaEditor:desenharFolhaEditor,
+    definirEditorTeste:function(e){ e=e||{};
+      limpoAtual=e.limpo||""; imagensAtual=e.imagens||[];
+      paginaEditorAtual=e.pagina||0;
+      selIniEditor=e.selIni||0;
+      selFimEditor=e.selFim==null?selIniEditor:e.selFim;
+      mostrarAlcaEditor=!!e.alca; compondoEditor=!!e.compondo;
+      modoEditarImagem=!!e.modoImagem; }};
 })();
 </script>
 
@@ -9309,7 +9547,6 @@ telaPerfilAutora = async nick => {
     var geoP=geoFixa(0);
     var tituloPrimeira=Math.max(0,546-limiteFn(true));
     var pags=[], atual=[], y=geoP.topo+tituloPrimeira;
-    var espaco=larguraPalavra(" ",geoP.fonte)||geoP.fonte*0.25;
     function novaPagina(){
       var pagina=atual.filter(Boolean);
       if(pagina.length) pags.push(pagina);
@@ -9320,25 +9557,26 @@ telaPerfilAutora = async nick => {
         var palavras=trecho.split(/\s+/).filter(Boolean);
         if(!palavras.length) return;
         atual.push("");
-        var usado=0;
+        var linhaAtual=[];
         palavras.forEach(function(palavra){
           var wp=larguraPalavra(palavra,geoP.fonte);
           var larguraColuna=geoP.dir-geoP.esq;
           var linhasPalavra=wp>larguraColuna?Math.ceil(wp/larguraColuna):1;
-          var precisa=usado>0?usado+espaco+wp:wp;
-          if(usado>0&&precisa>larguraColuna){
-            y+=geoP.linha; usado=0; precisa=wp;
+          /* mesma regua do preencherLinha: linha montada inteira */
+          var precisa=larguraLinhaMontada(linhaAtual.concat([palavra]),geoP.fonte);
+          if(linhaAtual.length&&precisa>larguraColuna){
+            y+=geoP.linha; linhaAtual=[]; precisa=wp;
           }
           if(y+geoP.linha*linhasPalavra>geoP.fundo+0.01&&atual.some(Boolean)){
             /* nao cabe nesta pagina: fecha com o trecho parcial
                incluido e a palavra comeca trecho na pagina nova */
             pags.push(atual.filter(Boolean));
-            atual=[""]; y=geoP.topo; usado=0; precisa=wp;
+            atual=[""]; y=geoP.topo; linhaAtual=[]; precisa=wp;
           }
           var antes=atual[atual.length-1];
           atual[atual.length-1]=antes?antes+" "+palavra:palavra;
-          usado=Math.min(precisa,larguraColuna);
-          if(linhasPalavra>1){ y+=geoP.linha*(linhasPalavra-1); usado=larguraColuna; }
+          linhaAtual.push(palavra);
+          if(linhasPalavra>1){ y+=geoP.linha*(linhasPalavra-1); linhaAtual=[palavra]; }
         });
         y+=geoP.linha+geoP.gap;
         if(y>geoP.fundo+0.01&&atual.some(Boolean)){
@@ -9419,30 +9657,55 @@ telaPerfilAutora = async nick => {
      cheia usam a mesma paginacao; a tela cheia so remonta as
      linhas da mesma pagina na geometria da tela. */
   var ctxMedidaPalavra=null, cachePalavras={};
-  function larguraPalavra(palavra,fonte){
+  /* largura de um trecho/linha MONTADA medido por trechos
+     formatados: cada trecho com seu negrito/italico (marcadores
+     invisiveis e markdown antigo), na mesma fonte/peso do desenho.
+     Antes somava palavra+espaco medidos separados e a palavra com
+     qualquer marcador era medida INTEIRA em negrito: a regua
+     exagerava na fronteira e a palavra descia mesmo cabendo no
+     desenho (apagar 1 letra fazia a linha toda subir). */
+  function larguraTrechoFormatado(texto,fonte){
     fonte=fonte||15;
-    var chave=fonte+"|"+palavra;
+    var chave=fonte+"|"+texto;
     if(cachePalavras[chave]!=null) return cachePalavras[chave];
-    /* marcadores invisiveis de formatacao nao ocupam largura; a
-       palavra e medida JA negrito/italico, como vai pra folha */
-    var visivel=String(palavra).replace(/[\uE010-\uE015]/g,"");
-    var negrito=String(palavra).indexOf("\uE010")>=0||String(palavra).indexOf("**")>=0;
-    var italico=String(palavra).indexOf("\uE012")>=0
-      ||(/^\*[^*]+\*$/.test(String(palavra)));
-    visivel=visivel.replace(/\*\*/g,"").replace(/__/g,"")
-      .replace(/^\*|\*$/g,"");
-    var w;
-    try{
-      if(!ctxMedidaPalavra)
-        ctxMedidaPalavra=document.createElement("canvas").getContext("2d");
-      ctxMedidaPalavra.font=(italico?"italic ":"")+(negrito?"bold ":"")
-        +fonte+"px Georgia,'Times New Roman',serif";
-      w=ctxMedidaPalavra.measureText(visivel).width;
-    }catch(e){ w=0; }
-    if(!w) w=visivel.length*fonte*0.48*(negrito?1.08:1);
+    var estado={b:false,i:false}, trecho="", largura=0;
+    function despejar(){
+      if(!trecho) return;
+      var w=0;
+      try{
+        if(!ctxMedidaPalavra)
+          ctxMedidaPalavra=document.createElement("canvas").getContext("2d");
+        ctxMedidaPalavra.font=(estado.i?"italic ":"")+(estado.b?"800 ":"")
+          +fonte+"px Georgia,'Times New Roman',serif";
+        w=ctxMedidaPalavra.measureText(trecho).width;
+      }catch(e){ w=0; }
+      if(!w) w=trecho.length*fonte*0.48*(estado.b?1.08:1);
+      largura+=w; trecho="";
+    }
+    var t=String(texto||"");
+    for(var idx=0;idx<t.length;idx++){
+      var c=t[idx];
+      if(c==="\uE010"){ despejar(); estado.b=true; }
+      else if(c==="\uE011"){ despejar(); estado.b=false; }
+      else if(c==="\uE012"){ despejar(); estado.i=true; }
+      else if(c==="\uE013"){ despejar(); estado.i=false; }
+      else if(c==="\uE014"||c==="\uE015"){ /* sublinhado: mesma largura */ }
+      else if(c==="*"&&t[idx+1]==="*"){ despejar(); estado.b=!estado.b; idx++; }
+      else if(c==="_"&&t[idx+1]==="_"){ idx++; }
+      else if(c==="*"){ despejar(); estado.i=!estado.i; }
+      else trecho+=c;
+    }
+    despejar();
     if(Object.keys(cachePalavras).length>4000) cachePalavras={};
-    cachePalavras[chave]=w;
-    return w;
+    cachePalavras[chave]=largura;
+    return largura;
+  }
+  function larguraPalavra(palavra,fonte){
+    return larguraTrechoFormatado(palavra,fonte);
+  }
+  /* linha montada inteira (palavras + espacos como vao pra folha) */
+  function larguraLinhaMontada(palavras,fonte){
+    return larguraTrechoFormatado(palavras.join(" "),fonte);
   }
   function proporcaoImagem(img){
     if(img.proporcao>0){
@@ -9514,15 +9777,15 @@ telaPerfilAutora = async nick => {
      pra direita (antes da imagem, depois da imagem) */
   function preencherLinha(palavras,inicio,geo,retangulos,y){
     var segs=segmentosLinha(y,geo,retangulos);
-    var espaco=larguraPalavra(" ",geo.fonte)||geo.fonte*0.25;
     var saida=[], i=inicio;
     for(var s=0;s<segs.length&&i<palavras.length;s++){
       var seg={esq:segs[s].esq,dir:segs[s].dir,palavras:[]};
-      var usado=0;
       while(i<palavras.length){
         var wp=larguraPalavra(palavras[i],geo.fonte);
-        var precisa=seg.palavras.length?usado+espaco+wp:wp;
-        if(precisa<=seg.dir-seg.esq){ seg.palavras.push(palavras[i]); usado=precisa; i++; }
+        /* fronteira decidida pela linha montada inteira, nao pela
+           soma palavra+espaco: palavra que cabe no desenho nao desce */
+        var precisa=larguraLinhaMontada(seg.palavras.concat([palavras[i]]),geo.fonte);
+        if(precisa<=seg.dir-seg.esq){ seg.palavras.push(palavras[i]); i++; }
         else{
           /* palavra gigante (URL, letra segurada): se cabe num
              segmento seguinte ou descendo a linha (imagem ao lado),
@@ -9706,6 +9969,7 @@ telaPerfilAutora = async nick => {
     layoutPaginaFixa:layoutPaginaFixa,htmlLinhasLayout:htmlLinhasLayout,
     paginarComImagens:paginarComImagens,normalizarParagrafos:normalizarParagrafos,
     unidadesDoTexto:unidadesDoTexto,larguraPalavra:larguraPalavra,
+    larguraTrechoFormatado:larguraTrechoFormatado,larguraLinhaMontada:larguraLinhaMontada,
     htmlFormatado:htmlFormatadoLayout,
     proporcaoImagem:proporcaoImagem};
 
