@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#17102b">
-<script>window.ARCUS_VERSAO = "2026-12-17 02:05";</script>
+<script>window.ARCUS_VERSAO = "2026-12-17 02:10";</script>
 <script>
 /* ===== boot seguro: independe do app; nunca fica em carregando/preto ===== */
 (function(){
@@ -8271,6 +8271,12 @@ telaPerfilAutora = async nick => {
   };
   desenharEditorPaginado=function(){
     const o=OBRAS.find(x=>x.id===obraEditorAtual);
+    /* entrando no editor (folha ainda nao existe) nasce no topo, com
+       voltar/toolbar visiveis; re-render ja dentro do editor (titulo,
+       imagem, apagar pagina) preserva a rolagem de onde a pessoa esta.
+       O mostrar() antigo restaurava o y da tela da obra e o editor
+       abria rolado pra baixo, sem os botoes de cima. */
+    const entrandoEditor=!document.getElementById("pagina-editor");
     mostrar(
       '<style>@keyframes arcus-piscar{0%,55%{opacity:1}56%,100%{opacity:0}}</style>'
       +'<button class="voltar" onclick="telaObra(\''+obraEditorAtual+'\')">← '+(o?esc(o.titulo):"Obra")+'</button>'
@@ -8297,7 +8303,7 @@ telaPerfilAutora = async nick => {
       +'<div class="campo"><label>Texto</label>'
       +'<div id="caixa-pagina-editor" style="position:relative;width:100%;max-width:360px;aspect-ratio:360/560;margin:0 auto">'
       /* folha SO desenho; quem captura teclado e o textarea oculto */
-      +'<div id="pagina-editor" role="textbox" aria-multiline="true" aria-label="Texto do capítulo" style="position:absolute;inset:0;width:100%;height:100%;background:linear-gradient(105deg,#efe3c8 0%,#fffdf5 12%,#fffdf5 88%,#f3e8cf 100%);color:#33261a;border-radius:6px 16px 16px 6px;box-shadow:inset 16px 0 26px rgba(120,84,40,.20);overflow:hidden;outline:none;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none"></div>'
+      +'<div id="pagina-editor" role="textbox" aria-multiline="true" aria-label="Texto do capítulo" style="position:absolute;inset:0;width:100%;height:100%;background:linear-gradient(105deg,#efe3c8 0%,#fffdf5 12%,#fffdf5 88%,#f3e8cf 100%);color:#33261a;border-radius:6px 16px 16px 6px;box-shadow:inset 16px 0 26px rgba(120,84,40,.20);overflow:hidden;outline:none;touch-action:pan-y;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none"></div>'
       +'<div id="camada-imagens-editor" style="position:absolute;inset:0;overflow:hidden;border-radius:6px 16px 16px 6px;pointer-events:none;z-index:2"></div>'
       +'<textarea id="editor-oculto" aria-label="Digite o texto do capítulo" spellcheck="true" autocomplete="off" autocapitalize="sentences" style="position:absolute;left:0;bottom:0;width:2px;height:2px;opacity:0;pointer-events:none;font-size:16px;border:0;padding:0;resize:none"></textarea></div>'
       +'<div id="img-controles" style="display:none;flex-direction:column;gap:10px;margin-top:10px;padding:12px;border:1px solid rgba(34,197,94,.55);border-radius:14px">'
@@ -8310,6 +8316,7 @@ telaPerfilAutora = async nick => {
       +'<button class="btn" id="img-excluir" style="flex:1;background:#dc2626;color:#fff">Excluir</button></div></div>'
       +'</div>'
       +'<button class="btn" style="width:100%" onclick="salvarCapituloPaginado()">Salvar capítulo</button></div>');
+    if(entrandoEditor) window.scrollTo(0,0);
     cancelarRefluxoPendente();
     modoEditarImagem=false; imagemSelId=null; imagemSel=-1;
     selIniEditor=0; selFimEditor=0;
@@ -8319,8 +8326,14 @@ telaPerfilAutora = async nick => {
     document.querySelectorAll(".btn-ferramenta").forEach(b=>{
       b.addEventListener("pointerdown",e=>e.preventDefault());
     });
-    /* toque na folha mapeia pra offset do modelo; arrastar seleciona */
-    let ancoraToque=null, rafToque=0;
+    /* Gesto da folha: touch-action:pan-y deixa o navegador rolar a
+       pagina no arrasto vertical (ele assume o gesto e dispara
+       pointercancel). Toque parado posiciona o cursor (so no
+       pointerup, pra comecar a rolar nao abrir o teclado nem mover
+       o cursor); arrasto horizontal seleciona. Antes era
+       touch-action:none + preventDefault + captura no pointerdown:
+       todo arrasto virava selecao e a pagina ficava travada. */
+    let gestoFolha=null, rafToque=0;
     const offsetDoToque=e=>{
       const r=folha.getBoundingClientRect();
       const k=(r.width||360)/360;
@@ -8328,25 +8341,58 @@ telaPerfilAutora = async nick => {
     };
     folha.addEventListener("pointerdown",e=>{
       if(modoEditarImagem) return; /* texto travado editando imagem */
-      e.preventDefault();
-      try{ folha.setPointerCapture(e.pointerId); }catch(err){}
-      ancoraToque=offsetDoToque(e);
-      selIniEditor=selFimEditor=ancoraToque;
-      sincronizarOculto(true);
-      desenharFolhaEditor();
+      gestoFolha={id:e.pointerId,x:e.clientX,y:e.clientY,
+        ancora:offsetDoToque(e),selecionando:false,
+        selAntes:[selIniEditor,selFimEditor]};
     });
     folha.addEventListener("pointermove",e=>{
-      if(ancoraToque==null||modoEditarImagem) return;
+      if(!gestoFolha||e.pointerId!==gestoFolha.id||modoEditarImagem) return;
+      const dx=e.clientX-gestoFolha.x, dy=e.clientY-gestoFolha.y;
+      if(!gestoFolha.selecionando){
+        /* mouse seleciona em qualquer direcao; dedo/caneta so no
+           horizontal dominante, senao e rolagem da pagina */
+        const querSelecionar=e.pointerType==="mouse"
+          ? Math.hypot(dx,dy)>4
+          : Math.abs(dx)>8&&Math.abs(dx)>Math.abs(dy);
+        if(!querSelecionar) return;
+        gestoFolha.selecionando=true;
+        try{ folha.setPointerCapture(e.pointerId); }catch(err){}
+      }
       e.preventDefault();
       const pos=offsetDoToque(e);
-      selIniEditor=Math.min(ancoraToque,pos);
-      selFimEditor=Math.max(ancoraToque,pos);
+      selIniEditor=Math.min(gestoFolha.ancora,pos);
+      selFimEditor=Math.max(gestoFolha.ancora,pos);
       cancelAnimationFrame(rafToque);
       rafToque=requestAnimationFrame(()=>{ sincronizarOculto(false); desenharFolhaEditor(); });
     });
-    const fimToque=()=>{ ancoraToque=null; sincronizarOculto(true); desenharFolhaEditor(); };
-    folha.addEventListener("pointerup",fimToque);
-    folha.addEventListener("pointercancel",fimToque);
+    folha.addEventListener("pointerup",e=>{
+      if(!gestoFolha||e.pointerId!==gestoFolha.id) return;
+      const g=gestoFolha; gestoFolha=null;
+      cancelAnimationFrame(rafToque);
+      if(modoEditarImagem) return;
+      if(!g.selecionando){
+        /* toque: cursor no ponto tocado + teclado */
+        if(Math.hypot(e.clientX-g.x,e.clientY-g.y)>12){
+          /* arrastou sem selecionar (rolagem que o navegador nao
+             assumiu): nao move cursor nem abre teclado */
+          selIniEditor=g.selAntes[0]; selFimEditor=g.selAntes[1];
+          desenharFolhaEditor(); return;
+        }
+        selIniEditor=selFimEditor=g.ancora;
+      }
+      sincronizarOculto(true);
+      desenharFolhaEditor();
+    });
+    folha.addEventListener("pointercancel",()=>{
+      /* navegador assumiu a rolagem vertical: limpa a selecao em
+         curso e volta a que existia, sem focar/abrir teclado */
+      if(!gestoFolha) return;
+      const g=gestoFolha; gestoFolha=null;
+      cancelAnimationFrame(rafToque);
+      selIniEditor=g.selAntes[0]; selFimEditor=g.selAntes[1];
+      sincronizarOculto(false);
+      desenharFolhaEditor();
+    });
     ta.addEventListener("beforeinput",e=>{
       if(modoEditarImagem){ e.preventDefault(); return; }
       if(e.inputType==="insertParagraph"||e.inputType==="insertLineBreak"){
