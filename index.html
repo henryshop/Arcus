@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#17102b">
-<script>window.ARCUS_VERSAO = "2026-12-17 10:35";</script>
+<script>window.ARCUS_VERSAO = "2026-12-17 10:45";</script>
 <script>
 /* ===== boot seguro: independe do app; nunca fica em carregando/preto ===== */
 (function(){
@@ -3121,6 +3121,8 @@ async function telaListaSeguidores(){
 <script>
 /* ===== notificacao de novo seguidor ===== */
 function tempoAtras(quando){
+  quando = Number(quando)||0;
+  if(quando <= 0) return "";
   const min = Math.floor((Date.now()-quando)/60000);
   if(min < 1) return "agora";
   if(min < 60) return "há " + min + (min===1?" minuto":" minutos");
@@ -10107,7 +10109,7 @@ telaPerfilAutora = async nick => {
   function fotoComentario(c){
     return c.fotoAtual||"";
   }
-  function htmlComentario(c,livroId){
+  function htmlComentario(c,livroId,mostrarTempo){
     const proprio=!!(usuarioAtual&&c.uid===usuarioAtual.uid);
     const podeExcluir=proprio||ehAdmin;
     const ehResposta=!!c.respostaA;
@@ -10132,7 +10134,11 @@ telaPerfilAutora = async nick => {
       +'<span style="cursor:pointer" onclick="telaPerfilAutora(\''+esc(nick)+'\')">'
       +avatarDe(fotoComentario(c),38,nick)+'</span>'
       +'<div style="flex:1;min-width:0"><b style="cursor:pointer" onclick="telaPerfilAutora(\''+esc(nick)+'\')">@'+esc(nick)+'</b>'+seloAutora
-      +'<p class="texto-comentario">'+esc(c.texto)+'</p></div>'+menu+'</div>';
+      +'<p class="texto-comentario">'+esc(c.texto)+'</p>'
+      +(mostrarTempo&&Number(c.quando)>0
+        ? '<p style="font-size:12px;opacity:.72;margin-top:2px">'
+          +tempoAtras(c.quando)+'</p>' : "")
+      +'</div>'+menu+'</div>';
   }
   function htmlComentarios(lista,livroId){
     const porId={};
@@ -10326,7 +10332,7 @@ telaPerfilAutora = async nick => {
     const itens=[];
     comentarios.filter(c=>c.uid!==meuUid).forEach(c=>{
       itens.push({tipo:"comentario",quando:Number(c.quando)||0,
-        html:htmlComentario(c,id)});
+        html:htmlComentario(c,id,true)});
     });
     votos.filter(v=>v.uid!==meuUid).forEach(v=>{
       const pf=perfilVoto[v.uid]||{};
@@ -10336,13 +10342,21 @@ telaPerfilAutora = async nick => {
         +avatarDe(pf.fotoAtual||"",38,nick)+'</span>'
         +'<div style="flex:1;min-width:0"><b style="cursor:pointer" '
         +'onclick="telaPerfilAutora(\''+esc(nick)+'\')">@'+esc(nick)+'</b>';
-      if(v.curtiu) itens.push({tipo:"curtida",
-        quando:Number(v.quandoCurtida||v.quando)||0,
-        html:cabeca+'<p>curtiu esta obra ❤️</p></div></div>'});
-      if(Number(v.nota)>0) itens.push({tipo:"avaliacao",
-        quando:Number(v.quandoNota||v.quando)||0,
+      /* tempo so da data propria de cada acao: curtida/avaliacao
+         antigas sem quandoCurtida/quandoNota nao ganham data
+         inventada do campo generico quando */
+      const quandoCurtida=Number(v.quandoCurtida)||0;
+      const quandoNota=Number(v.quandoNota)||0;
+      const tempoHtml=q=>q>0
+        ? '<p style="font-size:12px;opacity:.72;margin-top:2px">'
+          +tempoAtras(q)+'</p>' : "";
+      if(v.curtiu) itens.push({tipo:"curtida",quando:quandoCurtida,
+        html:cabeca+'<p>curtiu esta obra ❤️</p>'
+          +tempoHtml(quandoCurtida)+'</div></div>'});
+      if(Number(v.nota)>0) itens.push({tipo:"avaliacao",quando:quandoNota,
         html:cabeca+'<p>avaliou com '+Number(v.nota)
-          +' estrela'+(Number(v.nota)===1?"":"s")+' ⭐</p></div></div>'});
+          +' estrela'+(Number(v.nota)===1?"":"s")+' ⭐</p>'
+          +tempoHtml(quandoNota)+'</div></div>'});
     });
     itens.sort((a,b)=>b.quando-a.quando);
     const visiveis=itens.filter(n=>notifFiltro==="todas"||n.tipo===notifFiltro);
@@ -11892,10 +11906,13 @@ telaPerfilAutora = async nick => {
     votar=async function(dados){
       /* carimbo por tipo: curtida e avaliacao viram notificacao da
          obra pra criadora, cada uma com a sua data */
+      const agoraVoto=Date.now();
       if(dados&&"curtiu" in dados)
-        dados=Object.assign({},dados,{quando:Date.now(),quandoCurtida:Date.now()});
-      if(dados&&Number(dados.nota)>0)
-        dados=Object.assign({},dados,{quandoNota:Date.now()});
+        dados=Object.assign({},dados,{quando:agoraVoto,
+          quandoCurtida:dados.curtiu?agoraVoto:0});
+      if(dados&&"nota" in dados)
+        dados=Object.assign({},dados,
+          {quandoNota:Number(dados.nota)>0?agoraVoto:0});
       var id=(typeof livroAberto!=="undefined")?livroAberto:null;
       try{
         var atual=lerJ(chaveVoto(id),{})||{};
