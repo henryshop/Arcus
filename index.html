@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#17102b">
-<script>window.ARCUS_VERSAO = "2026-12-17 08:40";</script>
+<script>window.ARCUS_VERSAO = "2026-12-17 09:10";</script>
 <script>
 /* ===== boot seguro: independe do app; nunca fica em carregando/preto ===== */
 (function(){
@@ -7379,10 +7379,15 @@ telaPerfilAutora = async nick => {
   let nomeCapituloAtual="", tituloCapituloAtual=null;
   function extrairMetaCapitulo(texto){
     let nome="", titulo=null, quebrasV2=false;
+    /* cada marcador consome a quebra que marcaMetaCapitulo pos
+       depois dele: extrair -> refluir -> salvar -> reabrir e
+       idempotente, sem vazar linha em branco pro comeco do texto
+       (acumulava ate o teto de 6 abaixo do titulo). Quebra
+       intencional no comeco continua: so a do marcador sai. */
     const limpo=String(texto||"")
       .replace(/\[quebras-v2\]\n?/g,()=>{ quebrasV2=true; return ""; })
-      .replace(/\[nome-capitulo:([^\]]*)\]/g,(m,v)=>{ try{nome=decodeURIComponent(v);}catch(e){} return ""; })
-      .replace(/\[titulo-capitulo:([^\]]*)\]/g,(m,v)=>{ try{titulo=JSON.parse(decodeURIComponent(v));}catch(e){} return ""; });
+      .replace(/\[nome-capitulo:([^\]]*)\]\n?/g,(m,v)=>{ try{nome=decodeURIComponent(v);}catch(e){} return ""; })
+      .replace(/\[titulo-capitulo:([^\]]*)\]\n?/g,(m,v)=>{ try{titulo=JSON.parse(decodeURIComponent(v));}catch(e){} return ""; });
     return {nome:nome||"",titulo:titulo&&titulo.texto?titulo:null,texto:limpo,quebrasV2:quebrasV2};
   }
   function marcaMetaCapitulo(nome,titulo){
