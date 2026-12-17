@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#17102b">
-<script>window.ARCUS_VERSAO = "2026-12-16 20:35";</script>
+<script>window.ARCUS_VERSAO = "2026-12-16 21:15";</script>
 <script>
 /* ===== boot seguro: independe do app; nunca fica em carregando/preto ===== */
 (function(){
@@ -1612,7 +1612,6 @@ async function telaPerfil(){
   if(!meusSeguidores && usuarioAtual){ try{ meusSeguidores = (JSON.parse(localStorage.getItem("arcus_seguidores_"+usuarioAtual.uid)||"null")||{}).n || 0; }catch(e){} }
   if(meusSeguidores) window.__seguidoresCacheN = meusSeguidores;
   if(aba!=="perfil") return;
-  const lidos = LIVROS.filter(l=>estanteIds.includes(l.id) && l.lidas>=l.paginas).length;
   mostrar(`
     <div class="card" style="text-align:center">
       <div style="display:flex;justify-content:center">${meuAvatar(88)}</div>
@@ -1620,16 +1619,12 @@ async function telaPerfil(){
       <p class="muted" id="meu-usuario" style="margin:0;font-size:13.5px">@${meuUsuario}</p>
       <div style="margin-top:10px"><span class="tag" style="font-size:13px;padding:7px 16px">${ehAdmin ? "👑 Administrador" : plano==="premium" ? "Premium" + (premiumAte ? " · faltam " + Math.ceil((premiumAte-Date.now())/86400000) + " dias" : "") : "Plano grátis"}</span></div>
       <button class="btn sec" style="margin-top:14px;padding:10px 22px" onclick="telaEditarPerfil()">Editar perfil</button>
-      <div class="stats" style="margin-top:20px;display:flex;justify-content:space-between;gap:4px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:16px 2px">
-        <div class="stat" style="flex:1;background:none;border:none;padding:0"><b>${lidos}</b><small>livros lidos</small></div>
-        <div class="stat" style="flex:1;background:none;border:none;padding:0"><b id="qtd-estante">${LIVROS.length ? estanteIds.filter(id=>LIVROS.some(l=>l.id===id)).length : [...new Set(estanteIds)].length}</b><small>na estante</small></div>
-        <div class="stat" style="flex:1;background:none;border:none;padding:0"><b>${LIVROS.reduce((s,l)=>s+(l.lidas||0),0)}</b><small>páginas lidas</small></div>
-        <div class="stat" style="flex:1;background:none;border:none;padding:0;cursor:pointer" onclick="telaListaSeguidores()"><b>${meusSeguidores}</b><small>seguidores</small></div>
-        <div class="stat" style="flex:1;background:none;border:none;padding:0;cursor:pointer" onclick="telaListaSeguindo()"><b>${seguindo.length}</b><small>seguindo</small></div>
+      <div class="stats" style="margin-top:20px;display:flex;justify-content:center;gap:56px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:16px 2px">
+        <div class="stat" style="background:none;border:none;padding:0;cursor:pointer" onclick="telaListaSeguidores()"><b>${meusSeguidores}</b><small>seguidores</small></div>
+        <div class="stat" style="background:none;border:none;padding:0;cursor:pointer" onclick="telaListaSeguindo()"><b>${seguindo.length}</b><small>seguindo</small></div>
       </div>
-      ${plano==="premium"
-        ? `<p class="muted" style="margin:16px 0 0;font-size:14px">Todos os livros desbloqueados. Boa leitura!</p>`
-        : `<button class="btn" style="margin-top:16px;width:100%" onclick="telaAssinar()">Assinar por R$10/mês</button>`}
+      <button class="btn sec" style="margin-top:16px;width:100%" onclick="telaDetalhesConta()">Detalhes da conta</button>
+      ${plano==="premium" ? "" : `<button class="btn" style="margin-top:10px;width:100%" onclick="telaAssinar()">Assinar por R$10/mês</button>`}
     </div>
     ${plano==="gratis" ? `
     <h2>Ativar Premium</h2>
@@ -1675,6 +1670,42 @@ async function telaPerfil(){
   `);
   if(ehAdmin && window.atualizarBolinhaGestao) atualizarBolinhaGestao();
 }
+/* Detalhes da conta: paginas lidas, livros completos e obras lancadas.
+   Saiu do balao do perfil (limpo, estilo Instagram) pra pagina propria. */
+function telaDetalhesConta(){
+  if(window.__arcusRegistrarNav13) __arcusRegistrarNav13("telaDetalhesConta",[]);
+  const mapa = {};
+  try{ Object.assign(mapa, JSON.parse(localStorage.getItem("arcus_lidas_"+(usuarioAtual?usuarioAtual.uid:""))||"{}")); }catch(e){}
+  const lidasDe = l => Math.max(Number(mapa[l.id])||0, Number(l.lidas)||0);
+  const validos = new Set(LIVROS.map(l=>String(l.id)));
+  let paginas = LIVROS.reduce((s,l)=>s+lidasDe(l),0);
+  if(!LIVROS.length) paginas = Object.values(mapa).reduce((s,n)=>s+(Number(n)||0),0);
+  else paginas = Math.max(paginas, Object.keys(mapa).reduce((s,id)=>s+(validos.has(String(id))?(Number(mapa[id])||0):0),0));
+  const completos = LIVROS.filter(l=>l.paginas>0 && lidasDe(l)>=l.paginas);
+  const amostras = ["noivos","fake","palcos","caderno"];
+  const lancadas = OBRAS.filter(o=>o.status==="publicado" && !amostras.includes(String(o.id)));
+  const gratis = lancadas.filter(o=>o.area==="gratis");
+  const premium = lancadas.filter(o=>o.area!=="gratis");
+  const linhaObra = o => `<div class="item"><div style="flex:1;min-width:0"><h4 style="margin:0">${esc(o.titulo)}</h4><p style="margin:2px 0 0">${o.area==="gratis"?"Grátis":"Premium"}</p></div></div>`;
+  mostrar(`
+    <button class="voltar" onclick="history.back()">← Perfil</button>
+    <h2 style="margin-top:0">Detalhes da conta</h2>
+    <div class="card" style="text-align:center">
+      <div style="font-size:30px;font-weight:900">${paginas}</div>
+      <p class="muted" style="margin:2px 0 0">páginas lidas</p>
+    </div>
+    <h2>Livros completos (${completos.length})</h2>
+    <div class="lista">${completos.length ? completos.map(l=>`
+      <button class="item" style="width:100%;text-align:left;cursor:pointer" onclick="telaLivro(${l.id})">
+        <div style="flex:1;min-width:0"><h4 style="margin:0">${esc(l.titulo)}</h4><p style="margin:2px 0 0">@${esc(l.autora)} · ${l.paginas} páginas</p></div>
+        <span style="font-size:20px;color:var(--muted)">›</span>
+      </button>`).join("") : `<p class="muted">Nenhum livro completo ainda. Termina um que ele aparece aqui.</p>`}</div>
+    <h2>Obras lançadas (${lancadas.length})</h2>
+    <p class="muted" style="margin:0 0 12px">${gratis.length} grátis · ${premium.length} Premium</p>
+    <div class="lista">${lancadas.length ? lancadas.map(linhaObra).join("") : `<p class="muted">Você ainda não lançou nenhuma obra.</p>`}</div>
+  `);
+}
+
 async function ativarPremium(){
   const codigo = document.getElementById("codigo-ativacao").value.trim().toUpperCase();
   if(!/^ARCUS-[A-Z0-9]{8}$/.test(codigo)){ toast("Código inválido. Confere e digita de novo"); return; }
@@ -3919,7 +3950,7 @@ telaPerfil = async () => {
   if(aba!=="perfil" || !app.firstElementChild) return;
   app.insertAdjacentHTML("afterbegin", `<div style="position:relative;cursor:pointer" onclick="telaEditarPerfil()" title="Trocar banner">${bannerHTML(meuBanner,150)}<div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center"><div style="border:4px solid var(--bg,#17102b);border-radius:50%;line-height:0">${meuAvatar(104)}</div></div></div>`);
   const card = app.querySelector(".card");
-  if(card){ card.style.position="relative"; card.style.margin="12px 10px 0";
+  if(card){ card.style.position="relative"; card.style.margin="12px 0 0";
     const av = card.querySelector("div"); if(av) av.style.display="none"; }
 };
 </script>
@@ -12517,6 +12548,8 @@ function arcusPodePersistirContagem(leituraCompleta){
   }
   async function abrirLista1105(tipo){
     if(!uidAtual()) return;
+    if(window.__arcusRegistrarNav13)
+      __arcusRegistrarNav13(tipo==="seguindo"?"telaListaSeguindo":"telaListaSeguidores",[]);
     /* origem registrada ANTES do carregamento: e pra ela que volta */
     var topo0=document.getElementById("topo");
     var nav0=document.getElementById("nav");
