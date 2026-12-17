@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#17102b">
-<script>window.ARCUS_VERSAO = "2026-12-17 02:35";</script>
+<script>window.ARCUS_VERSAO = "2026-12-17 02:40";</script>
 <script>
 /* ===== boot seguro: independe do app; nunca fica em carregando/preto ===== */
 (function(){
@@ -458,22 +458,49 @@ async function carregarPerfil(u){
 let nuvemTimer = null;
 function salvarLocal(){
   if(!usuarioAtual) return;
+  /* estante/progresso NUNCA encolhem sozinhos: salvar grava a UNIAO
+     do que esta na tela com o que ja estava guardado (catalogo
+     parcial/fora do ar nao apaga livro nem pagina de ninguem).
+     So a pessoa tirando da estante (lista de removidos) tira. */
+  const uidSalvar=usuarioAtual.uid;
+  let guardado={}, lidasGuardadas={}, estanteGuardada=[];
+  try{ guardado=JSON.parse(localStorage.getItem("arcus_"+uidSalvar)||"{}")||{}; }catch(e){}
+  try{ lidasGuardadas=JSON.parse(localStorage.getItem("arcus_lidas_"+uidSalvar)||"{}")||{}; }catch(e){}
+  try{ estanteGuardada=JSON.parse(localStorage.getItem("arcus_estante_"+uidSalvar)||"[]")||[]; }catch(e){}
+  let removidosSalvar=[];
+  try{ removidosSalvar=JSON.parse(localStorage.getItem("arcus_estante_removidos_"+uidSalvar)||"[]")||[]; }catch(e){}
+  const remSalvar=new Set(removidosSalvar.map(String));
+  const lidasUniao={...(guardado.lidas||{}),...lidasGuardadas};
+  LIVROS.forEach(l=>{ lidasUniao[l.id]=Math.max(Number(lidasUniao[l.id])||0,Number(l.lidas)||0); });
+  const estanteUniao=[...new Set([...(estanteIds||[]),...estanteGuardada,...(guardado.estanteIds||[])].map(String))]
+    .filter(id=>!remSalvar.has(id))
+    .map(id=>isNaN(Number(id))?id:Number(id));
+  estanteIds=estanteUniao;
   clearTimeout(nuvemTimer);
-  nuvemTimer = setTimeout(()=>{ if(db && usuarioAtual) db.collection("usuarios").doc(usuarioAtual.uid).set(
-    {estante:estanteIds, progresso:Object.fromEntries(LIVROS.map(l=>[l.id,l.lidas||0]))},{merge:true}).catch(()=>{}); }, 1500);
-  try{ localStorage.setItem("arcus_"+usuarioAtual.uid, JSON.stringify({
-    estanteIds, fonteApp, claro:document.body.classList.contains("claro"),
-    lidas:Object.fromEntries(LIVROS.map(l=>[l.id,l.lidas])), obras:OBRAS, dev:DESENVOLVIMENTO.map(d=>d.texto)
+  nuvemTimer = setTimeout(()=>{ if(db && usuarioAtual && usuarioAtual.uid===uidSalvar) db.collection("usuarios").doc(uidSalvar).set(
+    {estante:estanteUniao, progresso:lidasUniao},{merge:true}).catch(()=>{}); }, 1500);
+  try{ localStorage.setItem("arcus_"+uidSalvar, JSON.stringify({
+    ...guardado, estanteIds:estanteUniao, fonteApp, claro:document.body.classList.contains("claro"),
+    lidas:lidasUniao, obras:OBRAS, dev:DESENVOLVIMENTO.map(d=>d.texto)
   })); }catch(e){}
 }
 function carregarLocal(uid){
   try{
-    const d = JSON.parse(localStorage.getItem("arcus_"+uid)); if(!d) return;
-    estanteIds = d.estanteIds || []; fonteApp = d.fonteApp || "Nunito";
+    const d = JSON.parse(localStorage.getItem("arcus_"+uid)) || {};
+    /* uniao de todas as copias locais; nada zera por copia vazia */
+    let estanteCache=[], lidasCache={};
+    try{ estanteCache=JSON.parse(localStorage.getItem("arcus_estante_"+uid)||"[]")||[]; }catch(e){}
+    try{ lidasCache=JSON.parse(localStorage.getItem("arcus_lidas_"+uid)||"{}")||{}; }catch(e){}
+    let removidosLocal=[];
+    try{ removidosLocal=JSON.parse(localStorage.getItem("arcus_estante_removidos_"+uid)||"[]")||[]; }catch(e){}
+    const remLocal=new Set(removidosLocal.map(String));
+    estanteIds = [...new Set([...(estanteIds||[]),...(d.estanteIds||[]),...estanteCache].map(String))]
+      .filter(id=>!remLocal.has(id)).map(id=>isNaN(Number(id))?id:Number(id));
+    fonteApp = d.fonteApp || fonteApp || "Nunito";
     document.body.style.fontFamily = "'"+fonteApp+"',sans-serif";
     document.body.classList.toggle("claro", !!d.claro);
-    LIVROS.forEach(l=>l.lidas = (d.lidas||{})[l.id] || 0);
-    try{ if(!localStorage.getItem("arcus_progresso_v2")){ LIVROS.forEach(l=>l.lidas=0); localStorage.setItem("arcus_progresso_v2","1"); } }catch(e){}
+    LIVROS.forEach(l=>l.lidas = Math.max(Number(l.lidas)||0,
+      Number((d.lidas||{})[l.id])||0, Number(lidasCache[l.id])||0));
     if(d.obras) OBRAS.splice(0, OBRAS.length, ...d.obras);
     (d.dev||[]).forEach((t,i)=>{ if(DESENVOLVIMENTO[i]) DESENVOLVIMENTO[i].texto=t; });
   }catch(e){}
@@ -4419,7 +4446,7 @@ telaPerfilAutora = async nick => {
       if(sigAntes && sigAntes===sigCatalogo()){
         /* nada mudou: so atualiza contagem da estante no lugar, sem redesenhar */
         const el=document.getElementById("qtd-estante");
-        if(el) el.textContent = LIVROS.length ? estanteIds.filter(id=>LIVROS.some(l=>l.id===id)).length : [...new Set(estanteIds)].length;
+        if(el) el.textContent = window.__arcusCatalogoPronto===true ? estanteIds.filter(id=>LIVROS.some(l=>l.id===id)).length : [...new Set(estanteIds)].length;
         return;
       }
       rerenderAbaPreservando();
@@ -4562,7 +4589,7 @@ telaPerfilAutora = async nick => {
       await carregarSeguindo();
       const elEstante=document.getElementById("qtd-estante");
       /* numeros sociais: so a fonte canonica pinta */
-      if(elEstante) elEstante.textContent = LIVROS.length
+      if(elEstante) elEstante.textContent = window.__arcusCatalogoPronto===true
         ? estanteIds.filter(id=>LIVROS.some(l=>l.id===id)).length
         : [...new Set(estanteIds)].length;
     }catch(e){}
@@ -4929,7 +4956,7 @@ telaPerfilAutora = async nick => {
       /* pintura apagada: fonte canonica */
       const elEstante = document.getElementById("qtd-estante");
       if(elEstante && aba==="perfil")
-        elEstante.textContent = LIVROS.length
+        elEstante.textContent = window.__arcusCatalogoPronto===true
           ? estanteIds.filter(id=>LIVROS.some(l=>l.id===id)).length
           : [...new Set(estanteIds.map(String))].length;
     }catch(e){}
@@ -5096,7 +5123,7 @@ telaPerfilAutora = async nick => {
   }
   function qtdEstanteValida(){
     const ids=new Set([...(estanteIds||[]),...cacheEstanteIds()].map(String).filter(Boolean));
-    if(LIVROS.length){
+    if(window.__arcusCatalogoPronto===true){
       const existentes=new Set(LIVROS.map(l=>String(l.id)));
       const n=[...ids].filter(id=>existentes.has(id)).length;
       if(n>0) return n;
@@ -5259,15 +5286,16 @@ telaPerfilAutora = async nick => {
      obra apagada sai do mapa, senao o total nunca encolhe e briga com a
      fonte unica em loop (congelava o Perfil apos apagar pasta) */
   function catalogoPronto(){
-    return LIVROS.length>0 || window.__arcusCatalogoPronto===true;
+    /* so carga COMPLETA do banco (flag da fonte unica); qualquer
+       livro carregado nao autoriza esconder/apagar nada */
+    return window.__arcusCatalogoPronto===true;
   }
   function idValido(id){
-    return !catalogoPronto() || LIVROS.some(l=>String(l.id)===String(id));
+    /* registro preservado sempre; fora do catalogo so ESCONDE da
+       tela/contagem, nunca apaga do mapa/local/nuvem */
+    return true;
   }
-  function podarMapa(){
-    if(!catalogoPronto()) return;
-    for(const id in mapa) if(!idValido(id)) delete mapa[id];
-  }
+  function podarMapa(){ /* apagado: poda nao apaga progresso */ }
   /* uniao pelo maior valor entre obras que existem */
   function mesclar(fonte){
     if(!fonte || typeof fonte !== "object") return;
@@ -5286,7 +5314,13 @@ telaPerfilAutora = async nick => {
     });
   }
   function totalPaginas(){
-    return Object.values(mapa).reduce((s,n)=>s + (Number(n) || 0), 0);
+    /* contagem visivel: com catalogo completo, obra fora dele fica
+       escondida da soma (registro guardado); sem catalogo, soma tudo */
+    if(!catalogoPronto())
+      return Object.values(mapa).reduce((s,n)=>s + (Number(n) || 0), 0);
+    const validos=new Set(LIVROS.map(l=>String(l.id)));
+    return Object.keys(mapa).reduce((s,id)=>
+      s+(validos.has(String(id))?(Number(mapa[id])||0):0),0);
   }
   function totalLivrosLidos(){
     aplicarNosLivros();
@@ -5309,8 +5343,9 @@ telaPerfilAutora = async nick => {
       /* mantem o cache legado que carregarObras le ao montar o catalogo */
       const d = lerJSON("arcus_" + uid) || {};
       const legado = d.lidas || {};
-      for(const id in legado) if(!(id in mapa)) delete legado[id];
-      for(const id in mapa) legado[id] = mapa[id];
+      /* uniao pelo maior: nunca apaga pagina guardada */
+      for(const id in mapa) legado[id] = Math.max(Number(legado[id])||0, Number(mapa[id])||0);
+      for(const id in legado) if(Number(legado[id])>(Number(mapa[id])||0)) mapa[id]=Number(legado[id]);
       d.lidas = legado;
       localStorage.setItem("arcus_" + uid, JSON.stringify(d));
     }catch(e){}
@@ -5332,8 +5367,14 @@ telaPerfilAutora = async nick => {
       const envio = JSON.stringify(mapa);
       if(envio === ultimoEnvio) return;
       ultimoEnvio = envio;
-      db.collection("usuarios").doc(usuarioAtual.uid)
-        .set({progresso:mapa, estado:{lidas:mapa}}, {merge:true})
+      const uidEnvio=usuarioAtual.uid;
+      let estanteEnvio=[], posicoesEnvio={};
+      try{ estanteEnvio=JSON.parse(localStorage.getItem("arcus_estante_"+uidEnvio)||"[]")||[]; }catch(e){}
+      try{ posicoesEnvio=JSON.parse(localStorage.getItem("arcus_posicoes_"+uidEnvio)||"{}")||{}; }catch(e){}
+      if(typeof estanteIds!=="undefined"&&estanteIds.length) estanteEnvio=[...new Set([...estanteEnvio,...estanteIds].map(String))].map(id=>isNaN(Number(id))?id:Number(id));
+      db.collection("usuarios").doc(uidEnvio)
+        .set({progresso:mapa, estante:estanteEnvio,
+          estado:{estanteIds:estanteEnvio, lidas:mapa, progresso:posicoesEnvio}}, {merge:true})
         .catch(()=>{ ultimoEnvio = ""; });
     }, 800);
   }
@@ -5360,21 +5401,10 @@ telaPerfilAutora = async nick => {
     if(db && u){
       try{
         const d = (await db.collection("usuarios").doc(u.uid).get()).data() || {};
-        if(!d.resetPaginasV1){
-          /* migracao unica: zera paginas falsas de antes da trava de 20s (estante/obras intactas) */
-          mapa = {}; LIVROS.forEach(l=>l.lidas=0);
-          try{ for(const k in progresso) delete progresso[k]; }catch(e){}
-          window.__paginasLidasCacheN = 0; window.__livrosLidosCacheN = 0;
-          try{ localStorage.setItem("arcus_lidas_"+u.uid,"{}");
-               localStorage.removeItem("arcus_livros_lidos_"+u.uid);
-               localStorage.setItem("arcus_reset_paginas_v1_"+u.uid,"1"); }catch(e){}
-          await db.collection("usuarios").doc(u.uid)
-            .set({progresso:{}, estado:{lidas:{}, progresso:{}}, resetPaginasV1:true}, {merge:true}).catch(()=>{});
-        } else {
-          try{ localStorage.setItem("arcus_reset_paginas_v1_"+u.uid,"1"); }catch(e){}
-          mesclar(d.progresso);
-          if(d.estado) mesclar(d.estado.lidas);
-        }
+        /* migracao de reset APAGADA: paginas/posicao nunca zeram
+           sozinhas, so a pessoa. Nuvem sempre entra na uniao. */
+        mesclar(d.progresso);
+        if(d.estado) mesclar(d.estado.lidas);
       }catch(e){}
     }
     nuvemMesclada = true;
@@ -5843,7 +5873,7 @@ telaPerfilAutora = async nick => {
     const mapa=usuarioAtual?lerJ("arcus_lidas_"+usuarioAtual.uid,{}):{};
     /* exato e podado: obra apagada nao entra; sem catalogo confirmado,
        soma local (ainda nao da pra saber o que morreu) */
-    if((LIVROS||[]).length||window.__arcusCatalogoPronto===true){
+    if(window.__arcusCatalogoPronto===true){
       const validos=new Set((LIVROS||[]).map(l=>String(l.id)));
       return Object.keys(mapa||{}).reduce((s,id)=>
         s+(validos.has(String(id))?(Number(mapa[id])||0):0),0);
@@ -5864,28 +5894,11 @@ telaPerfilAutora = async nick => {
     });
   }
 
-  /* 13: migracao unica local (a da nuvem fica na camada de paginas) */
-  function migracaoPaginasLocal(){
-    if(!usuarioAtual) return;
-    const chave="arcus_reset_paginas_v1_"+usuarioAtual.uid;
-    try{ if(localStorage.getItem(chave)) return; }catch(e){ return; }
-    try{
-      localStorage.setItem("arcus_lidas_"+usuarioAtual.uid,"{}");
-      localStorage.setItem("arcus_posicoes_"+usuarioAtual.uid,"{}");
-      localStorage.removeItem("arcus_livros_lidos_"+usuarioAtual.uid);
-      const d=lerJ("arcus_"+usuarioAtual.uid,{}); d.lidas={}; d.progresso={};
-      try{ for(const k in progresso) delete progresso[k]; }catch(e){}
-      localStorage.setItem("arcus_"+usuarioAtual.uid,JSON.stringify(d));
-      localStorage.setItem(chave,"1");
-    }catch(e){}
-    (LIVROS||[]).forEach(l=>l.lidas=0);
-    window.__paginasLidasCacheN=0; window.__livrosLidosCacheN=0;
-  }
+  /* migracao local de reset APAGADA: nada zera sozinho */
 
   /* ---------- perfil: contagens exatas + botao Atualizar aplicativo (15) ---------- */
   const telaPerfil16=telaPerfil;
   telaPerfil=async()=>{
-    migracaoPaginasLocal();
     await telaPerfil16();
     if(aba!=="perfil") return;
     /* 15: botao em Configuracoes */
@@ -5930,7 +5943,6 @@ telaPerfilAutora = async nick => {
   };
   const telaLivro16=telaLivro;
   telaLivro=async id=>{
-    migracaoPaginasLocal();
     await telaLivro16(id);
     const l=(LIVROS||[]).find(x=>x.id===id);
     if(!l||!document.querySelector(".detalhe-topo")) return;
@@ -6998,21 +7010,10 @@ telaPerfilAutora = async nick => {
      cache na hora e na nuvem sem nunca encolher. */
   let mapaLidas14={}, posicoes14={}, timerNuvem14=null, uidProgresso14=null;
   function catalogoPronto14(){
-    return (typeof LIVROS!=="undefined"&&LIVROS.length>0)
-      || window.__arcusCatalogoPronto===true;
+    return window.__arcusCatalogoPronto===true;
   }
-  function idValido14(id){
-    return !catalogoPronto14()
-      || LIVROS.some(l=>String(l.id)===String(id));
-  }
-  function podarProgresso14(){
-    if(!catalogoPronto14()) return;
-    for(const id in mapaLidas14) if(!idValido14(id)) delete mapaLidas14[id];
-    for(const id in posicoes14)
-      if(id!=="_ultimo"&&!idValido14(id)) delete posicoes14[id];
-    if(posicoes14._ultimo!=null&&!idValido14(posicoes14._ultimo))
-      delete posicoes14._ultimo;
-  }
+  function idValido14(id){ return true; /* preserva sempre */ }
+  function podarProgresso14(){ /* apagado: poda nao apaga progresso/posicao */ }
   function mesclarLidas14(fonte){
     if(!fonte||typeof fonte!=="object") return;
     for(const id in fonte){
@@ -7030,7 +7031,7 @@ telaPerfilAutora = async nick => {
       if(Array.isArray(p)&&p.length>=2){
         /* sem uniao por maximo: vale a posicao mais recente (carimbo),
            e posicao sem pagina contada nao entra */
-        if(!(mapaLidas14[id]>0)) { delete posicoes14[id]; continue; }
+        /* posicao/Continuar lendo nunca some por pagina nao contada */
         const atual=posicoes14[id];
         if(!atual||(Number(p[2])||0)>=(Number(atual[2])||0))
           posicoes14[id]=[p[0],p[1],Number(p[2])||0];
@@ -7050,17 +7051,13 @@ telaPerfilAutora = async nick => {
       if(n>(l.lidas||0)) l.lidas=n;
     });
     if(typeof progresso!=="undefined"){
-      for(const id in posicoes14){
-        if(mapaLidas14[id]>0) progresso[id]=posicoes14[id];
-        else { delete posicoes14[id]; delete progresso[id]; }
-      }
-      if(posicoes14._ultimo!=null&&!(mapaLidas14[posicoes14._ultimo]>0)){
-        delete posicoes14._ultimo; delete progresso._ultimo;
-      }
+      for(const id in posicoes14) progresso[id]=posicoes14[id];
     }
     podarProgresso14();
-    const total=Object.values(mapaLidas14).reduce((s,n)=>s+(Number(n)||0),0);
-    window.__paginasLidasCacheN=total; /* exato: obra apagada sai do total */
+    const total=catalogoPronto14()
+      ? Object.keys(mapaLidas14).reduce((s,id)=>s+(LIVROS.some(l=>String(l.id)===String(id))?(Number(mapaLidas14[id])||0):0),0)
+      : Object.values(mapaLidas14).reduce((s,n)=>s+(Number(n)||0),0);
+    window.__paginasLidasCacheN=total; /* visivel; registro fora do catalogo guardado */
     return total;
   }
   function guardarProgressoLocal14(){
@@ -7071,8 +7068,8 @@ telaPerfilAutora = async nick => {
       localStorage.setItem("arcus_posicoes_"+usuarioAtual.uid,JSON.stringify(posicoes14));
       const d=lerJ13("arcus_"+usuarioAtual.uid,{})||{};
       const legado=d.lidas||{};
-      for(const id in legado) if(!(id in mapaLidas14)) delete legado[id];
-      for(const id in mapaLidas14) legado[id]=mapaLidas14[id];
+      for(const id in mapaLidas14) legado[id]=Math.max(Number(legado[id])||0,Number(mapaLidas14[id])||0);
+      for(const id in legado) if(Number(legado[id])>(Number(mapaLidas14[id])||0)) mapaLidas14[id]=Number(legado[id]);
       d.lidas=legado;
       localStorage.setItem("arcus_"+usuarioAtual.uid,JSON.stringify(d));
     }catch(e){}
@@ -7130,17 +7127,19 @@ telaPerfilAutora = async nick => {
       mesclarPosicoes14(lerJ13("arcus_posicoes_"+u.uid,{}));
     }
     const snapshotLidas={...mapaLidas14}, snapshotPos={...posicoes14};
-    let resetJaFeito=false;
-    try{ resetJaFeito=!!localStorage.getItem("arcus_reset_paginas_v1_"+u.uid); }catch(e){}
     await carregarPerfil14(u);
-    /* migracao antiga nao zera de novo quem ja passou por ela */
-    if(resetJaFeito){ mesclarLidas14(snapshotLidas); mesclarPosicoes14(snapshotPos); }
+    /* uniao sempre: nenhuma camada zera paginas/posicao sozinha */
+    mesclarLidas14(snapshotLidas); mesclarPosicoes14(snapshotPos);
     if(db){
       try{
         const d=(await db.collection("usuarios").doc(u.uid).get()).data()||{};
-        if(d.resetPaginasV1||resetJaFeito){
-          mesclarLidas14(d.progresso);
-          if(d.estado){ mesclarLidas14(d.estado.lidas); mesclarPosicoes14(d.estado.progresso); }
+        mesclarLidas14(d.progresso);
+        if(d.estado){ mesclarLidas14(d.estado.lidas); mesclarPosicoes14(d.estado.progresso); }
+        if(Array.isArray(d.estante)&&d.estante.length&&typeof estanteIds!=="undefined"){
+          let rem14=[]; try{ rem14=JSON.parse(localStorage.getItem("arcus_estante_removidos_"+u.uid)||"[]")||[]; }catch(e){}
+          const remSet14=new Set(rem14.map(String));
+          estanteIds=[...new Set([...(estanteIds||[]),...d.estante].map(String))]
+            .filter(id=>!remSet14.has(id)).map(id=>isNaN(Number(id))?id:Number(id));
         }
       }catch(e){}
     }
@@ -7773,7 +7772,8 @@ telaPerfilAutora = async nick => {
     const antes=limpoAtual.slice(0,Math.max(0,pos));
     return {
       negrito:antes.lastIndexOf(FMT_MARCAS.negrito[0])>antes.lastIndexOf(FMT_MARCAS.negrito[1]),
-      italico:antes.lastIndexOf(FMT_MARCAS.italico[0])>antes.lastIndexOf(FMT_MARCAS.italico[1])};
+      italico:antes.lastIndexOf(FMT_MARCAS.italico[0])>antes.lastIndexOf(FMT_MARCAS.italico[1]),
+      sublinhado:antes.lastIndexOf(FMT_MARCAS.sublinhado[0])>antes.lastIndexOf(FMT_MARCAS.sublinhado[1])};
   }
   /* largura de um trecho do modelo medido por trechos formatados:
      cada trecho com seu negrito/italico, nao a palavra inteira */
@@ -7814,10 +7814,15 @@ telaPerfilAutora = async nick => {
     return mapa;
   }
   function xNoSegmentoEditor(seg,offset,k){
-    const ate=Math.max(seg.ini,Math.min(offset,seg.fim));
+    /* ate pode passar do fim do segmento: o espaco recem-digitado
+       fica DEPOIS da ultima palavra (fora do segmento) e o caret
+       tem que avancar a largura dele na hora, antes da proxima
+       letra. Antes o clamp em seg.fim prendia o caret no fim da
+       palavra e o espaco parecia nao ter acontecido. */
+    const ate=Math.max(seg.ini,offset);
     const largura=medirTrechoEditor(limpoAtual.slice(seg.ini,ate),k,
       estadoFmtEditor(seg.ini));
-    return Math.min(seg.dir,seg.esq+largura);
+    return seg.esq+largura;
   }
   function offsetPorPontoEditor(x,y,k){
     const lay=layoutEditor(k), geo=lay.geo, segs=lay.segmentos;
@@ -7867,11 +7872,30 @@ telaPerfilAutora = async nick => {
   }
   /* posicao desenhada (x,y) de um offset nos segmentos da folha */
   function posicaoOffsetEditor(offset,segmentos,geo,k){
-    const seg=segmentos.find(sg=>offset<sg.fim&&offset>=sg.ini)
-      ||segmentos.find(sg=>offset<=sg.fim)
+    if(!segmentos.length) return {x:geo.esq,y:geo.topo+geo.titulo};
+    const seg=segmentos.find(sg=>offset<sg.fim&&offset>=sg.ini);
+    if(seg) return {x:Math.min(seg.dir,xNoSegmentoEditor(seg,offset,k)),y:seg.y};
+    /* cursor depois do fim de um segmento so com espaco/marcador
+       no meio (espaco recem-digitado, ainda sem proxima palavra):
+       avanca a largura do espaco na mesma linha; se estourar a
+       coluna, desce pra linha seguinte. Quebra de paragrafo no
+       meio desce pro comeco do paragrafo novo. */
+    let anterior=null;
+    segmentos.forEach(sg=>{ if(sg.fim<=offset) anterior=sg; });
+    if(anterior){
+      const meio=limpoAtual.slice(anterior.fim,offset);
+      if(/^[ \uE010-\uE015]*$/.test(meio)){
+        const x=xNoSegmentoEditor(anterior,offset,k);
+        if(x<=anterior.dir+0.5) return {x:x,y:anterior.y};
+        return {x:geo.esq,y:Math.min(geo.fundo-geo.linha,anterior.y+geo.linha)};
+      }
+      if(/^\n+$/.test(meio.replace(/[\uE010-\uE015]/g,"")))
+        return {x:geo.esq,y:Math.min(geo.fundo-geo.linha,
+          anterior.y+geo.linha+geo.gap)};
+    }
+    const seg2=segmentos.find(sg=>offset<=sg.fim)
       ||segmentos[segmentos.length-1];
-    if(!seg) return {x:geo.esq,y:geo.topo+geo.titulo};
-    return {x:xNoSegmentoEditor(seg,offset,k),y:seg.y};
+    return {x:Math.min(seg2.dir,xNoSegmentoEditor(seg2,offset,k)),y:seg2.y};
   }
   /* alcas desenhadas embaixo das pontas: cursor sozinho tem uma;
      selecao tem DUAS (inicio/fim), arrastaveis pra expandir pelo
@@ -7980,7 +8004,9 @@ telaPerfilAutora = async nick => {
       segmentosDesenho.forEach((seg,i)=>{
         const ini=Math.max(seg.ini,selIniEditor), fim=Math.min(seg.fim,selFimEditor);
         if(fim<=ini) return;
-        const x1=xNoSegmentoEditor(seg,ini,k), x2=xNoSegmentoEditor(seg,fim,k);
+        const x1=Math.min(seg.dir,xNoSegmentoEditor(seg,ini,k));
+        const x2=Math.min(seg.dir,xNoSegmentoEditor(seg,
+          fim===seg.fim&&selFimEditor>fim?selFimEditor:fim,k));
         desejados.push({chave:"sel"+i,tag:"div",editavel:false,texto:"",
           estilo:"position:absolute;left:"+x1.toFixed(1)+"px;top:"+(seg.y+2*k).toFixed(1)
             +"px;width:"+Math.max(3,x2-x1).toFixed(1)+"px;height:"+((seg.altura||geo.linha)-4*k).toFixed(1)
@@ -8075,8 +8101,27 @@ telaPerfilAutora = async nick => {
     };
     reconciliar(folha,desejados);
     reconciliar(camadaImagensEditor(),desejadosImgs);
-    atualizarControlesImg(); atualizarContador();
+    atualizarControlesImg(); atualizarContador(); atualizarBotoesFmtEditor();
     sincronizarOculto(!!opcoes.manterFoco);
+  }
+  /* B/I/U aceso = formatacao ativa no cursor ou em toda a
+     selecao. Sem isso clicar nao mudava nada na tela e a pessoa
+     so descobria ao escrever. */
+  function atualizarBotoesFmtEditor(){
+    const botoes=document.querySelectorAll("[data-fmt]");
+    if(!botoes.length) return;
+    const sel=selecaoEditor();
+    const estado=estadoFmtEditor(sel.ini);
+    botoes.forEach(b=>{
+      const tipo=b.dataset.fmt;
+      const ativo=sel.fim>sel.ini
+        ? trechoTodoFormatado(limpoAtual.substring(sel.ini,sel.fim),tipo)
+        : !!estado[tipo];
+      b.setAttribute("aria-pressed",ativo?"true":"false");
+      b.style.background=ativo?"linear-gradient(135deg,#7c3aed,#db2777)":"";
+      b.style.color=ativo?"#fff":"";
+      b.style.boxShadow=ativo?"0 0 0 2px rgba(219,39,119,.55),0 6px 16px rgba(124,58,237,.45)":"";
+    });
   }
   function renderImgs(){ desenharFolhaEditor(); }
   function pintarTituloEditor(){ desenharFolhaEditor(); }
@@ -8472,9 +8517,9 @@ telaPerfilAutora = async nick => {
       +'</div></div></div>'
       +'<div class="card">'
       +'<div class="ferramentas" style="display:grid;grid-template-columns:repeat(3,44px) 1fr;gap:8px;margin-bottom:14px;align-items:stretch">'
-      +'<button class="btn sec btn-ferramenta" style="height:44px;padding:0;display:flex;align-items:center;justify-content:center" onclick="formatarPagina(\'negrito\')"><b>B</b></button>'
-      +'<button class="btn sec btn-ferramenta" style="height:44px;padding:0;display:flex;align-items:center;justify-content:center" onclick="formatarPagina(\'italico\')"><i>I</i></button>'
-      +'<button class="btn sec btn-ferramenta" style="height:44px;padding:0;display:flex;align-items:center;justify-content:center" onclick="formatarPagina(\'sublinhado\')"><u>U</u></button>'
+      +'<button class="btn sec btn-ferramenta" style="height:44px;padding:0;display:flex;align-items:center;justify-content:center" data-fmt="negrito" aria-pressed="false" onclick="formatarPagina(\'negrito\')"><b>B</b></button>'
+      +'<button class="btn sec btn-ferramenta" style="height:44px;padding:0;display:flex;align-items:center;justify-content:center" data-fmt="italico" aria-pressed="false" onclick="formatarPagina(\'italico\')"><i>I</i></button>'
+      +'<button class="btn sec btn-ferramenta" style="height:44px;padding:0;display:flex;align-items:center;justify-content:center" data-fmt="sublinhado" aria-pressed="false" onclick="formatarPagina(\'sublinhado\')"><u>U</u></button>'
       +'<button class="btn sec btn-ferramenta" style="height:44px;padding:0;display:flex;align-items:center;justify-content:center" onclick="abrirTituloCapitulo()">Título</button>'
       +'<label class="btn sec" style="grid-column:1/-1;height:44px;padding:0;display:flex;align-items:center;justify-content:center;cursor:pointer">Inserir imagem<input type="file" accept="image/*" style="display:none" onchange="inserirImagemPagina(this)"></label>'
       +'<button class="btn sec" id="btn-editar-imagem" style="grid-column:1/-1;height:44px;padding:0;display:flex;align-items:center;justify-content:center" onclick="alternarModoEditarImagem()">Editar imagem já inserida</button>'
@@ -8889,7 +8934,8 @@ telaPerfilAutora = async nick => {
          formatado; par vazio some na limpeza ao salvar */
       limpoAtual=limpoAtual.slice(0,sel.ini)+par[0]+par[1]+limpoAtual.slice(sel.ini);
       selIniEditor=selFimEditor=sel.ini+1;
-      sincronizar(); desenharFolhaEditor(); sincronizarOculto(true); salvarRascunho();
+      sincronizar(); desenharFolhaEditor(); sincronizarOculto(true);
+      atualizarBotoesFmtEditor(); salvarRascunho();
       return;
     }
     const trecho=limpoAtual.substring(sel.ini,sel.fim);
@@ -9257,6 +9303,7 @@ telaPerfilAutora = async nick => {
     layoutEditor:layoutEditor,offsetPorPontoEditor:offsetPorPontoEditor,
     selecionarPalavraEditor:selecionarPalavraEditor,posicaoOffsetEditor:posicaoOffsetEditor,
     xNoSegmentoEditor:xNoSegmentoEditor,desenharFolhaEditor:desenharFolhaEditor,
+    estadoFmtEditor:estadoFmtEditor,atualizarBotoesFmtEditor:atualizarBotoesFmtEditor,
     definirEditorTeste:function(e){ e=e||{};
       limpoAtual=e.limpo||""; imagensAtual=e.imagens||[];
       paginaEditorAtual=e.pagina||0;
@@ -10397,7 +10444,6 @@ telaPerfilAutora = async nick => {
      da conta anterior na conta nova. Agora trocar de uid zera o estado
      antes de carregar o que e daquela conta. */
   var ultimoUid="";
-  var limpezaAtivaUid="";
   function zerarEstadoConta(){
     try{ estanteIds=[]; }catch(e){}
     try{ seguindo=[]; }catch(e){}
@@ -10429,79 +10475,21 @@ telaPerfilAutora = async nick => {
     var sairAntesFinal=sairConta;
     sairConta=function(){ zerarEstadoConta(); ultimoUid=""; return sairAntesFinal(); };
   }
-  /* limpeza unica da conta ja contaminada: paginas/estante sem nenhuma
-     posicao de leitura salva = numero inventado de outra conta */
-  function posicoesVazias(uid){
-    var p=lerJ("arcus_posicoes_"+uid,{});
-    return !p||Object.keys(p).filter(function(k){return k!=="_ultimo";}).length===0;
-  }
-  if(typeof carregarPerfil==="function"){
-    var carregarPerfilAntesFinal=carregarPerfil;
-    carregarPerfil=async function(u){
-      prepararConta(u&&u.uid);
-      var r=await carregarPerfilAntesFinal(u);
-      try{
-        var uid=u.uid, flag="arcus_limpeza_conta_v2_"+uid;
-        if(!localStorage.getItem(flag)&&posicoesVazias(uid)){
-          var mapa=lerJ("arcus_lidas_"+uid,{});
-          var soma=Object.values(mapa||{}).reduce(function(s,n){return s+(Number(n)||0);},0);
-          var estCache=lerJ("arcus_estante_"+uid,[]);
-          if(soma>0||(Array.isArray(estCache)&&estCache.length)){
-            limpezaAtivaUid=uid;
-            estanteIds=[];
-            if(typeof LIVROS!=="undefined") LIVROS.forEach(function(l){ l.lidas=0; });
-            window.__paginasLidasCacheN=0;
-            localStorage.setItem("arcus_lidas_"+uid,"{}");
-            localStorage.setItem("arcus_estante_"+uid,"[]");
-            localStorage.removeItem("arcus_estante_qtd_"+uid);
-            var d=lerJ("arcus_"+uid,{})||{}; d.lidas={}; d.estanteIds=[];
-            localStorage.setItem("arcus_"+uid,JSON.stringify(d));
-            if(typeof db!=="undefined"&&db) db.collection("usuarios").doc(uid).set(
-              {estante:[],progresso:{},estado:{estanteIds:[],lidas:{},progresso:{}}},
-              {merge:true}).catch(function(){});
-          }
-        }
-        localStorage.setItem(flag,"1");
-      }catch(e){}
-      return r;
-    };
-  }
-  /* enquanto a limpeza vale, camada antiga nao regrava numero inventado */
-  try{
-    var setItemAntes=localStorage.setItem.bind(localStorage);
-    localStorage.setItem=function(k,v){
-      try{
-        if(limpezaAtivaUid&&uidAtual()===limpezaAtivaUid&&posicoesVazias(limpezaAtivaUid)){
-          if(k==="arcus_lidas_"+limpezaAtivaUid){
-            var m=JSON.parse(v||"{}");
-            var s=Object.values(m||{}).reduce(function(a,n){return a+(Number(n)||0);},0);
-            if(s>0) v="{}";
-          }
-          if(k==="arcus_estante_"+limpezaAtivaUid&&v&&v!=="[]") v="[]";
-          if(k==="arcus_estante_qtd_"+limpezaAtivaUid) return;
-        }
-      }catch(e){}
-      return setItemAntes(k,v);
-    };
-  }catch(e){}
+  /* limpeza v2 APAGADA: estante/paginas/posicao nunca zeram sozinhos */
 
   /* numeros do perfil sempre da conta logada */
   function pintarNumerosConta(){
     if(!appEl||!appEl.querySelector(".stat")) return;
     var uid=uidAtual(); if(!uid) return;
     var mapa=lerJ("arcus_lidas_"+uid,{});
-    var paginas=posicoesVazias(uid)&&limpezaAtivaUid===uid?0
-      :Object.values(mapa||{}).reduce(function(s,n){return s+(Number(n)||0);},0);
+    var paginas=Object.values(mapa||{}).reduce(function(s,n){return s+(Number(n)||0);},0);
     /* dono unico = fonte unica: numero exato da soma local ja podada;
        Math.max aqui fazia o total nunca encolher apos apagar obra e
        brigava com a fonte unica em loop (congelava o Perfil) */
-    if(!(posicoesVazias(uid)&&limpezaAtivaUid===uid)){
-      window.__paginasLidasCacheN=paginas;
-    }
+    window.__paginasLidasCacheN=paginas;
     var ids=(typeof estanteIds!=="undefined"?estanteIds:[])||[];
     var removidos=new Set((lerJ("arcus_estante_removidos_"+uid,[])||[]).map(String));
     var naEstante=[...new Set(ids.map(String))].filter(function(id){return !removidos.has(id);}).length;
-    if(limpezaAtivaUid===uid&&posicoesVazias(uid)) naEstante=0;
     appEl.querySelectorAll(".stat").forEach(function(st){
       var caixaStats=st.closest?st.closest(".stats"):null;
       if(caixaStats&&/ganhos do mês/.test(caixaStats.textContent)) return;
@@ -10544,7 +10532,6 @@ telaPerfilAutora = async nick => {
     telaEstante=function(){
       catalogoDoCache();
       var uid=uidAtual();
-      if(uid&&limpezaAtivaUid===uid&&posicoesVazias(uid)){ try{ estanteIds=[]; }catch(e){} }
       var r=telaEstanteAntesFinal();
       try{
         var temLivro=!!appEl.querySelector(".lombada");
@@ -11213,31 +11200,31 @@ telaPerfilAutora = async nick => {
      livros que nao existem mais no catalogo) para as duas contas baterem
      no mesmo numero e o loop nunca comecar. */
   function podarEstante(){
+    /* APAGADA a poda por catalogo: id fora do catalogo so ESCONDE
+       da tela/contagem, o registro fica guardado local+nuvem e
+       volta se a obra voltar. So sai quem a pessoa removeu. */
     try{
-      if(typeof estanteIds==="undefined"||typeof LIVROS==="undefined"||!LIVROS.length)
-        return 0;
-      var validos=new Set(LIVROS.map(function(l){ return String(l.id); }));
+      if(typeof estanteIds==="undefined") return 0;
       var uid=uidAtual();
       var removidos=new Set((uid?lerJ("arcus_estante_removidos_"+uid,[]):[]).map(String));
-      var antes=estanteIds.length;
-      var podados=[...new Set(estanteIds.map(String))]
-        .filter(function(id){ return validos.has(id)&&!removidos.has(id); })
+      var guardados=[...new Set(estanteIds.map(String))]
+        .filter(function(id){ return !removidos.has(id); })
         .map(function(id){ return isNaN(Number(id))?id:Number(id); });
-      if(podados.length!==antes){
-        estanteIds=podados;
-        if(uid){
-          try{
-            localStorage.setItem("arcus_estante_"+uid,JSON.stringify(podados));
-            if(podados.length)
-              localStorage.setItem("arcus_estante_qtd_"+uid,String(podados.length));
-            else localStorage.removeItem("arcus_estante_qtd_"+uid);
-            var legado=lerJ("arcus_"+uid,{})||{};
-            legado.estanteIds=podados;
-            localStorage.setItem("arcus_"+uid,JSON.stringify(legado));
-          }catch(e){}
-        }
+      estanteIds=guardados;
+      if(uid){
+        try{
+          localStorage.setItem("arcus_estante_"+uid,JSON.stringify(guardados));
+          var legado=lerJ("arcus_"+uid,{})||{};
+          legado.estanteIds=guardados;
+          localStorage.setItem("arcus_"+uid,JSON.stringify(legado));
+        }catch(e){}
       }
-      return podados.length;
+      /* contagem visivel: catalogo completo esconde fora dele */
+      if(window.__arcusCatalogoPronto===true&&typeof LIVROS!=="undefined"){
+        var validos=new Set(LIVROS.map(function(l){ return String(l.id); }));
+        return guardados.filter(function(id){ return validos.has(String(id)); }).length;
+      }
+      return guardados.length;
     }catch(e){ return 0; }
   }
   if(typeof telaPerfil==="function"){
@@ -12000,15 +11987,17 @@ window.__arcusLimitePuro=(function(){
   function reconciliarIds(atuais,lidas,progresso,livros,removidos){
     var validos=new Set((livros||[]).map(function(l){return String(l.id);}));
     var rem=new Set((removidos||[]).map(String));
+    /* preserva todos (fora do catalogo so esconde); so removido
+       explicito pela pessoa sai */
     var ids=new Set((atuais||[]).map(String).filter(function(id){
-      return validos.has(id)&&!rem.has(id); }));
+      return !rem.has(id); }));
     Object.keys(lidas||{}).forEach(function(id){
-      if(Number(lidas[id])>0&&validos.has(String(id))&&!rem.has(String(id)))
+      if(Number(lidas[id])>0&&!rem.has(String(id)))
         ids.add(String(id));
     });
     Object.keys(progresso||{}).forEach(function(id){
       if(id.charAt(0)==="_") return;
-      if(validos.has(String(id))&&!rem.has(String(id))) ids.add(String(id));
+      if(!rem.has(String(id))) ids.add(String(id));
     });
     (livros||[]).forEach(function(l){
       if(Number(l.lidas)>0&&!rem.has(String(l.id))) ids.add(String(l.id));
@@ -12024,20 +12013,13 @@ window.__arcusLimitePuro=(function(){
       if(Number(l.lidas)>0)
         mapa[l.id]=Math.max(Number(mapa[l.id])||0,Number(l.lidas)||0);
     });
-    /* obra apagada sai do mapa: total encolhe igual a fonte unica */
-    if((typeof LIVROS!=="undefined"&&LIVROS.length)
-       ||window.__arcusCatalogoPronto===true){
-      var validos=new Set((typeof LIVROS!=="undefined"?LIVROS:[])
-        .map(function(l){ return String(l.id); }));
-      Object.keys(mapa).forEach(function(id){
-        if(!validos.has(String(id))) delete mapa[id]; });
-    }
+    /* obra fora do catalogo: registro guardado, so esconde da tela */
     return mapa;
   }
   function reconciliarEstante(){
     try{
       var uid=uidAtual();
-      if(!uid||typeof LIVROS==="undefined"||!LIVROS.length) return null;
+      if(!uid) return null;
       var removidos=lerJ("arcus_estante_removidos_"+uid,[])||[];
       var mapa=mapaLidas(uid);
       var prog=(typeof progresso!=="undefined"&&progresso)?progresso:{};
@@ -12057,13 +12039,19 @@ window.__arcusLimitePuro=(function(){
         try{
           if(typeof db!=="undefined"&&db)
             db.collection("usuarios").doc(uid)
-              .set({estante:ids,estado:{estanteIds:ids,lidas:mapa}},{merge:true})
+              .set({estante:ids,progresso:mapa,estado:{estanteIds:ids,lidas:mapa,progresso:lerJ("arcus_posicoes_"+uid,{})||{}}},{merge:true})
               .catch(function(){});
         }catch(e){}
       }
       /* numeros do perfil da mesma fonte: soma do mapa, estante reconciliada */
+      var catalogoCompleto=window.__arcusCatalogoPronto===true;
+      var validosVis=new Set((typeof LIVROS!=="undefined"?LIVROS:[])
+        .map(function(l){ return String(l.id); }));
       var paginas=Object.keys(mapa).reduce(function(s,id){
-        return s+(Number(mapa[id])||0); },0);
+        return s+((!catalogoCompleto||validosVis.has(String(id)))?(Number(mapa[id])||0):0); },0);
+      var estanteVisivel=catalogoCompleto
+        ? ids.filter(function(id){ return validosVis.has(String(id)); }).length
+        : ids.length;
       window.__paginasLidasCacheN=paginas; /* exato, sem Math.max */
       /* mapa podado persiste mesmo se a estante nao mudou */
       gravarJ("arcus_lidas_"+uid,mapa);
@@ -12073,8 +12061,8 @@ window.__arcusLimitePuro=(function(){
         var rot=st.querySelector("small"),val=st.querySelector("b");
         if(!rot||!val) return;
         var t=rot.textContent.trim();
-        if(t==="na estante"&&val.textContent!==String(ids.length))
-          val.textContent=String(ids.length);
+        if(t==="na estante"&&val.textContent!==String(estanteVisivel))
+          val.textContent=String(estanteVisivel);
         if(t==="páginas lidas"&&val.textContent!==String(paginas))
           val.textContent=String(paginas);
       });
@@ -12545,8 +12533,11 @@ function arcusFonteUnica(fontes, livros, removidos, catalogoPronto){
   var rem = new Set((removidos||[]).map(String));
   var tipoId = {}, porId = {};
   (livros||[]).forEach(function(l){ if(l&&l.id!=null){ tipoId[String(l.id)] = l.id; porId[String(l.id)]=l; } });
-  var temCatalogo = Object.keys(tipoId).length > 0 || catalogoPronto===true;
-  function valido(id){ return !temCatalogo || Object.prototype.hasOwnProperty.call(tipoId,String(id)); }
+  var temCatalogo = catalogoPronto===true;
+  /* valido = preserva o registro sempre (fora do catalogo so
+     esconde); visivel = esta no catalogo completo */
+  function valido(id){ return true; }
+  function visivel(id){ return !temCatalogo || Object.prototype.hasOwnProperty.call(tipoId,String(id)); }
   function idReal(id){ return Object.prototype.hasOwnProperty.call(tipoId,String(id)) ? tipoId[String(id)] : (isNaN(Number(id))?id:Number(id)); }
 
   var lidas = {}, posicoes = {}, estante = new Set();
@@ -12568,7 +12559,7 @@ function arcusFonteUnica(fontes, livros, removidos, catalogoPronto){
       if(id==="_ultimo") return;
       var p = mapa[id];
       if(!(Array.isArray(p) && p.length>=2 && valido(id))) return;
-      if(!(lidas[String(id)]>0)) return;
+      /* posicao/Continuar lendo preserva mesmo sem pagina contada */
       var cap = Math.max(1, Number(p[0])||1), pag = Math.max(0, Number(p[1])||0);
       var quando = Number(p[2])||0;
       var livro = porId[String(id)];
@@ -12576,16 +12567,6 @@ function arcusFonteUnica(fontes, livros, removidos, catalogoPronto){
       if(caps && caps.length){
         cap = Math.min(cap, caps.length);
         pag = Math.min(pag, Math.max(0,(Number(caps[cap-1])||1)-1));
-        var indice = pag;
-        for(var i=0;i<cap-1;i++) indice += Number(caps[i])||0;
-        if(indice > lidas[String(id)]){
-          /* recua pra pagina seguinte a ultima contada */
-          var resto = lidas[String(id)]; cap = 1;
-          while(cap < caps.length && resto >= (Number(caps[cap-1])||0)){
-            resto -= Number(caps[cap-1])||0; cap++;
-          }
-          pag = Math.min(resto, Math.max(0,(Number(caps[cap-1])||1)-1));
-        }
       }
       var atual = posicoes[String(id)];
       if(!atual || quando >= (Number(atual[2])||0))
@@ -12609,13 +12590,16 @@ function arcusFonteUnica(fontes, livros, removidos, catalogoPronto){
     if(!rem.has(id)) estante.add(id);
   });
   var ids = [...estante].map(idReal);
-  var paginas = Object.keys(lidas).reduce(function(s,id){ return s+lidas[id]; },0);
+  var idsVisiveis = ids.filter(function(id){ return visivel(id); });
+  var paginas = Object.keys(lidas).reduce(function(s,id){
+    return s+(visivel(id)?lidas[id]:0); },0);
   var lidos = 0;
   (livros||[]).forEach(function(l){
     var total = arcusTotalPaginasCaps(l.paginasCaps) || Number(l.paginas)||0;
     if(estante.has(String(l.id)) && total>0 && (lidas[String(l.id)]||0) >= total) lidos++;
   });
-  return {estante:ids, lidas:lidas, posicoes:posicoes, paginas:paginas, lidos:lidos};
+  return {estante:ids, estanteVisivel:idsVisiveis, lidas:lidas,
+    posicoes:posicoes, paginas:paginas, lidos:lidos};
 }
 /*FONTE-UNICA-PURO-FIM*/
 (function(){
@@ -12657,7 +12641,7 @@ function arcusFonteUnica(fontes, livros, removidos, catalogoPronto){
       if(total>0) l.paginas=total;
     });
     window.__paginasLidasCacheN=c.paginas;
-    window.__estanteCacheN=c.estante.length;
+    window.__estanteCacheN=(c.estanteVisivel||c.estante).length;
   }
   function persistir(uid,c){
     gravarJ("arcus_lidas_"+uid,c.lidas);
@@ -12734,7 +12718,7 @@ function arcusFonteUnica(fontes, livros, removidos, catalogoPronto){
       var rot=st.querySelector("small"), val=st.querySelector("b");
       if(!rot||!val) return;
       var t=rot.textContent.trim(), novo=null;
-      if(t==="na estante") novo=String(c.estante.length);
+      if(t==="na estante") novo=String((c.estanteVisivel||c.estante).length);
       else if(t==="páginas lidas") novo=String(c.paginas);
       else if(t==="livros lidos") novo=String(c.lidos);
       if(novo!=null&&val.textContent!==novo) val.textContent=novo;
@@ -12762,7 +12746,7 @@ function arcusFonteUnica(fontes, livros, removidos, catalogoPronto){
     var naEstante=/Minha estante/.test(appEl.textContent||"");
     if(!naEstante) return;
     var lombadas=appEl.querySelectorAll(".lombada").length;
-    if(lombadas===canonico.estante.length) return;
+    if(lombadas===(canonico.estanteVisivel||canonico.estante).length) return;
     redesenhando=true;
     try{ if(typeof telaEstante==="function") telaEstante(); }catch(e){}
     redesenhando=false;
