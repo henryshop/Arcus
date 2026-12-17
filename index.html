@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#17102b">
-<script>window.ARCUS_VERSAO = "2026-12-17 07:35";</script>
+<script>window.ARCUS_VERSAO = "2026-12-17 07:55";</script>
 <script>
 /* ===== boot seguro: independe do app; nunca fica em carregando/preto ===== */
 (function(){
@@ -7378,16 +7378,17 @@ telaPerfilAutora = async nick => {
      como marcadores; nunca aparecem na folha nem na leitura */
   let nomeCapituloAtual="", tituloCapituloAtual=null;
   function extrairMetaCapitulo(texto){
-    let nome="", titulo=null;
+    let nome="", titulo=null, quebrasV2=false;
     const limpo=String(texto||"")
+      .replace(/\[quebras-v2\]\n?/g,()=>{ quebrasV2=true; return ""; })
       .replace(/\[nome-capitulo:([^\]]*)\]/g,(m,v)=>{ try{nome=decodeURIComponent(v);}catch(e){} return ""; })
       .replace(/\[titulo-capitulo:([^\]]*)\]/g,(m,v)=>{ try{titulo=JSON.parse(decodeURIComponent(v));}catch(e){} return ""; });
-    return {nome:nome||"",titulo:titulo&&titulo.texto?titulo:null,texto:limpo};
+    return {nome:nome||"",titulo:titulo&&titulo.texto?titulo:null,texto:limpo,quebrasV2:quebrasV2};
   }
   function marcaMetaCapitulo(nome,titulo){
     if(nome===undefined) nome=nomeCapituloAtual;
     if(titulo===undefined) titulo=tituloCapituloAtual;
-    let m="";
+    let m="[quebras-v2]\n";
     if(nome) m+="[nome-capitulo:"+encodeURIComponent(nome)+"]\n";
     if(titulo&&titulo.texto)
       m+="[titulo-capitulo:"+encodeURIComponent(JSON.stringify(titulo))+"]\n";
@@ -7396,11 +7397,34 @@ telaPerfilAutora = async nick => {
   window.__nomeCapituloEditor=function(v){ nomeCapituloAtual=String(v||"").trim(); salvarRascunho(); };
   window.__arcusMetaCapitulo={extrair:extrairMetaCapitulo,
     atual:()=>({nome:nomeCapituloAtual,titulo:tituloCapituloAtual})};
+  /* quebras v2: 1 Enter = desce uma linha; 2 Enters = uma linha
+     em branco (paragrafo); cada Enter a mais soma uma em branco,
+     teto de 5 linhas em branco seguidas = 6 quebras. Pontas NAO
+     sao aparadas: linha em branco no comeco/fim ocupa altura e o
+     cursor desce nela. */
   function normalizarTexto(t){
     return String(t||"")
       .replace(/\r\n?/g,"\n").replace(/\t/g," ")
-      .split("\n").map(l=>l.replace(/[ ]+$/,"").replace(/ {3,}/g,"  ")).join("\n")
-      .replace(/\n{3,}/g,"\n\n").trim();
+      .split("\n").map(l=>l.replace(/^[ ]+/,"").replace(/[ ]+$/,"").replace(/ {3,}/g,"  ")).join("\n")
+      .replace(/\n{7,}/g,"\n\n\n\n\n\n");
+  }
+  /* texto antigo/colado (sem marcador): quebra simples de linha
+     colada do Word junta com espaco (fala com travessao mantem a
+     quebra) e paragrafo antigo (linha em branco) continua com
+     uma linha em branco. So na entrada: o modelo vira quebras v2. */
+  function normalizarTextoAntigo(t){
+    const bruto=String(t||"").replace(/\r\n?/g,"\n").replace(/\t/g," ")
+      .replace(/\n{3,}/g,"\n\n");
+    return bruto.split(/\n\n+/).map(bloco=>{
+      return bloco.split("\n").reduce((acc,linha)=>{
+        linha=linha.trim().replace(/ {3,}/g,"  ");
+        if(!linha) return acc;
+        if(!acc) return linha;
+        if(/\uE016$/.test(acc)) return acc+linha;
+        if(/^[-—–]/.test(linha)) return acc+"\n"+linha;
+        return acc+" "+linha;
+      },"");
+    }).filter(Boolean).join("\n\n");
   }
   function semDobro(t){
     const s=normalizarTexto(t);
@@ -7552,9 +7576,12 @@ telaPerfilAutora = async nick => {
         +img.x+","+img.y+","+img.largura)+"_" +ocorrencias[chaveSrc];
       if(vistos.has(img.id)) img.id=img.id+"_"+ocorrencias[chaveSrc]+"_"+imagens.length;
       vistos.add(img.id); imagens.push(img);
-      return "\n";
-    }).replace(/\n{3,}/g,"\n\n");
-    return {limpo:limparMarcadoresFmt(normalizarTexto(converterFmtAntigo(limpo))).texto,imagens,nome:meta.nome,titulo:meta.titulo};
+      return "";
+    });
+    const convertido=converterFmtAntigo(limpo);
+    const base=meta.quebrasV2?normalizarTexto(convertido)
+      :normalizarTextoAntigo(convertido);
+    return {limpo:limparMarcadoresFmt(base).texto,imagens,nome:meta.nome,titulo:meta.titulo,quebrasV2:meta.quebrasV2};
   }
   function marcaImg(img){
     return "[imagem:"+img.src+"|id="+(img.id||"img"+hashCurtoArcus(img.src.length+"|"+img.src.slice(0,64)))
@@ -7580,7 +7607,7 @@ telaPerfilAutora = async nick => {
   function montarPagina(limpo,imagens){
     const base=normalizarTexto(limpo);
     const marcas=(imagens||[]).map(marcaImg);
-    return [base].concat(marcas).filter(Boolean).join("\n\n");
+    return "[quebras-v2]\n"+base+marcas.join("");
   }
   function refluirPaginas(){
     const todasImgs=[];
@@ -7591,8 +7618,8 @@ telaPerfilAutora = async nick => {
     });
     /* capitulo inteiro pela regua da leitura (dividirEmPaginas do
        layout): texto contorna a imagem e o excesso pula de pagina */
-    const completo=marcaMetaCapitulo()+[limpos.filter(Boolean).join("\n")]
-      .concat(todasImgs.map(marcaImg)).filter(Boolean).join("\n\n");
+    const completo=marcaMetaCapitulo()+limpos.join("")
+      +todasImgs.map(marcaImg).join("");
     paginasEditor=dividirEmPaginas(completo);
     if(paginaEditorAtual>=paginasEditor.length) paginaEditorAtual=paginasEditor.length-1;
     if(paginaEditorAtual<0) paginaEditorAtual=0;
@@ -7624,13 +7651,58 @@ telaPerfilAutora = async nick => {
     imagemSel=id?imagensAtual.findIndex(x=>x.id===id):-1;
     return imagemSel;
   }
+  /* o textarea oculto mora NA posicao do cursor desenhado, nao no
+     fundo da folha: quando o teclado abre, o navegador rola pra
+     revelar o elemento focado -- ancorado no fundo, a tela pulava
+     pro fim da folha ao selecionar/editar em qualquer lugar. */
+  function ancorarOcultoEditor(){
+    const ta=campoOcultoEditor(), folha=campoEditor();
+    if(!ta||!folha) return null;
+    const largura=folha.clientWidth||360;
+    const k=Math.min(1.25,Math.max(0.5,largura/360));
+    const geo=geoEditor(k);
+    const segs=segmentosRender.length?segmentosRender:layoutEditor(k).segmentos;
+    const pos=posicaoOffsetEditor(selIniEditor,segs,geo,k);
+    ta.style.left=Math.max(0,pos.x-1)+"px";
+    ta.style.top=pos.y+"px";
+    ta.style.height=Math.max(18,geo.linha)+"px";
+    ultimaPosCaretEditor={x:pos.x,y:pos.y,k:k};
+    return pos;
+  }
+  /* rola o MINIMO e so se a linha do cursor ficar abaixo do
+     teclado (visualViewport encolhido). Selecionar, digitar ou
+     trocar de pagina com a linha visivel nao mexe a tela; fechar
+     o teclado tambem nao puxa de volta. */
+  let rafViewportEditor=0, viewportEditorLigado=false;
+  function ajustarCursorAcimaTeclado(){
+    cancelAnimationFrame(rafViewportEditor);
+    rafViewportEditor=requestAnimationFrame(()=>{
+      const ta=campoOcultoEditor(), folha=campoEditor();
+      if(!ta||!folha||document.activeElement!==ta||modoEditarImagem) return;
+      const vv=window.visualViewport;
+      if(!vv) return;
+      if(vv.height>window.innerHeight-80) return; /* teclado fechado */
+      ancorarOcultoEditor();
+      const r=ta.getBoundingClientRect();
+      const limite=vv.offsetTop+vv.height-10;
+      if(r.bottom>limite) window.scrollBy(0,r.bottom-limite);
+    });
+  }
+  function ligarViewportEditor(){
+    if(viewportEditorLigado||!window.visualViewport) return;
+    viewportEditorLigado=true;
+    window.visualViewport.addEventListener("resize",ajustarCursorAcimaTeclado);
+  }
   function sincronizarOculto(focar){
     const ta=campoOcultoEditor(); if(!ta) return;
     sincronizandoOculto=true;
     try{
       if(!compondoEditor&&ta.value!==limpoAtual) ta.value=limpoAtual;
       valorOcultoEditor=ta.value;
-      if(focar&&!modoEditarImagem) ta.focus({preventScroll:true});
+      ancorarOcultoEditor();
+      /* ja focado nao refoca: refocar fazia o navegador rolar de novo */
+      if(focar&&!modoEditarImagem&&document.activeElement!==ta)
+        ta.focus({preventScroll:true});
       if(document.activeElement===ta&&!compondoEditor){
         const ini=Math.max(0,Math.min(selIniEditor,ta.value.length));
         const fim=Math.max(ini,Math.min(selFimEditor,ta.value.length));
@@ -7656,12 +7728,15 @@ telaPerfilAutora = async nick => {
   /* modelo de paragrafos explicito: cada paragrafo com seu offset
      no texto da pagina (quebra de paragrafo nunca vira espaco) */
   function paragrafosExplicitos(texto){
-    const t=String(texto||""), pars=[]; let busca=0;
-    t.split(/\n\n+/).forEach(par=>{
-      if(!par) return;
-      const ini=t.indexOf(par,busca); busca=ini+par.length;
-      pars.push({texto:par,ini:ini,fim:ini+par.length});
-    });
+    const t=String(texto||""), pars=[];
+    let ini=0;
+    const re=/\n+/g; let m;
+    while((m=re.exec(t))){
+      pars.push({texto:t.slice(ini,m.index),ini:ini,fim:m.index,
+        quebras:Math.min(6,m[0].length)});
+      ini=m.index+m[0].length;
+    }
+    pars.push({texto:t.slice(ini),ini:ini,fim:t.length,quebras:0});
     return pars;
   }
   function tituloAlturaEditor(){
@@ -7676,18 +7751,32 @@ telaPerfilAutora = async nick => {
   function layoutEditor(k){
     const L=window.__arcusLayout;
     const geo=geoEditor(k);
-    const pars=paragrafosExplicitos(limpoAtual).map(p=>p.texto);
+    const unidadesEd=paragrafosExplicitos(limpoAtual);
+    const pars=unidadesEd.map(p=>p.texto+"\n".repeat(p.quebras||0));
     let linhas;
     if(L&&L.layoutPaginaFixa){
       linhas=L.layoutPaginaFixa(pars,imagensAtual,geo,paginaEditorAtual===0).linhas;
     }else{
-      linhas=pars.map((p,i)=>({y:geo.topo+i*(geo.linha+geo.gap),
-        segmentos:[{esq:geo.esq,dir:geo.dir,palavras:p.split(/\s+/).filter(Boolean)}]}));
+      let yAlt=geo.topo+geo.titulo;
+      linhas=[];
+      unidadesEd.forEach(p=>{
+        linhas.push({y:yAlt,unidade:unidadesEd.indexOf(p),
+          segmentos:p.texto?[{esq:geo.esq,dir:geo.dir,palavras:p.texto.split(/\s+/).filter(Boolean)}]:[]});
+        yAlt+=geo.linha+Math.max(0,(p.quebras||0)-1)*geo.linha;
+      });
     }
     /* offsets de cada segmento no texto da pagina */
     let ponteiro=0;
     const segmentos=[];
     linhas.forEach(linha=>{
+      if(linha.branco||!linha.segmentos.length){
+        const un=unidadesEd[linha.unidade]||{ini:0,fim:0};
+        const off=linha.branco?Math.min(limpoAtual.length,un.fim+(linha.ordemBranco||1))
+          :un.ini;
+        segmentos.push({y:linha.y,esq:geo.esq,dir:geo.dir,altura:geo.linha,
+          quebra:false,palavras:[],texto:"",ini:off,fim:off,branco:true});
+        return;
+      }
       linha.segmentos.forEach(seg=>{
         let ini=-1,fim=-1;
         seg.palavras.forEach(palavra=>{
@@ -7892,7 +7981,7 @@ telaPerfilAutora = async nick => {
   /* posicao desenhada (x,y) de um offset nos segmentos da folha */
   function posicaoOffsetEditor(offset,segmentos,geo,k){
     if(!segmentos.length) return {x:geo.esq,y:geo.topo+geo.titulo};
-    const seg=segmentos.find(sg=>offset<sg.fim&&offset>=sg.ini);
+    const seg=segmentos.find(sg=>sg.branco?offset===sg.ini:(offset<sg.fim&&offset>=sg.ini));
     if(seg) return {x:Math.min(seg.dir,xNoSegmentoEditor(seg,offset,k)),y:seg.y};
     /* cursor depois do fim de um segmento so com espaco/marcador
        no meio (espaco recem-digitado, ainda sem proxima palavra):
@@ -7908,9 +7997,10 @@ telaPerfilAutora = async nick => {
         if(x<=anterior.dir+0.5) return {x:x,y:anterior.y};
         return {x:geo.esq,y:Math.min(geo.fundo-geo.linha,anterior.y+geo.linha)};
       }
-      if(/^\n+$/.test(meio.replace(/[\uE010-\uE016]/g,"")))
+      const soQuebras=meio.replace(/[\uE010-\uE016]/g,"");
+      if(/^\n+$/.test(soQuebras))
         return {x:geo.esq,y:Math.min(geo.fundo-geo.linha,
-          anterior.y+geo.linha+geo.gap)};
+          anterior.y+soQuebras.length*geo.linha)};
     }
     const seg2=segmentos.find(sg=>offset<=sg.fim)
       ||segmentos[segmentos.length-1];
@@ -7993,6 +8083,7 @@ telaPerfilAutora = async nick => {
           +(24*k)+"px "+(28*k)+"px "+(6*k)+"px;box-sizing:border-box;pointer-events:none;z-index:1"});
     }
     segmentosDesenho.forEach((seg,i)=>{
+      if(seg.branco) return;
       desejados.push({chave:"seg"+i,tag:"span",seg:seg,
         html:htmlFormatadoEditor(seg.texto),
         estilo:"position:absolute;left:"+seg.esq.toFixed(1)+"px;top:"+seg.y.toFixed(1)
@@ -8001,7 +8092,7 @@ telaPerfilAutora = async nick => {
           +"text-align:left;font-family:Georgia,'Times New Roman',serif;font-size:"
           +geo.fonte.toFixed(2)+"px;line-height:"+geo.linha.toFixed(1)+"px;color:#33261a;z-index:1;pointer-events:none"});
     });
-    if(!segmentosDesenho.length){
+    if(!segmentosDesenho.some(seg=>!seg.branco)){
       desejados.push({chave:"dica",tag:"div",editavel:false,texto:"Toque para escrever…",
         estilo:"position:absolute;left:"+geo.esq+"px;top:"+(geo.topo+geo.titulo)
           +"px;font-family:Georgia,serif;font-style:italic;font-size:"+geo.fonte
@@ -8111,6 +8202,7 @@ telaPerfilAutora = async nick => {
     reconciliar(camadaImagensEditor(),desejadosImgs);
     atualizarControlesImg(); atualizarContador(); atualizarBotoesFmtEditor();
     sincronizarOculto(!!opcoes.manterFoco);
+    if(taEditor&&document.activeElement===taEditor) ajustarCursorAcimaTeclado();
   }
   /* B/I/U aceso = formatacao ativa no cursor ou em toda a
      selecao. Sem isso clicar nao mudava nada na tela e a pessoa
@@ -8249,15 +8341,16 @@ telaPerfilAutora = async nick => {
   function textoCapituloDe(paginas,nome,titulo){
     const limpos=[],imgs=[];
     (paginas||[]).forEach((p,i)=>{
-      const r=parseImgs(p); if(r.limpo) limpos.push(r.limpo);
+      const r=parseImgs(p); limpos.push(r.limpo);
       r.imagens.forEach(img=>{ img.pagina=i; imgs.push(img); });
     });
-    const limpo=semDobro(limpos.join("\n"));
+    const limpo=semDobro(limpos.join(""));
     /* salvar repagina com a imagem reservando espaco: texto nunca
        fica atras dela e o excesso vai pra pagina seguinte */
-    const completo=[limpo].concat(imgs.map(marcaImg)).filter(Boolean).join("\n\n");
+    const completo=limpo+imgs.map(marcaImg).join("");
     const meta=marcaMetaCapitulo(nome,titulo);
-    return meta+dividirEmPaginas(meta+completo).filter(Boolean).join("\n\n");
+    return meta+dividirEmPaginas(meta+completo)
+      .map(pg=>pg.replace(/\[quebras-v2\]\n?/g,"")).join("");
   }
   function textoCapitulo(){
     sincronizar();
@@ -8692,9 +8785,9 @@ telaPerfilAutora = async nick => {
       +'<div class="campo"><label>Texto</label>'
       +'<div id="caixa-pagina-editor" style="position:relative;width:100%;max-width:360px;aspect-ratio:360/560;margin:0 auto">'
       /* folha SO desenho; quem captura teclado e o textarea oculto */
-      +'<div id="pagina-editor" role="textbox" aria-multiline="true" aria-label="Texto do capítulo" style="position:absolute;inset:0;width:100%;height:100%;background:linear-gradient(105deg,#efe3c8 0%,#fffdf5 12%,#fffdf5 88%,#f3e8cf 100%);color:#33261a;border-radius:6px 16px 16px 6px;box-shadow:inset 16px 0 26px rgba(120,84,40,.20);overflow:hidden;outline:none;touch-action:pan-y;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none"></div>'
+      +'<div id="pagina-editor" role="textbox" aria-multiline="true" aria-label="Texto do capítulo" style="position:absolute;inset:0;width:100%;height:100%;background:linear-gradient(105deg,#efe3c8 0%,#fffdf5 12%,#fffdf5 88%,#f3e8cf 100%);color:#33261a;border-radius:6px 16px 16px 6px;box-shadow:inset 16px 0 26px rgba(120,84,40,.20);overflow:hidden;outline:none;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none"></div>'
       +'<div id="camada-imagens-editor" style="position:absolute;inset:0;overflow:hidden;border-radius:6px 16px 16px 6px;pointer-events:none;z-index:2"></div>'
-      +'<textarea id="editor-oculto" aria-label="Digite o texto do capítulo" spellcheck="true" autocomplete="off" autocapitalize="sentences" style="position:absolute;left:0;bottom:0;width:2px;height:2px;opacity:0;pointer-events:none;font-size:16px;border:0;padding:0;resize:none"></textarea></div>'
+      +'<textarea id="editor-oculto" aria-label="Digite o texto do capítulo" spellcheck="true" autocomplete="off" autocapitalize="sentences" style="position:absolute;left:28px;top:30px;width:2px;height:24px;opacity:0;pointer-events:none;font-size:16px;border:0;padding:0;resize:none"></textarea></div>'
       +'<div id="img-controles" style="display:none;flex-direction:column;gap:10px;margin-top:10px;padding:12px;border:1px solid rgba(34,197,94,.55);border-radius:14px">'
       +'<b style="font-size:13px">Imagem selecionada</b>'
       +'<label style="font-size:12px;font-weight:700">Tamanho<input type="range" id="img-tamanho" min="15" max="100" value="70" style="width:100%"></label>'
@@ -8723,9 +8816,9 @@ telaPerfilAutora = async nick => {
     document.querySelectorAll(".btn-ferramenta").forEach(b=>{
       b.addEventListener("mousedown",e=>e.preventDefault());
     });
-    /* Gesto da folha: touch-action:pan-y deixa o navegador rolar a
-       pagina no arrasto vertical (ele assume o gesto e dispara
-       pointercancel). Toque parado posiciona o cursor (so no
+    /* Gesto da folha: touch-action:none e rolagem vertical manual
+       (com pan-y o navegador assumia o arrasto diagonal e a tela
+       rolava junto ao selecionar). Toque parado posiciona o cursor (so no
        pointerup, pra comecar a rolar nao abrir o teclado nem mover
        o cursor); arrasto horizontal seleciona. Antes era
        touch-action:none + preventDefault + captura no pointerdown:
@@ -8735,8 +8828,7 @@ telaPerfilAutora = async nick => {
        compatibilidade sobre a folha (div sem tabindex) e a acao
        padrao dele rouba o foco pro body: teclado subia e baixava
        rapido. Cancelar esse mousedown mantem o foco no textarea
-       sem tocar no gesto: rolagem vertical continua pelo
-       touch-action:pan-y/pointercancel e o toque continua
+       sem tocar no gesto: rolagem vertical continua manual e o toque continua
        posicionando o cursor no pointerup. */
     folha.addEventListener("mousedown",e=>e.preventDefault());
     let gestoFolha=null, rafToque=0, ultimoToqueFolha=null;
@@ -8749,8 +8841,10 @@ telaPerfilAutora = async nick => {
       if(modoEditarImagem) return; /* texto travado editando imagem */
       gestoFolha={id:e.pointerId,x:e.clientX,y:e.clientY,
         ancora:offsetDoToque(e),selecionando:false,porSegurar:false,
+        rolando:false,scrollIni:window.scrollY||0,
         ancoraIni:null,ancoraFim:null,timerSegurar:0,
         selAntes:[selIniEditor,selFimEditor]};
+      try{ folha.setPointerCapture(e.pointerId); }catch(err){}
       /* segurar a palavra seleciona a palavra (com as duas alcas);
          arrastar depois expande a partir dela */
       const g=gestoFolha;
@@ -8772,13 +8866,23 @@ telaPerfilAutora = async nick => {
       if(Math.hypot(dx,dy)>8) clearTimeout(gestoFolha.timerSegurar);
       if(!gestoFolha.selecionando){
         /* mouse seleciona em qualquer direcao; dedo/caneta so no
-           horizontal dominante, senao e rolagem da pagina */
+           horizontal dominante, senao e rolagem da pagina. A folha
+           e touch-action:none e a rolagem vertical e manual: com
+           pan-y o navegador assumia o arrasto diagonal e a tela
+           rolava junto ao selecionar. */
         const querSelecionar=e.pointerType==="mouse"
           ? Math.hypot(dx,dy)>4
           : Math.abs(dx)>8&&Math.abs(dx)>Math.abs(dy);
-        if(!querSelecionar) return;
+        if(!querSelecionar){
+          if(e.pointerType!=="mouse"&&Math.abs(dy)>8
+             &&Math.abs(dy)>=Math.abs(dx)){
+            gestoFolha.rolando=true;
+            window.scrollTo(0,gestoFolha.scrollIni-dy);
+          }
+          return;
+        }
+        if(gestoFolha.rolando) return;
         gestoFolha.selecionando=true;
-        try{ folha.setPointerCapture(e.pointerId); }catch(err){}
       }
       e.preventDefault();
       const pos=offsetDoToque(e);
@@ -8848,7 +8952,7 @@ telaPerfilAutora = async nick => {
       if(e.inputType==="insertParagraph"||e.inputType==="insertLineBreak"){
         e.preventDefault();
         const sel=selecaoEditor();
-        aplicarEdicaoModelo(sel.ini,sel.fim,"\n\n");
+        aplicarEdicaoModelo(sel.ini,sel.fim,"\n");
         sincronizarOculto(true);
       }
       /* backspace no comeco da pagina volta pra pagina anterior
@@ -8928,6 +9032,7 @@ telaPerfilAutora = async nick => {
       if(!imagensAtual.length) modoEditarImagem=false;
       desenharFolhaEditor(); salvarRascunho(); toast("Imagem excluída");
     });
+    ligarViewportEditor();
     desenharFolhaEditor(); atualizarContador();
     requestAnimationFrame(()=>desenharFolhaEditor());
   };
@@ -8941,7 +9046,7 @@ telaPerfilAutora = async nick => {
     if(!texto||modoEditarImagem) return;
     e.preventDefault();
     const sel=selecaoEditor();
-    aplicarEdicaoModelo(sel.ini,sel.fim,normalizarTexto(texto));
+    aplicarEdicaoModelo(sel.ini,sel.fim,normalizarTextoAntigo(texto));
     sincronizarOculto(true);
     toast("Texto organizado em "+paginasEditor.length+" página(s)");
   }
@@ -8949,14 +9054,15 @@ telaPerfilAutora = async nick => {
      Apagou: o texto das paginas seguintes recua e preenche.
      Escreveu e bateu no limite: empurra e cria pagina nova.
      Cursor ancorado por marcadores invisiveis no texto; offset
-     global consistente com a juncao das paginas ("\n" = +1). */
+     global consistente com a juncao exata das paginas (sem
+     quebra inventada entre elas). */
   function limposPaginasEditor(){
     return paginasEditor.map(pg=>parseImgs(pg).limpo);
   }
   function offsetGlobalEditor(pagina,pos){
     const limpos=limposPaginasEditor();
     let acc=0;
-    for(let i=0;i<pagina && i<limpos.length;i++) acc+=limpos[i].length+1;
+    for(let i=0;i<pagina && i<limpos.length;i++) acc+=limpos[i].length;
     return acc+Math.max(0,pos||0);
   }
   function localizarOffsetEditor(offset){
@@ -8964,7 +9070,7 @@ telaPerfilAutora = async nick => {
     let acc=0;
     for(let i=0;i<limpos.length;i++){
       if(offset<=acc+limpos[i].length) return {pagina:i,pos:Math.max(0,offset-acc)};
-      acc+=limpos[i].length+1;
+      acc+=limpos[i].length;
     }
     const ultima=Math.max(0,limpos.length-1);
     return {pagina:ultima,pos:(limpos[ultima]||"").length};
@@ -9042,7 +9148,7 @@ telaPerfilAutora = async nick => {
   function normalizarEditorComCursor(texto,cursor){
     const norm=v=>String(v||"").replace(/\r\n?/g,"\n").replace(/\t/g," ")
       .replace(/ {2,}/g," ").replace(/ +\n/g,"\n").replace(/\n +/g,"\n")
-      .replace(/\n{3,}/g,"\n\n");
+      .replace(/\n{7,}/g,"\n\n\n\n\n\n");
     const t=norm(texto);
     return {texto:t,cursor:Math.min(norm(String(texto||"").slice(0,cursor)).length,t.length)};
   }
@@ -9506,7 +9612,7 @@ telaPerfilAutora = async nick => {
     aplicarDiffTexto:aplicarDiffTexto,alternarFormatoTrecho:alternarFormatoTrecho,
     converterFmtAntigo:converterFmtAntigo,limparMarcadoresFmt:limparMarcadoresFmt,
     htmlFormatadoEditor:htmlFormatadoEditor,semMarcadoresFmt:semMarcadoresFmt,
-    normalizarEditorComCursor:normalizarEditorComCursor,
+    normalizarEditorComCursor:normalizarEditorComCursor,normalizarTextoAntigo:normalizarTextoAntigo,ancorarOcultoEditor:ancorarOcultoEditor,
     proporcaoEfetiva:proporcaoEfetiva,htmlImgRecortada:htmlImgRecortada,
     layoutEditor:layoutEditor,offsetPorPontoEditor:offsetPorPontoEditor,
     selecionarPalavraEditor:selecionarPalavraEditor,posicaoOffsetEditor:posicaoOffsetEditor,
@@ -9599,24 +9705,35 @@ telaPerfilAutora = async nick => {
   });
 
   /* ---------- 2,3,5: paginacao medida unica ---------- */
+  /* quebras v2 (mesma regua editor/leitura/tela cheia):
+     1 quebra desce uma linha, 2 quebras = 1 linha em branco
+     (paragrafo), cada quebra a mais soma 1 em branco, teto de
+     5 em branco seguidas (6 quebras). Texto antigo chega aqui ja
+     convertido pelo parseImgs (paragrafo antigo = 2 quebras). */
   function normalizarParagrafos(texto){
     var t=String(texto||"").replace(/\r\n?/g,"\n").replace(/\t/g," ");
-    /* quebra simples de linha (Word colado, uma palavra por linha) vira espaco;
-       paragrafo de verdade e linha em branco; fala com travessao mantem quebra */
-    t=t.split(/\n{2,}/).map(function(bloco){
-      return bloco.split("\n").reduce(function(acc,linha){
-        linha=linha.trim();
-        if(!linha) return acc;
-        if(!acc) return linha;
-        if(/\uE016$/.test(acc)) return acc+linha;
-        if(/^[-—–]/.test(linha)) return acc+"\n"+linha;
-        return acc+" "+linha;
-      },"");
-    }).reduce(function(acc,bloco){
-      if(!acc) return bloco;
-      return /\uE016$/.test(acc)?acc+bloco:acc+"\n\n"+bloco;
-    },"");
-    return t.replace(/ {2,}/g," ").trim();
+    t=t.split("\n").map(function(l){ return l.trim(); }).join("\n");
+    t=t.replace(/\n{7,}/g,"\n\n\n\n\n\n").replace(/ {2,}/g," ");
+    return t;
+  }
+  /* unidades = trechos entre quebras, cada um com quantas quebras
+     vem depois dele. Unidade vazia so nas pontas (linha em branco
+     no comeco/fim ocupa altura igual). */
+  function unidadesQuebras(texto){
+    var t=normalizarParagrafos(texto), unidades=[], ini=0, m;
+    var re=/\n+/g;
+    while((m=re.exec(t))){
+      unidades.push({texto:t.slice(ini,m.index),
+        quebras:Math.min(6,m[0].length)});
+      ini=m.index+m[0].length;
+    }
+    unidades.push({texto:t.slice(ini),quebras:0});
+    return unidades;
+  }
+  function palavrasUnidade(texto,largura,fonte){
+    return String(texto||"").split(/\s+/).filter(Boolean).reduce(function(acc,pal){
+      return acc.concat(partirPalavraGigante(pal,largura||304,fonte||15));
+    },[]);
   }
   /* regua = clone da folha real: mesmo textarea do editor (fonte, padding,
      largura e altura da folha), texto montado como vai pra folha
@@ -9804,57 +9921,51 @@ telaPerfilAutora = async nick => {
     if(!limpo) return [[]];
     /* incremental: conta linhas pela largura medida em cache
        (canvas), palavra a palavra, sem forcar layout (scrollHeight)
-       a cada palavra tentada -- capitulo grande nao derruba frame.
-       Mesma geometria do layout da leitura/editor: coluna 304,
-       linha 24.75, topo 30, fundo 516, titulo reserva na 1a. */
+       a cada palavra tentada. Mesma geometria do layout da
+       leitura/editor: coluna 304, linha 24.75, topo 30, fundo
+       516, titulo reserva na 1a. Linha em branco ocupa uma linha
+       de altura; cada entrada da pagina guarda as quebras depois
+       dela, pra leitura desenhar o mesmo espacamento. */
     var geoP=geoFixa(0);
     var tituloPrimeira=Math.max(0,546-limiteFn(true));
     var pags=[], atual=[], y=geoP.topo+tituloPrimeira;
-    function novaPagina(){
-      var pagina=atual.filter(Boolean);
-      if(pagina.length) pags.push(pagina);
+    function fecharPagina(){
+      if(atual.length) pags.push(atual);
       atual=[]; y=geoP.topo;
     }
-    limpo.split(/\n\n+/).forEach(function(par){
-      par.split("\n").forEach(function(trecho){
-        var palavras=trecho.split(/\s+/).filter(Boolean).reduce(function(acc,p){
-          return acc.concat(partirPalavraGigante(p,geoP.dir-geoP.esq,geoP.fonte));
-        },[]);
-        if(!palavras.length) return;
-        atual.push("");
-        var linhaAtual=[];
-        palavras.forEach(function(palavra){
-          var wp=larguraPalavra(palavra,geoP.fonte);
-          var larguraColuna=geoP.dir-geoP.esq;
-          var linhasPalavra=wp>larguraColuna?Math.ceil(wp/larguraColuna):1;
-          /* mesma regua do preencherLinha: linha montada inteira */
-          var precisa=larguraLinhaMontada(linhaAtual.concat([palavra]),geoP.fonte);
-          if(linhaAtual.length&&precisa>larguraColuna){
-            y+=geoP.linha; linhaAtual=[]; precisa=wp;
-          }
-          if(y+geoP.linha*linhasPalavra>geoP.fundo+0.01&&atual.some(Boolean)){
-            /* nao cabe nesta pagina: fecha com o trecho parcial
-               incluido e a palavra comeca trecho na pagina nova */
-            pags.push(atual.filter(Boolean));
-            atual=[""]; y=geoP.topo; linhaAtual=[]; precisa=wp;
-          }
-          var antes=atual[atual.length-1];
-          atual[atual.length-1]=antes
-            ?(/\uE016$/.test(antes)?antes+palavra:antes+" "+palavra):palavra;
-          linhaAtual.push(palavra);
-          if(linhasPalavra>1){ y+=geoP.linha*(linhasPalavra-1); linhaAtual=[palavra]; }
-        });
-        y+=geoP.linha+geoP.gap;
-        if(y>geoP.fundo+0.01&&atual.some(Boolean)){
-          /* proximo trecho comeca em pagina nova se esta encheu */
-          var resto=atual.filter(Boolean);
-          if(resto.length){ pags.push(resto); atual=[]; }
-          y=geoP.topo;
+    unidadesQuebras(limpo).forEach(function(un){
+      var palavras=palavrasUnidade(un.texto,geoP.dir-geoP.esq,geoP.fonte);
+      if(!palavras.length){
+        /* unidade vazia (ponta): ocupa uma linha */
+        if(y+geoP.linha>geoP.fundo+0.01&&atual.length) fecharPagina();
+        atual.push("\n".repeat(un.quebras||0));
+        y+=geoP.linha+Math.max(0,(un.quebras||0)-1)*geoP.linha;
+        return;
+      }
+      atual.push("");
+      var linhaAtual=[];
+      palavras.forEach(function(palavra){
+        var wp=larguraPalavra(palavra,geoP.fonte);
+        var larguraColuna=geoP.dir-geoP.esq;
+        var linhasPalavra=wp>larguraColuna?Math.ceil(wp/larguraColuna):1;
+        var precisa=larguraLinhaMontada(linhaAtual.concat([palavra]),geoP.fonte);
+        if(linhaAtual.length&&precisa>larguraColuna){
+          y+=geoP.linha; linhaAtual=[]; precisa=wp;
         }
+        if(y+geoP.linha*linhasPalavra>geoP.fundo+0.01&&atual.length>1||y+geoP.linha*linhasPalavra>geoP.fundo+0.01&&atual[0]){
+          fecharPagina();
+          atual=[""]; y=geoP.topo; linhaAtual=[]; precisa=wp;
+        }
+        var antes=atual[atual.length-1];
+        atual[atual.length-1]=antes
+          ?(/\uE016$/.test(antes)?antes+palavra:antes+" "+palavra):palavra;
+        linhaAtual.push(palavra);
+        if(linhasPalavra>1){ y+=geoP.linha*(linhasPalavra-1); linhaAtual=[palavra]; }
       });
+      atual[atual.length-1]+="\n".repeat(un.quebras||0);
+      y+=geoP.linha+Math.max(0,(un.quebras||0)-1)*geoP.linha;
     });
-    var restoFinal=atual.filter(Boolean);
-    if(restoFinal.length) pags.push(restoFinal);
+    if(atual.length) pags.push(atual);
     return pags.length?pags:[[]];
   }
   function limiteReal(primeira,comTitulo){
@@ -9873,22 +9984,18 @@ telaPerfilAutora = async nick => {
     var limpo=normalizarParagrafos(texto);
     if(!limpo) return [[]];
     var pags=[],atual=[],tam=0;
-    limpo.split(/\n\n+/).forEach(function(par){
-      par.split("\n").forEach(function(trecho){
-        var palavras=trecho.split(/\s+/).filter(Boolean).reduce(function(acc,p){
-          return acc.concat(partirPalavraGigante(p,304,15));
-        },[]);
-        if(!palavras.length) return;
-        var linha="";
-        palavras.forEach(function(palavra){
-          if(tam+linha.length+palavra.length+1>850&&(atual.length||linha)){
-            if(linha){ atual.push(linha); linha=""; }
-            pags.push(atual); atual=[]; tam=0;
-          }
-          linha=linha?(/\uE016$/.test(linha)?linha+palavra:linha+" "+palavra):palavra;
-        });
-        if(linha){ atual.push(linha); tam+=linha.length+2; }
+    unidadesQuebras(limpo).forEach(function(un){
+      var palavras=palavrasUnidade(un.texto,304,15);
+      var linha="";
+      palavras.forEach(function(palavra){
+        if(tam+linha.length+palavra.length+1>850&&(atual.length||linha)){
+          if(linha){ atual.push(linha); linha=""; }
+          pags.push(atual); atual=[]; tam=0;
+        }
+        linha=linha?(/\uE016$/.test(linha)?linha+palavra:linha+" "+palavra):palavra;
       });
+      atual.push(linha+"\n".repeat(un.quebras||0));
+      tam+=linha.length+2+Math.max(0,(un.quebras||0)-1)*45;
     });
     if(atual.length) pags.push(atual);
     return pags.length?pags:[[]];
@@ -10132,16 +10239,11 @@ telaPerfilAutora = async nick => {
   function unidadesDoTexto(texto){
     var limpo=normalizarParagrafos(texto);
     if(!limpo) return [];
-    var unidades=[];
-    limpo.split(/\n\n+/).forEach(function(par){
-      par.split("\n").forEach(function(trecho){
-        var palavras=trecho.split(/\s+/).filter(Boolean).reduce(function(acc,p){
-          return acc.concat(partirPalavraGigante(p,304,15));
-        },[]);
-        if(palavras.length) unidades.push(palavras);
-      });
+    return unidadesQuebras(limpo).map(function(un){
+      var palavras=palavrasUnidade(un.texto,304,15);
+      palavras.quebras=un.quebras||0;
+      return palavras;
     });
-    return unidades;
   }
   function paginarComImagens(texto,imagens,tituloAltura){
     var unidades=unidadesDoTexto(texto);
@@ -10162,29 +10264,51 @@ telaPerfilAutora = async nick => {
         while(u<unidades.length){
           if(y+geo.linha>geo.fundo+0.01) break;
           var palavras=unidades[u];
+          if(!palavras.length){
+            /* unidade vazia da ponta ocupa uma linha */
+            linhas.push({y:y,segmentos:[],unidade:u,branco:false,justificar:false});
+            if(!parsMap[u]){ parsMap[u]=[]; ordemPars.push(u); }
+            y+=geo.linha;
+            for(var b=1;b<(palavras.quebras||0);b++){
+              linhas.push({y:y,segmentos:[],unidade:u,branco:true,ordemBranco:b,justificar:false});
+              y+=geo.linha;
+            }
+            u++; idxPalavra=0;
+            continue;
+          }
           var r=preencherLinha(palavras,idxPalavra,geo,rets,y);
           if(!r.consumidas){
-            /* linha inteira ocupada pela imagem (ou palavra maior que
-               os segmentos): desce ate passar da imagem */
             if(r.temSegmento&&!rets.length){
-              /* palavra sozinha maior que a coluna: fica mesmo assim */
               r={segmentos:[{esq:geo.esq,dir:geo.dir,palavras:[palavras[idxPalavra]]}],
                  consumidas:1,temSegmento:true};
             }else{ y+=geo.linha; continue; }
           }
           idxPalavra+=r.consumidas;
-          var fimParagrafo=idxPalavra>=palavras.length;
+          var fimUnidade=idxPalavra>=palavras.length;
           var avancoLinha=geo.linha+(r.alturaExtra||0);
-          linhas.push({y:y,segmentos:r.segmentos,justificar:!fimParagrafo});
+          linhas.push({y:y,segmentos:r.segmentos,unidade:u,justificar:!fimUnidade});
           if(!parsMap[u]){ parsMap[u]=[]; ordemPars.push(u); }
           r.segmentos.forEach(function(seg){
-            seg.palavras.forEach(function(p){ parsMap[u].push(p); });
+            seg.palavras.forEach(function(pal){ parsMap[u].push(pal); });
           });
           y+=avancoLinha;
-          if(fimParagrafo){ u++; idxPalavra=0; y+=geo.gap; }
+          if(fimUnidade){
+            for(var b2=1;b2<(palavras.quebras||0);b2++){
+              linhas.push({y:y,segmentos:[],unidade:u,branco:true,ordemBranco:b2,justificar:false});
+              y+=geo.linha;
+            }
+            u++; idxPalavra=0;
+          }
         }
         pags.push({
-          pars:ordemPars.map(function(k){ return juntarTokens(parsMap[k]); }),
+          pars:ordemPars.map(function(k){
+            var entrada=juntarTokens(parsMap[k]);
+            /* quebras depois da unidade so quando ela terminou
+               nesta pagina (continuacao nao inventa quebra) */
+            if(k<u||(k===u&&idxPalavra===0))
+              entrada+="\n".repeat(unidades[k].quebras||0);
+            return entrada;
+          }),
           linhas:linhas,imagens:imgsPagina,retangulos:rets
         });
         if(u>=unidades.length) break;
@@ -10198,31 +10322,49 @@ telaPerfilAutora = async nick => {
   /* remonta as linhas de UMA pagina (palavras ja fixas) noutra
      geometria: tela cheia, mesma pagina, so maior */
   function layoutPaginaFixa(pars,imagens,geo,primeira){
-    var unidades=(pars||[]).map(function(p){
-      return String(p).split(/\s+/).filter(Boolean).reduce(function(acc,pal){
-        return acc.concat(partirPalavraGigante(pal,geo.dir-geo.esq,geo.fonte));
-      },[]);
-    }).filter(function(p){ return p.length; });
+    /* pars guardam as quebras depois de cada unidade: remontar
+       na tela cheia/editor usa a mesma altura de linha em branco */
+    var textoLayout=(pars||[]).map(function(p,i,arr){
+      var entrada=String(p);
+      /* entrada antiga sem quebras = paragrafo (linha em branco) */
+      if(i<arr.length-1&&!/\n$/.test(entrada)) entrada+="\n\n";
+      return entrada;
+    }).join("");
+    var unidades=unidadesQuebras(textoLayout).map(function(un){
+      var palavras=palavrasUnidade(un.texto,geo.dir-geo.esq,geo.fonte);
+      palavras.quebras=un.quebras||0;
+      return palavras;
+    });
+    if(unidades.length===1&&!unidades[0].length&&!(unidades[0].quebras)) unidades=[];
     var rets=(imagens||[]).map(function(img){ return retanguloImagem(img,geo); });
     var y=geo.topo+(primeira?geo.titulo:0);
-    var linhas=[];
-    unidades.forEach(function(palavras){
-      var i=0;
-      while(i<palavras.length){
-        var r=preencherLinha(palavras,i,geo,rets,y);
-        if(!r.consumidas){
-          if(r.temSegmento&&!rets.length){
-            r={segmentos:[{esq:geo.esq,dir:geo.dir,palavras:[palavras[i]]}],
-               consumidas:1,temSegmento:true};
-          }else{ y+=geo.linha; continue; }
+    var linhas=[], ultimoFim=y;
+    unidades.forEach(function(palavras,ui){
+      if(!palavras.length){
+        linhas.push({y:y,segmentos:[],unidade:ui,branco:false,justificar:false});
+        y+=geo.linha; ultimoFim=y;
+      }else{
+        var i=0;
+        while(i<palavras.length){
+          var r=preencherLinha(palavras,i,geo,rets,y);
+          if(!r.consumidas){
+            if(r.temSegmento&&!rets.length){
+              r={segmentos:[{esq:geo.esq,dir:geo.dir,palavras:[palavras[i]]}],
+                 consumidas:1,temSegmento:true};
+            }else{ y+=geo.linha; continue; }
+          }
+          i+=r.consumidas;
+          linhas.push({y:y,segmentos:r.segmentos,unidade:ui,justificar:i<palavras.length});
+          y+=geo.linha+(r.alturaExtra||0);
+          ultimoFim=y;
         }
-        i+=r.consumidas;
-        linhas.push({y:y,segmentos:r.segmentos,justificar:i<palavras.length});
-        y+=geo.linha+(r.alturaExtra||0);
       }
-      y+=geo.gap;
+      for(var b=1;b<(palavras.quebras||0);b++){
+        linhas.push({y:y,segmentos:[],unidade:ui,branco:true,ordemBranco:b,justificar:false});
+        y+=geo.linha;
+      }
     });
-    return {linhas:linhas,retangulos:rets,fimY:linhas.length?y-geo.gap:geo.topo};
+    return {linhas:linhas,retangulos:rets,fimY:linhas.length?ultimoFim:geo.topo};
   }
   /* B/I/U na leitura: marcadores invisiveis viram estilo; markdown
      antigo (**negrito**, *italico*, __sublinhado__) tambem renderiza */
@@ -10239,7 +10381,7 @@ telaPerfilAutora = async nick => {
       html+=estilo?'<span style="'+estilo+'">'+esc(trecho)+"</span>":esc(trecho);
       trecho="";
     }
-    var t=String(texto||"");
+    var t=String(texto||"").replace(/\n+$/,"");
     for(var idx=0;idx<t.length;idx++){
       if(t[idx]==="\uE016") continue;
       var info=marcas[t[idx]];
@@ -10247,6 +10389,16 @@ telaPerfilAutora = async nick => {
       else trecho+=t[idx];
     }
     despejar();
+    /* quebras no fim da entrada viram o espacamento real dentro
+       do <p> (margem dele = 16/15 em): 1 quebra anula a margem
+       (desce uma linha), 2+ somam linhas em branco de 1.65em */
+    var quebrasFim=(String(texto||"").match(/\n+$/)||[""])[0].length;
+    if(!t&&quebrasFim) html="&nbsp;";
+    if(quebrasFim===1)
+      html+='<span style="display:block;height:0;margin-bottom:-1.0667em"></span>';
+    else if(quebrasFim>=2)
+      html+='<span style="display:block;height:'
+        +(((quebrasFim-1)*1.65-1.0667).toFixed(4))+'em"></span>';
     return html
       .replace(/\*\*([^*]+)\*\*/g,"<b>$1</b>")
       .replace(/__([^_]+)__/g,"<u>$1</u>")
@@ -10293,7 +10445,7 @@ telaPerfilAutora = async nick => {
     segmentosLinha:segmentosLinha,preencherLinha:preencherLinha,
     layoutPaginaFixa:layoutPaginaFixa,htmlLinhasLayout:htmlLinhasLayout,
     paginarComImagens:paginarComImagens,normalizarParagrafos:normalizarParagrafos,
-    unidadesDoTexto:unidadesDoTexto,larguraPalavra:larguraPalavra,
+    unidadesDoTexto:unidadesDoTexto,unidadesQuebras:unidadesQuebras,larguraPalavra:larguraPalavra,
     partirPalavraGigante:partirPalavraGigante,juntarTokens:juntarTokens,
     larguraTrechoFormatado:larguraTrechoFormatado,larguraLinhaMontada:larguraLinhaMontada,
     htmlFormatado:htmlFormatadoLayout,
@@ -10320,11 +10472,11 @@ telaPerfilAutora = async nick => {
           var marcas=pg.imagens.map(function(img){
             return marcaSegura(Object.assign({},img,{pagina:i}));
           }).filter(Boolean);
-          return [pg.pars.join("\n\n")].concat(marcas).filter(Boolean).join("\n\n");
+          return "[quebras-v2]\n"+pg.pars.join("")+marcas.join("");
         });
       }
       var pags=paginarTexto(r.limpo,r.titulo?"custom":(r.nome?true:"sem"));
-      return pags.map(function(pars){ return pars.join("\n\n"); });
+      return pags.map(function(pars){ return "[quebras-v2]\n"+pars.join(""); });
     };
   }
 
@@ -10344,6 +10496,7 @@ telaPerfilAutora = async nick => {
           }).join("\n\n");
         }).join("\n\n");
         var arte=base.some(function(pg){return pg.arte;});
+        texto=texto.split("\n\n").join("\n\n");
         var pagsCat=paginarTexto(texto).map(function(pars){
           return {texto:pars.map(function(p){return htmlFormatadoLayout(p);})};
         });
