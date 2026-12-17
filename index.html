@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#17102b">
-<script>window.ARCUS_VERSAO = "2026-12-17 11:00";</script>
+<script>window.ARCUS_VERSAO = "2026-12-17 11:15";</script>
 <script>
 /* ===== boot seguro: independe do app; nunca fica em carregando/preto ===== */
 (function(){
@@ -789,7 +789,7 @@ function telaLivro(id){
     <h2>Comentários</h2>
     <div id="comentarios-reais"></div>
     <div class="campo" style="margin-top:16px">
-      <input id="comentario-livro" placeholder="Escreva um comentário e aperte Enter..." onkeydown="if(event.key==='Enter')comentarNoLivro(this)">
+      <input id="comentario-livro" placeholder="Escreva um comentário e aperte Enter..." onkeydown="if(event.key==='Enter'){event.preventDefault();if(!event.repeat)comentarNoLivro(this)}">
     </div>
     <button class="btn sec" style="width:100%;margin-top:8px;color:#fca5a5" onclick="telaDenuncia(${l.id})">Denunciar esta obra</button>
   `);
@@ -877,7 +877,7 @@ function telaComentarios(id){
       <label>Seu comentário</label>
       <textarea id="novo-comentario" rows="3" placeholder="Escreva o que você achou..."></textarea>
     </div>
-    <button class="btn" style="width:100%" onclick="comentar()">Comentar</button>
+    <button class="btn" style="width:100%" onclick="comentar(this)">Comentar</button>
   `);
 }
 function comentar(){
@@ -2513,7 +2513,7 @@ telaComentarios = async id => {
     <h2 style="margin-top:0">Comentários</h2><p class="muted">${l.titulo}</p>
     ${lista.map(c=>`<div class="comentario"><span style="cursor:pointer" onclick="telaPerfilAutora('${esc(c.nome)}')">${avatarDe(c.foto,38,c.nome)}</span><div><b style="cursor:pointer" onclick="telaPerfilAutora('${esc(c.nome)}')">@${esc(c.nome)}</b><p>${esc(c.texto)}</p></div></div>`).join("") || '<p class="muted">Seja a primeira a comentar.</p>'}
     <div class="campo" style="margin-top:18px"><label>Seu comentário</label><textarea id="novo-comentario" rows="3" maxlength="1000"></textarea></div>
-    <button class="btn" style="width:100%" onclick="comentar()">Comentar</button>`);
+    <button class="btn" style="width:100%" onclick="comentar(this)">Comentar</button>`);
 };
 comentar = async () => {
   const texto = document.getElementById("novo-comentario").value.trim();
@@ -3764,7 +3764,7 @@ telaComentarios = async id => {
     <h2 style="margin-top:0">Comentários</h2><p class="muted">${l.titulo}</p>
     ${lista.map(c=>`<div class="comentario"><span style="cursor:pointer" onclick="telaPerfilAutora('${esc(c.nome)}')">${avatarDe(fotosPerfis[c.nome]||(c.nome===meuUsuario?minhaFoto:""),38,c.nome)}</span><div><b style="cursor:pointer" onclick="telaPerfilAutora('${esc(c.nome)}')">@${esc(c.nome)}</b><p>${esc(c.texto)}</p></div></div>`).join("") || '<p class="muted">Seja a primeira a comentar.</p>'}
     <div class="campo" style="margin-top:18px"><label>Seu comentário</label><textarea id="novo-comentario" rows="3" maxlength="1000"></textarea></div>
-    <button class="btn" style="width:100%" onclick="comentar()">Comentar</button>`);
+    <button class="btn" style="width:100%" onclick="comentar(this)">Comentar</button>`);
 };
 
 /* 6: dados da escritora (visualizacoes, leitores, paginas com trava de 5s) */
@@ -10236,26 +10236,44 @@ telaPerfilAutora = async nick => {
     const campo=area.querySelector("textarea");
     campo.focus();
     area.querySelectorAll("button")[1].addEventListener("click",()=>area.remove());
-    area.querySelectorAll("button")[0].addEventListener("click",async()=>{
+    area.querySelectorAll("button")[0].addEventListener("click",async(ev)=>{
+      /* Trava de envio: clique duplo/repetido enquanto publica e
+         ignorado. Idempotencia: a chave unica do rascunho e o
+         payload identico ficam guardados na area; se a rede falhar
+         e ela tentar de novo com o mesmo texto, grava no MESMO
+         documento (doc(chave).set), nunca cria outra resposta. */
+      if(area._enviandoResposta) return;
       const texto=campo.value.trim();
       if(!texto){ toast("A resposta não pode ficar vazia"); return; }
+      area._enviandoResposta=true;
+      const botoes=area.querySelectorAll("button");
+      botoes.forEach(b=>b.disabled=true); campo.disabled=true;
       const fechar=balaoCarregando("Publicando resposta...");
       try{
-        const ref=social(livroId).collection("comentarios").doc();
-        await ref.set({uid:usuarioAtual.uid,nome:meuUsuario,
-          foto:(typeof minhaFoto!=="undefined"&&minhaFoto)||"",
-          texto:texto,quando:Date.now(),respostaA:comId,
-          respostaParaUid:original.uid||""});
+        let pend=area._envioRespostaPendente;
+        if(!pend||pend.texto!==texto){
+          pend={texto:texto,
+            chave:"c_"+Date.now().toString(36)+"_"
+              +Math.random().toString(36).slice(2,12),
+            eventoId:novoEventoIdArcus(),
+            dados:{uid:usuarioAtual.uid,nome:meuUsuario,
+              foto:(typeof minhaFoto!=="undefined"&&minhaFoto)||"",
+              texto:texto,quando:Date.now(),respostaA:comId,
+              respostaParaUid:original.uid||""}};
+          area._envioRespostaPendente=pend;
+        }
+        const ref=social(livroId).collection("comentarios").doc(pend.chave);
+        await ref.set(pend.dados);
         invalidarFonteUnica("comentarios:"+livroId);
         if(original.uid&&original.uid!==usuarioAtual.uid){
           const livro=(typeof LIVROS!=="undefined"?LIVROS:[])
             .find(x=>x.id===livroId);
-          const item={eventoId:novoEventoIdArcus(),
+          const item={eventoId:pend.eventoId,
             tipo:"resposta-comentario",de:meuUsuario,uid:usuarioAtual.uid,
-            foto:(typeof minhaFoto!=="undefined"&&minhaFoto)||"",
+            foto:pend.dados.foto,
             livroId:String(livroId),titulo:livro?livro.titulo:"",
             comentarioId:comId,respostaId:ref.id,texto:texto,
-            quando:Date.now()};
+            quando:pend.dados.quando};
           const destinos=new Set([original.uid]);
           if(original.nome) destinos.add(original.nome);
           if(original.nomeAtual) destinos.add(original.nomeAtual);
@@ -10265,10 +10283,13 @@ telaPerfilAutora = async nick => {
         }
       }catch(e){
         fechar();
+        area._enviandoResposta=false;
+        botoes.forEach(b=>b.disabled=false); campo.disabled=false;
         toast("Não consegui responder: "+(e.code||e.message||"erro"));
         return;
       }
       fechar();
+      area._envioRespostaPendente=null;
       await recarregarComentarios(livroId);
       toast("Resposta publicada");
     });
@@ -10341,7 +10362,7 @@ telaPerfilAutora = async nick => {
       +'</div>'
       +'<div class="campo" style="margin-top:18px"><label>Seu comentário</label>'
       +'<textarea id="novo-comentario" rows="3" maxlength="1000"></textarea></div>'
-      +'<button class="btn" style="width:100%" onclick="comentar()">Comentar</button>');
+      +'<button class="btn" style="width:100%" onclick="comentar(this)">Comentar</button>');
   };
 
   /* ---------- notificacoes da obra: registros reais ----------
@@ -15043,48 +15064,91 @@ function arcusPodePersistirContagem(leituraCompleta){
     if(existente) existente.outerHTML=htmlSeletorComentario();
     else campo.insertAdjacentHTML("beforebegin",htmlSeletorComentario());
   }
-  async function publicarComentario1105(texto){
+  /* Comentario sem duplicar: trava de envio em andamento (Enter
+     repetido/clique duplo ignorados), campo limpo e desabilitado
+     na hora do envio e idempotencia de verdade -- chave unica por
+     rascunho guardada no campo com o payload identico; tentar de
+     novo apos falha de rede grava doc(chave).set no MESMO
+     documento, nunca cria outro comentario. Editar o texto gera
+     chave nova (rascunho novo). */
+  var envioComentarioEmAndamento=false;
+  async function publicarComentario1105(texto,campo){
     var livroId=typeof livroAberto!=="undefined"?livroAberto:null;
     if(!texto||livroId==null||!uidAtual()) return false;
-    var comoArcus=souAdmin()&&comentarComo==="arcus";
-    if(comoArcus) await carregarOficial(true);
-    var dados=comoArcus
-      ? {uid:uidAtual(),nome:oficialNick,foto:oficialCache.foto||"",
-         texto:texto,quando:Date.now(),comoArcus:true}
-      : {uid:uidAtual(),nome:typeof meuUsuario!=="undefined"?meuUsuario:"",
-         foto:(typeof minhaFoto!=="undefined"?minhaFoto:"")||"",
-         texto:texto,quando:Date.now()};
-    var ref=db.collection("social").doc(String(livroId))
-      .collection("comentarios").doc();
-    await ref.set(dados);
-    invalidarFonteUnica("comentarios:"+livroId);
-    if(comoArcus){
-      /* registro interno: so admin le (regra registroArcus) */
-      db.collection("registroArcus").add({
-        tipo:"comentario",livroId:String(livroId),comentarioId:ref.id,
-        adminUid:uidAtual(),
-        adminEmail:(typeof usuarioAtual!=="undefined"&&usuarioAtual&&usuarioAtual.email)||"",
-        adminUsuario:typeof meuUsuario!=="undefined"?meuUsuario:"",
-        quando:Date.now()
-      }).catch(function(){});
+    if(envioComentarioEmAndamento) return null;
+    envioComentarioEmAndamento=true;
+    try{
+      var comoArcus=souAdmin()&&comentarComo==="arcus";
+      if(comoArcus) await carregarOficial(true);
+      var assinatura=String(livroId)+"|"+(comoArcus?"arcus":"eu")+"|"+texto;
+      var pend=campo?campo._envioComentarioPendente:null;
+      if(!pend||pend.assinatura!==assinatura){
+        pend={assinatura:assinatura,
+          chave:"c_"+Date.now().toString(36)+"_"
+            +Math.random().toString(36).slice(2,12),
+          dados:comoArcus
+            ? {uid:uidAtual(),nome:oficialNick,foto:oficialCache.foto||"",
+               texto:texto,quando:Date.now(),comoArcus:true}
+            : {uid:uidAtual(),nome:typeof meuUsuario!=="undefined"?meuUsuario:"",
+               foto:(typeof minhaFoto!=="undefined"?minhaFoto:"")||"",
+               texto:texto,quando:Date.now()}};
+        if(campo) campo._envioComentarioPendente=pend;
+      }
+      var ref=db.collection("social").doc(String(livroId))
+        .collection("comentarios").doc(pend.chave);
+      await ref.set(pend.dados);
+      invalidarFonteUnica("comentarios:"+livroId);
+      if(comoArcus){
+        /* registro interno: so admin le (regra registroArcus);
+           doc(chave) tambem, pra retry nao duplicar o registro */
+        db.collection("registroArcus").doc(pend.chave).set({
+          tipo:"comentario",livroId:String(livroId),comentarioId:ref.id,
+          adminUid:uidAtual(),
+          adminEmail:(typeof usuarioAtual!=="undefined"&&usuarioAtual&&usuarioAtual.email)||"",
+          adminUsuario:typeof meuUsuario!=="undefined"?meuUsuario:"",
+          quando:pend.dados.quando
+        }).catch(function(){});
+      }
+      if(campo) campo._envioComentarioPendente=null;
+      return true;
+    }finally{
+      envioComentarioEmAndamento=false;
     }
-    return true;
   }
   comentarNoLivro=async function(campo){
+    if(!campo||envioComentarioEmAndamento) return;
     var texto=campo.value.trim(); if(!texto) return;
-    try{ await publicarComentario1105(texto); }
-    catch(e){ if(typeof falhou==="function") falhou(); return; }
-    campo.value="";
+    campo.value=""; campo.disabled=true;
+    try{
+      var r=await publicarComentario1105(texto,campo);
+      if(r===null){ campo.value=texto; return; }
+    }catch(e){
+      campo.value=texto;
+      if(typeof falhou==="function") falhou();
+      return;
+    }finally{ campo.disabled=false; }
     if(typeof toast==="function") toast("Comentário publicado");
     if(typeof carregarComentariosLivro==="function")
       carregarComentariosLivro(typeof livroAberto!=="undefined"?livroAberto:null);
   };
-  comentar=async function(){
+  comentar=async function(btn){
+    if(envioComentarioEmAndamento) return;
     var campo=document.getElementById("novo-comentario");
     var texto=campo?campo.value.trim():"";
     if(!texto){ if(typeof toast==="function") toast("Escreve alguma coisa primeiro"); return; }
-    try{ await publicarComentario1105(texto); }
-    catch(e){ if(typeof falhou==="function") falhou(); return; }
+    campo.value=""; campo.disabled=true;
+    if(btn) btn.disabled=true;
+    try{
+      var r=await publicarComentario1105(texto,campo);
+      if(r===null){ campo.value=texto; return; }
+    }catch(e){
+      campo.value=texto;
+      if(typeof falhou==="function") falhou();
+      return;
+    }finally{
+      campo.disabled=false;
+      if(btn) btn.disabled=false;
+    }
     if(typeof telaComentarios==="function")
       await telaComentarios(typeof livroAberto!=="undefined"?livroAberto:null);
     if(typeof toast==="function") toast("Comentário publicado");
