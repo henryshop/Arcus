@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#17102b">
-<script>window.ARCUS_VERSAO = "2026-12-17 09:45";</script>
+<script>window.ARCUS_VERSAO = "2026-12-17 10:35";</script>
 <script>
 /* ===== boot seguro: independe do app; nunca fica em carregando/preto ===== */
 (function(){
@@ -1256,7 +1256,7 @@ function telaNotificacoes(){
     <p class="muted" style="font-size:14px;line-height:1.55">Escolha uma obra para ver os comentários e curtidas dela.</p>
     <div class="lista">
       ${publicadas.map(o=>{
-        const qtd = NOTIFICACOES.filter(n=>n.obra===o.id).length;
+        const qtd = 0;
         return `
         <button class="item" onclick="telaNotificacoesObra('${o.id}')">
           <span style="position:relative;flex:0 0 auto;line-height:0">${o.capa?`<img src="${o.capa}" style="width:54px;height:82px;object-fit:cover;object-position:center top;border-radius:8px">`:`<div class="mini" style="background:${o.cor}">${o.titulo}</div>`}<span class="selo-mini">${seloObra(o.area)}</span></span>
@@ -1264,7 +1264,7 @@ function telaNotificacoes(){
             <h4>${o.titulo}</h4>
             <p>${o.genero} · ${o.capitulos} capítulos</p>
           </div>
-          ${qtd ? `<span class="badge">${qtd}</span>` : ""}
+          <span class="badge" data-notif-obra="${o.id}" style="display:none"></span>
           <span style="font-size:20px;color:var(--muted)">›</span>
         </button>`;
       }).join("")}
@@ -4776,15 +4776,32 @@ telaPerfilAutora = async nick => {
         const snap=await lerVotosSnap(obraId);
         snap.forEach(doc=>{
           const v=doc.data()||{};
-          if(!v.curtiu || doc.id===usuarioAtual.uid) return;
-          const quando=quandoDe(v.quando);
-          itens.set("curtida:"+obraId+":"+doc.id+":"+quando, quando);
+          if(doc.id===usuarioAtual.uid) return;
+          if(v.curtiu){
+            const quando=quandoDe(v.quandoCurtida||v.quando);
+            itens.set("curtida:"+obraId+":"+doc.id+":"+quando, quando);
+          }
+          if(Number(v.nota)>0){
+            const quandoNota=quandoDe(v.quandoNota||v.quando);
+            itens.set("avaliacao:"+obraId+":"+doc.id+":"+quandoNota, quandoNota);
+          }
         });
       }catch(e){}
     }));
     return itens;
   }
 
+  const ehItemObra=chave=>/^(comentario|curtida|avaliacao):/.test(chave);
+  function contarNaoVistas(itens,vistas){
+    const vistasSet=new Set(vistas.ids);
+    return [...itens.entries()].filter(([chave,quando])=>{
+      if(vistasSet.has(chave)) return false;
+      /* item de obra NAO some pelo carimbo geral: so entrando na
+         obra e visualizando (ids marcados la) */
+      if(ehItemObra(chave)) return true;
+      return !(vistas.em && quando && quando<=vistas.em);
+    }).length;
+  }
   async function atualizarBadgeNotificacoes(){
     if(!db || !usuarioAtual || !dentroDoApp || atualizandoBadge) return;
     const segAtual=botaoSegmentoNotificacoes();
@@ -4799,9 +4816,7 @@ telaPerfilAutora = async nick => {
     try{
       const [itens, vistas]=await Promise.all([coletarNotificacoes(), lerVistas()]);
       if(geracao!==geracaoBadge || notificacoesAbertas) return;
-      const vistasSet=new Set(vistas.ids);
-      qtdNaoVistas=[...itens.entries()].filter(([chave,quando])=>
-        !vistasSet.has(chave) && !(vistas.em && quando && quando<=vistas.em)).length;
+      qtdNaoVistas=contarNaoVistas(itens,vistas);
       salvarQtdCache();
       decorarBadgeNotificacoes();
     }catch(e){}
@@ -4815,20 +4830,18 @@ telaPerfilAutora = async nick => {
     notificacoesAbertas=true;
     if(marcandoVistas) return marcandoVistas;
     geracaoBadge++;
-    qtdNaoVistas=0;
-    salvarQtdCache();
-    decorarBadgeNotificacoes();
     if(!db || !usuarioAtual) return Promise.resolve();
     marcandoVistas=(async()=>{
       try{
         const [itens, vistas]=await Promise.all([coletarNotificacoes(), lerVistas()]);
         itens.forEach((quando,chave)=>{
+          if(ehItemObra(chave)) return; /* obra: so some dentro dela */
           if(!vistas.ids.includes(chave)) vistas.ids.push(chave);
           vistas.em=Math.max(vistas.em, quando);
         });
         vistas.em=Math.max(vistas.em, Date.now());
-        salvarVistas(vistas); /* grava as vistas antes de qualquer recontagem */
-        qtdNaoVistas=0;
+        salvarVistas(vistas);
+        qtdNaoVistas=contarNaoVistas(itens,vistas);
         salvarQtdCache();
         decorarBadgeNotificacoes();
       }catch(e){}
@@ -4836,6 +4849,26 @@ telaPerfilAutora = async nick => {
     })();
     return marcandoVistas;
   }
+  /* primeira visualizacao dentro da obra: marca os itens dela e
+     a bolinha some (ou cai pro que restou de outras obras) */
+  window.__marcarObraVistaArcus=async function(obraId){
+    if(!db || !usuarioAtual) return;
+    if(marcandoVistas){ try{ await marcandoVistas; }catch(e){} }
+    geracaoBadge++;
+    try{
+      const [itens, vistas]=await Promise.all([coletarNotificacoes(), lerVistas()]);
+      const prefixos=["comentario:"+obraId+":","curtida:"+obraId+":",
+        "avaliacao:"+obraId+":"];
+      itens.forEach((quando,chave)=>{
+        if(prefixos.some(p=>chave.indexOf(p)===0)
+           &&!vistas.ids.includes(chave)) vistas.ids.push(chave);
+      });
+      salvarVistas(vistas);
+      qtdNaoVistas=contarNaoVistas(itens,vistas);
+      salvarQtdCache();
+      decorarBadgeNotificacoes();
+    }catch(e){}
+  };
 
   /* Curtida nova ganha data, pra uma re-curtida contar como notificacao nova. */
   if(typeof votar==="function"){
@@ -7696,7 +7729,18 @@ telaPerfilAutora = async nick => {
     const segs=segmentosRender.length?segmentosRender:layoutEditor(k).segmentos;
     const pos=posicaoOffsetEditor(selIniEditor,segs,geo,k);
     ta.style.left=Math.max(0,pos.x-1)+"px";
-    ta.style.top=pos.y+"px";
+    /* textarea focado sempre DENTRO da area visivel: se ele morar
+       na linha do cursor atras do teclado, o Chrome puxa a tela
+       pra revelar o campo focado e a pessoa perde onde estava
+       (selecionou, subiu pros botoes B/I/U e a tela voltava).
+       A rolagem e da pessoa: teclado aberto so cria o vao embaixo. */
+    let topoOculto=pos.y;
+    const vvOculto=window.visualViewport, rFolha=folha.getBoundingClientRect();
+    if(vvOculto&&rFolha.height){
+      const minY=8-rFolha.top, maxY=(vvOculto.height-44)-rFolha.top;
+      if(maxY>minY) topoOculto=Math.max(minY,Math.min(maxY,pos.y));
+    }
+    ta.style.top=topoOculto+"px";
     ta.style.height=Math.max(18,geo.linha)+"px";
     ultimaPosCaretEditor={x:pos.x,y:pos.y,k:k};
     return pos;
@@ -7731,11 +7775,17 @@ telaPerfilAutora = async nick => {
     else document.body.style.removeProperty("padding-bottom");
   }
   function ajustarCursorAcimaTeclado(){
+    /* Rolagem e da pessoa (apagado e refeito): teclado aberto so
+       cria o vao embaixo (padding da altura do teclado) pra dar
+       pra rolar ate o fim da pagina com ele aberto; NUNCA puxa a
+       tela pro cursor nem restaura rolagem ao fechar. Antes rolava
+       o minimo pra linha do cursor aparecer -- selecionar o texto
+       e subir pros botoes B/I/U era impossivel, a tela voltava
+       sozinha pra selecao. Quem escolhe onde parar e a pessoa. */
     cancelAnimationFrame(rafViewportEditor);
     rafViewportEditor=requestAnimationFrame(()=>{
       const vv=window.visualViewport;
       if(!vv) return;
-      /* girou o aparelho: a altura cheia antiga nao vale mais */
       if(larguraCheiaEditor&&Math.abs(vv.width-larguraCheiaEditor)>40){
         alturaCheiaEditor=vv.height; larguraCheiaEditor=vv.width;
         tecladoAbertoEditor=false; scrollAntesTecladoEditor=null;
@@ -7746,41 +7796,13 @@ telaPerfilAutora = async nick => {
       larguraCheiaEditor=vv.width;
       if(vv.height>alturaCheiaEditor) alturaCheiaEditor=vv.height;
       const alturaTeclado=alturaCheiaEditor-vv.height;
-      const folha=campoEditor(), ta=campoOcultoEditor();
       if(alturaTeclado>120){
-        /* teclado aberto (ou abrindo): espaco pra rolar primeiro,
-           depois o minimo pra linha do cursor aparecer */
-        if(!tecladoAbertoEditor){
-          tecladoAbertoEditor=true;
-          scrollAntesTecladoEditor=window.scrollY||0;
-          restaurarScrollEditor=null;
-        }
+        tecladoAbertoEditor=true;
         aplicarEspacoTecladoEditor(alturaTeclado);
-        if(!ta||!folha||document.activeElement!==ta||modoEditarImagem) return;
-        ancorarOcultoEditor();
-        const r=ta.getBoundingClientRect();
-        const limite=vv.height-10;
-        if(r.bottom>limite) window.scrollBy(0,r.bottom-limite);
       }else if(tecladoAbertoEditor){
-        /* teclado fechou: tira o espaco e volta pra onde estava
-           antes de abrir -- so dentro do editor; fora dele quem
-           manda na rolagem e a tela nova */
         tecladoAbertoEditor=false;
+        scrollAntesTecladoEditor=null; restaurarScrollEditor=null;
         aplicarEspacoTecladoEditor(0);
-        if(folha&&scrollAntesTecladoEditor!=null){
-          restaurarScrollEditor=scrollAntesTecladoEditor;
-          restaurarScrollAteEditor=Date.now()+400;
-          if(Math.abs((window.scrollY||0)-restaurarScrollEditor)>1)
-            window.scrollTo(0,restaurarScrollEditor);
-        }
-        scrollAntesTecladoEditor=null;
-      }else if(restaurarScrollEditor!=null){
-        /* pan atrasado do Chrome depois de fechar: corrige dentro
-           da janela curta; depois dela a rolagem e da pessoa */
-        if(folha&&Date.now()<restaurarScrollAteEditor
-           &&Math.abs((window.scrollY||0)-restaurarScrollEditor)>1)
-          window.scrollTo(0,restaurarScrollEditor);
-        else restaurarScrollEditor=null;
       }
     });
   }
@@ -7802,13 +7824,8 @@ telaPerfilAutora = async nick => {
       ajustarCursorAcimaTeclado();
       reconferirTecladoEditor();
     });
-    vv.addEventListener("scroll",()=>{
-      /* pan/animacao do navegador logo apos o resize: reconfere.
-         Scroll manual da pessoa, sem resize recente, nao e
-         contrariado -- ela pode olhar outra parte da folha com
-         o teclado aberto. */
-      if(Date.now()-ultimoResizeViewportEditor<700) reconferirTecladoEditor();
-    });
+    /* sem listener de scroll: rolar com o teclado aberto e da
+       pessoa, nada reconfere nem puxa a tela de volta */
   }
   function sincronizarOculto(focar){
     const ta=campoOcultoEditor(); if(!ta) return;
@@ -8379,8 +8396,7 @@ telaPerfilAutora = async nick => {
       /* guarda a distancia dedo->ponta nos DOIS eixos: arrastar
          nao pula (antes so o dy era compensado e o x saltava pro
          centro do dedo) */
-      gesto={id:e.pointerId,ponta:ponta,x:e.clientX,y:e.clientY,
-        dx:e.clientX-(r.left+pos.x),dy:e.clientY-(r.top+pos.y)};
+      gesto={id:e.pointerId,ponta:ponta,x:e.clientX,y:e.clientY};
     });
     el.addEventListener("pointermove",e=>{
       if(!gesto||e.pointerId!==gesto.id) return;
@@ -8388,8 +8404,14 @@ telaPerfilAutora = async nick => {
       const folha=campoEditor(); if(!folha) return;
       const r=folha.getBoundingClientRect();
       const k=(r.width||360)/360;
-      const pos=offsetPorPontoEditor((e.clientX-gesto.dx-r.left)/k,
-        (e.clientY-gesto.dy-r.top)/k,1);
+      /* ponta segue o dedo (20px acima dele, visivel): compensar
+         a distancia dedo->ponta fazia a selecao andar atrasada e
+         selecionar frase/paragrafo era uma briga */
+      const pos=offsetPorPontoEditor((e.clientX-r.left)/k,
+        (e.clientY-20-r.top)/k,1);
+      const vvAlca=window.visualViewport;
+      if(vvAlca&&e.clientY<70) window.scrollBy(0,-14);
+      else if(vvAlca&&e.clientY>vvAlca.height-70) window.scrollBy(0,14);
       if(gesto.ponta==="ini") selIniEditor=Math.min(pos,selFimEditor);
       else if(gesto.ponta==="fim") selFimEditor=Math.max(pos,selIniEditor);
       else selIniEditor=selFimEditor=pos;
@@ -8496,7 +8518,7 @@ telaPerfilAutora = async nick => {
     const alcasVisiveis=mostrarAlcaEditor&&!compondoEditor&&!modoEditarImagem
       &&taEditor&&document.activeElement===taEditor;
     const desenharAlca=(ponta,pos)=>{
-      const tam=Math.max(22,26*k);
+      const tam=Math.max(30,34*k);
       const topoAlca=Math.min(pos.y+geo.linha-2*k,geo.paginaH-tam-2);
       posicoesAlcasEditor[ponta]={x:pos.x,y:pos.y,k:k};
       desejados.push({chave:"alca-"+ponta,tag:"div",editavel:false,alca:true,ponta:ponta,
@@ -8597,7 +8619,7 @@ telaPerfilAutora = async nick => {
         const ponta=chave.slice(5);
         const off=ponta==="ini"?selIniEditor:selFimEditor;
         const pos=posicaoOffsetEditor(off,segmentosDesenho,geo,k);
-        const tam=Math.max(22,26*k);
+        const tam=Math.max(30,34*k);
         el.style.left=(pos.x-tam/2+1).toFixed(1)+"px";
         el.style.top=Math.min(pos.y+geo.linha-2*k,geo.paginaH-tam-2).toFixed(1)+"px";
         posicoesAlcasEditor[ponta]={x:pos.x,y:pos.y,k:k};
@@ -9358,7 +9380,7 @@ telaPerfilAutora = async nick => {
     folha.addEventListener("pointermove",e=>{
       if(!gestoFolha||e.pointerId!==gestoFolha.id||modoEditarImagem) return;
       const dx=e.clientX-gestoFolha.x, dy=e.clientY-gestoFolha.y;
-      if(Math.hypot(dx,dy)>8) clearTimeout(gestoFolha.timerSegurar);
+      if(Math.hypot(dx,dy)>18) clearTimeout(gestoFolha.timerSegurar);
       if(!gestoFolha.selecionando){
         /* mouse seleciona em qualquer direcao; dedo/caneta so no
            horizontal dominante, senao e rolagem da pagina. A folha
@@ -9369,7 +9391,7 @@ telaPerfilAutora = async nick => {
           ? Math.hypot(dx,dy)>4
           : Math.abs(dx)>8&&Math.abs(dx)>Math.abs(dy);
         if(!querSelecionar){
-          if(e.pointerType!=="mouse"&&Math.abs(dy)>8
+          if(e.pointerType!=="mouse"&&Math.abs(dy)>14
              &&Math.abs(dy)>=Math.abs(dx)){
             gestoFolha.rolando=true;
             window.scrollTo(0,gestoFolha.scrollIni-dy);
@@ -9380,6 +9402,9 @@ telaPerfilAutora = async nick => {
         gestoFolha.selecionando=true;
       }
       e.preventDefault();
+      const vvSel=window.visualViewport;
+      if(vvSel&&e.clientY<70) window.scrollBy(0,-14);
+      else if(vvSel&&e.clientY>vvSel.height-70) window.scrollBy(0,14);
       const pos=offsetDoToque(e);
       if(gestoFolha.ancoraIni!=null){
         /* expandindo a partir da palavra segurada */
@@ -9754,7 +9779,7 @@ telaPerfilAutora = async nick => {
     const ta=campoOcultoEditor();
     if(ta&&document.activeElement===ta) ta.blur();
   };
-  formatarPagina=function(tipo){
+  formatarPagina=function(tipo,confirmado){
     if(modoEditarImagem) return;
     /* B/I/U com composicao aberta: commita e repagina antes de
        capturar a selecao, senao o marcador entra num offset e a
@@ -9762,6 +9787,29 @@ telaPerfilAutora = async nick => {
     encerrarComposicaoEditor();
     const sel=selecaoEditor(), par=FMT_MARCAS[tipo];
     if(!par) return;
+    if(sel.ini!==sel.fim&&!confirmado){
+      /* com selecao, confirma antes: Sim aplica so no selecionado;
+         Nao cancela, tira a selecao e nada acontece. Sem selecao
+         o toggle continua direto, sem confirmacao. */
+      const nomeFmt={negrito:"negrito",italico:"itálico",sublinhado:"sublinhado"}[tipo]||tipo;
+      const fundo=document.createElement("div");
+      fundo.style.cssText="position:fixed;inset:0;z-index:1000;background:rgba(10,5,24,.88);display:flex;align-items:center;justify-content:center;padding:18px";
+      fundo.innerHTML='<div class="card" style="width:100%;max-width:420px">'
+        +'<h3 style="margin:0 0 16px">Deseja transformar o texto selecionado em '+nomeFmt+'?</h3>'
+        +'<div style="display:flex;gap:10px">'
+        +'<button class="btn" id="fmt-sim" style="flex:1;background:#16a34a;color:#fff">Sim</button>'
+        +'<button class="btn sec" id="fmt-nao" style="flex:1">Não</button></div></div>';
+      document.body.appendChild(fundo);
+      fundo.querySelector("#fmt-sim").addEventListener("click",()=>{
+        fundo.remove(); formatarPagina(tipo,true);
+      });
+      fundo.querySelector("#fmt-nao").addEventListener("click",()=>{
+        fundo.remove();
+        selIniEditor=selFimEditor=sel.ini; mostrarAlcaEditor=true;
+        desenharFolhaEditor(); sincronizarOculto(true);
+      });
+      return;
+    }
     const estadoIni=estadoFmtEditor(sel.ini)[tipo];
     if(sel.ini===sel.fim){
       /* toggle no cursor: inativo abre o intervalo e o que digitar
@@ -10077,14 +10125,13 @@ telaPerfilAutora = async nick => {
         +'</div></div>'
       : "";
     const seloAutora=(autorUidPorObra[livroId]&&c.uid===autorUidPorObra[livroId])
-      ? ' <span style="font-size:11px;font-weight:800;color:#c4b5fd;border:1px solid rgba(167,139,250,.55);border-radius:999px;padding:2px 8px;vertical-align:2px">Autora</span>'
+      ? ' <span style="font-size:11px;font-weight:800;color:#c4b5fd;border:1px solid rgba(167,139,250,.55);border-radius:999px;padding:2px 8px;vertical-align:2px">Autor(a)</span>'
       : "";
     return '<div class="comentario" id="comentario-'+c.id+'"'
       +(ehResposta?' style="margin-left:34px;border-left:2px solid rgba(167,139,250,.45);padding-left:12px"':"")+'>'
       +'<span style="cursor:pointer" onclick="telaPerfilAutora(\''+esc(nick)+'\')">'
       +avatarDe(fotoComentario(c),38,nick)+'</span>'
       +'<div style="flex:1;min-width:0"><b style="cursor:pointer" onclick="telaPerfilAutora(\''+esc(nick)+'\')">@'+esc(nick)+'</b>'+seloAutora
-      +(c.nomeExibicao?' <span class="muted" style="font-size:12.5px">'+esc(c.nomeExibicao)+'</span>':"")
       +'<p class="texto-comentario">'+esc(c.texto)+'</p></div>'+menu+'</div>';
   }
   function htmlComentarios(lista,livroId){
@@ -10106,6 +10153,7 @@ telaPerfilAutora = async nick => {
     comentariosPrefetch=null;
     if(document.getElementById("comentarios-reais")) await carregarComentariosLivro(livroId);
     else if(document.getElementById("lista-comentarios-arcus")) await telaComentarios(livroId);
+    else if(document.getElementById("lista-notif-obra")) await telaNotificacoesObra(livroId,true);
   }
   window.menuComentarioArcus=function(btn){
     const menu=btn.parentNode.querySelector(".menu-comentario");
@@ -10240,6 +10288,99 @@ telaPerfilAutora = async nick => {
       +'<button class="btn" style="width:100%" onclick="comentar()">Comentar</button>');
   };
 
+  /* ---------- notificacoes da obra: registros reais ----------
+     Antes a tela lia a lista vazia NOTIFICACOES do prototipo: a
+     bolinha contava 3 (comentarios+curtida reais) e dentro da obra
+     nao aparecia nada. Agora le os registros de verdade -- antigos
+     e novos: comentario (com Responder da criadora aqui mesmo),
+     curtida e avaliacao, em ordem da mais nova pra mais antiga.
+     Entrar na obra marca os itens dela como vistos: a bolinha some
+     na primeira visualizacao dentro da obra. */
+  telaNotificacoesObra=async function(id,manterNav){
+    if(!manterNav&&window.__arcusRegistrarNav13)
+      window.__arcusRegistrarNav13("telaNotificacoesObra",[id]);
+    livroAberto=id;
+    const o=(typeof OBRAS!=="undefined"?OBRAS:[]).find(x=>String(x.id)===String(id))
+      ||(typeof LIVROS!=="undefined"?LIVROS:[]).find(x=>String(x.id)===String(id));
+    const botaoFiltro=(valor,rotulo)=>'<button class="'
+      +(notifFiltro===valor?"sel":"")+'" onclick="notifFiltro=\''+valor
+      +'\';telaNotificacoesObra(\''+id+'\',true)">'+rotulo+'</button>';
+    mostrar('<button class="voltar" onclick="telaEstudio()">← Notificações</button>'
+      +'<h2 style="margin-top:0">'+esc(o?o.titulo:"Obra")+'</h2>'
+      +'<div class="segmento">'+botaoFiltro("todas","Todas")
+      +botaoFiltro("comentario","Comentários")+botaoFiltro("curtida","Curtidas")
+      +botaoFiltro("avaliacao","Avaliações")+'</div>'
+      +'<div class="lista" id="lista-notif-obra"><p class="muted">Carregando…</p></div>'
+      +'<p class="aviso">Em ordem, da mais nova para a mais antiga.</p>');
+    let comentarios=[], votos=[];
+    try{
+      const resultados=await Promise.all([buscarComentarios(id),lerVotosSnap(id)]);
+      comentarios=resultados[0];
+      resultados[1].forEach(d=>votos.push(Object.assign({uid:d.id},d.data()||{})));
+    }catch(e){}
+    const meuUid=usuarioAtual?usuarioAtual.uid:"";
+    const pseudos=votos.filter(v=>v.uid!==meuUid)
+      .map(v=>({uid:v.uid,nome:"",foto:""}));
+    await perfisAtuaisComentarios(pseudos);
+    const perfilVoto={}; pseudos.forEach(p=>perfilVoto[p.uid]=p);
+    const itens=[];
+    comentarios.filter(c=>c.uid!==meuUid).forEach(c=>{
+      itens.push({tipo:"comentario",quando:Number(c.quando)||0,
+        html:htmlComentario(c,id)});
+    });
+    votos.filter(v=>v.uid!==meuUid).forEach(v=>{
+      const pf=perfilVoto[v.uid]||{};
+      const nick=pf.nomeAtual||"usuario";
+      const cabeca='<div class="comentario"><span style="cursor:pointer" '
+        +'onclick="telaPerfilAutora(\''+esc(nick)+'\')">'
+        +avatarDe(pf.fotoAtual||"",38,nick)+'</span>'
+        +'<div style="flex:1;min-width:0"><b style="cursor:pointer" '
+        +'onclick="telaPerfilAutora(\''+esc(nick)+'\')">@'+esc(nick)+'</b>';
+      if(v.curtiu) itens.push({tipo:"curtida",
+        quando:Number(v.quandoCurtida||v.quando)||0,
+        html:cabeca+'<p>curtiu esta obra ❤️</p></div></div>'});
+      if(Number(v.nota)>0) itens.push({tipo:"avaliacao",
+        quando:Number(v.quandoNota||v.quando)||0,
+        html:cabeca+'<p>avaliou com '+Number(v.nota)
+          +' estrela'+(Number(v.nota)===1?"":"s")+' ⭐</p></div></div>'});
+    });
+    itens.sort((a,b)=>b.quando-a.quando);
+    const visiveis=itens.filter(n=>notifFiltro==="todas"||n.tipo===notifFiltro);
+    const el=document.getElementById("lista-notif-obra");
+    if(el) el.innerHTML=visiveis.length
+      ? visiveis.map(n=>n.html).join("")
+      : '<p class="muted">Nada por aqui ainda.</p>';
+    if(window.__marcarObraVistaArcus) window.__marcarObraVistaArcus(id);
+  };
+  /* contagem por obra na lista de notificacoes */
+  const telaNotificacoesAntesObra=telaNotificacoes;
+  telaNotificacoes=function(){
+    const r=telaNotificacoesAntesObra();
+    (async()=>{
+      const meuUid=usuarioAtual?usuarioAtual.uid:"";
+      const publicadas=(typeof OBRAS!=="undefined"?OBRAS:[])
+        .filter(o=>o.status==="publicado");
+      await Promise.all(publicadas.map(async o=>{
+        try{
+          const resultados=await Promise.all(
+            [lerComentariosSnap(o.id),lerVotosSnap(o.id)]);
+          let qtd=0;
+          resultados[0].forEach(d=>{ if((d.data()||{}).uid!==meuUid) qtd++; });
+          resultados[1].forEach(d=>{
+            if(d.id===meuUid) return;
+            const v=d.data()||{};
+            if(v.curtiu) qtd++;
+            if(Number(v.nota)>0) qtd++;
+          });
+          const el=document.querySelector(
+            '[data-notif-obra="'+o.id+'"]');
+          if(el&&qtd){ el.textContent=qtd; el.style.display=""; }
+        }catch(e){}
+      }));
+    })();
+    return r;
+  };
+
   /* ---------- obra entra ja carregada ---------- */
   const telaLivroAntes=telaLivro;
   const fmtK=n=>{ n=Number(n)||0; if(n<1000) return String(n);
@@ -10329,7 +10470,7 @@ telaPerfilAutora = async nick => {
     encerrarComposicaoEditor:encerrarComposicaoEditor,
     mapearPalavraEditor:mapearPalavraEditor,fronteirasGlifosEditor:fronteirasGlifosEditor,
     retanguloGlifosEditor:retanguloGlifosEditor,noSegmentoEditor:noSegmentoEditor,
-    sincronizarOculto:sincronizarOculto,
+    sincronizarOculto:sincronizarOculto,formatarPagina:formatarPagina,
     estadoEditorTeste:function(){ return {limpo:limpoAtual,
       selIni:selIniEditor,selFim:selFimEditor,compondo:compondoEditor,
       versaoModelo:versaoModeloEditor,versaoOculto:versaoOcultoEditor,
@@ -11749,6 +11890,12 @@ telaPerfilAutora = async nick => {
   function chaveVoto(id){ return "arcus_voto_"+uidAtual()+"_"+id; }
   if(typeof votar==="function"){
     votar=async function(dados){
+      /* carimbo por tipo: curtida e avaliacao viram notificacao da
+         obra pra criadora, cada uma com a sua data */
+      if(dados&&"curtiu" in dados)
+        dados=Object.assign({},dados,{quando:Date.now(),quandoCurtida:Date.now()});
+      if(dados&&Number(dados.nota)>0)
+        dados=Object.assign({},dados,{quandoNota:Date.now()});
       var id=(typeof livroAberto!=="undefined")?livroAberto:null;
       try{
         var atual=lerJ(chaveVoto(id),{})||{};
