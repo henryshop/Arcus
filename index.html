@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#17102b">
-<script>window.ARCUS_VERSAO = "2026-12-17 10:45";</script>
+<script>window.ARCUS_VERSAO = "2026-12-17 10:55";</script>
 <script>
 /* ===== boot seguro: independe do app; nunca fica em carregando/preto ===== */
 (function(){
@@ -1243,8 +1243,40 @@ function telaEstudio(){
     <p class="aviso">Nova obra nasce como rascunho, para desenvolver com calma.<br>Você publica quando estiver pronta.</p>
   `);
 }
+function cartaoObraNotif(o, overlay, areaBadge){
+  const id = String(o.id).replace(/\\/g,"\\\\").replace(/'/g,"\'");
+  return `<button style="position:relative;width:100%;box-sizing:border-box;text-align:left;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:8px;cursor:pointer;color:inherit;font:inherit" onclick="${overlay||`telaNotificacoesObra('${id}')`}">
+    <span style="position:relative;display:block;line-height:0">
+      ${o.capa?`<img src="${o.capa}" alt="" style="width:100%;aspect-ratio:512/800;object-fit:cover;object-position:center top;border-radius:10px;display:block">`:`<span style="width:100%;aspect-ratio:512/800;border-radius:10px;display:flex;align-items:flex-end;padding:8px;box-sizing:border-box;background:${o.cor};color:#fff;font-size:11px;font-weight:800;line-height:1.15">${esc(o.titulo)}</span>`}
+      <span class="selo-mini">${seloObra(o.area)}</span>
+      <span class="badge" data-notif-obra="${o.id}" ${areaBadge?`data-notif-area="${areaBadge}"`:""} style="display:none;position:absolute;top:-7px;right:-7px;z-index:4;min-width:22px;height:22px;padding:0 6px;font-size:11.5px"></span>
+      ${overlay?`<span style="position:absolute;inset:0;z-index:3;border-radius:10px;background:rgba(18,10,38,.62);display:flex;flex-direction:column;align-items:center;justify-content:center;color:#fff;font-weight:800;font-size:14px;line-height:1.2"><span style="font-size:24px">+</span>Ver tudo</span>`:""}
+    </span>
+    <span style="display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-weight:800;font-size:13px;line-height:1.3;min-height:34px;margin-top:8px">${esc(o.titulo)}</span>
+    <span style="display:block;color:var(--muted);font-size:11.5px;line-height:1.35;margin-top:2px">${esc(o.genero)} · ${o.capitulos} capítulos</span>
+  </button>`;
+}
+function fileiraNotifObras(titulo, lista, tipo){
+  if(!lista.length) return "";
+  const visiveis = lista.slice(0,3);
+  return `<h3 style="margin:20px 0 10px">${titulo}</h3>
+    <div style="display:flex;gap:10px;align-items:start">
+      ${visiveis.map((o,i)=>`<div style="flex:0 0 calc((100% - 20px)/3);min-width:0">${cartaoObraNotif(o, (i===2 && lista.length>3) ? `verTudoNotifObras('${tipo}')` : "", (i===2 && lista.length>3) ? tipo : "")}</div>`).join("")}
+    </div>`;
+}
+function verTudoNotifObras(tipo){
+  if(window.__arcusRegistrarNav13) window.__arcusRegistrarNav13("verTudoNotifObras",[tipo]);
+  const lista = OBRAS.filter(o=>o.status==="publicado" && (tipo==="gratis" ? o.area==="gratis" : o.area!=="gratis"));
+  mostrar(`<button class="voltar" onclick="telaEstudio()">← Notificações</button>
+    <h2 style="margin-top:0">${tipo==="gratis" ? "Obras grátis" : "Obras Premium"}</h2>
+    <p class="muted" style="font-size:14px;line-height:1.55">Escolha uma obra para ver as notificações dela.</p>
+    <div class="grade">${lista.map(o=>cartaoObraNotif(o)).join("")}</div>`);
+  if(window.__pintarBadgesNotifObras) window.__pintarBadgesNotifObras();
+}
 function telaNotificacoes(){
   const publicadas = OBRAS.filter(o=>o.status==="publicado");
+  const gratis = publicadas.filter(o=>o.area==="gratis");
+  const premium = publicadas.filter(o=>o.area!=="gratis");
   mostrar(`
     <h2>Estúdio da autora</h2>
     <div class="segmento">
@@ -1253,22 +1285,10 @@ function telaNotificacoes(){
       <button onclick="telaPagamentosEstudio()">Pagamentos</button>
     </div>
     <h2>Notificações</h2><div class="lista" id="notif-seguidores"><p class="muted">Carregando…</p></div>
-    <p class="muted" style="font-size:14px;line-height:1.55">Escolha uma obra para ver os comentários e curtidas dela.</p>
-    <div class="lista">
-      ${publicadas.map(o=>{
-        const qtd = 0;
-        return `
-        <button class="item" onclick="telaNotificacoesObra('${o.id}')">
-          <span style="position:relative;flex:0 0 auto;line-height:0">${o.capa?`<img src="${o.capa}" style="width:54px;height:82px;object-fit:cover;object-position:center top;border-radius:8px">`:`<div class="mini" style="background:${o.cor}">${o.titulo}</div>`}<span class="selo-mini">${seloObra(o.area)}</span></span>
-          <div style="flex:1;min-width:0">
-            <h4>${o.titulo}</h4>
-            <p>${o.genero} · ${o.capitulos} capítulos</p>
-          </div>
-          <span class="badge" data-notif-obra="${o.id}" style="display:none"></span>
-          <span style="font-size:20px;color:var(--muted)">›</span>
-        </button>`;
-      }).join("")}
-    </div>
+    <p class="muted" style="font-size:14px;line-height:1.55;margin-top:22px">Escolha uma obra para ver as notificações dela.</p>
+    ${publicadas.length
+      ? fileiraNotifObras("Grátis", gratis, "gratis") + fileiraNotifObras("Premium", premium, "premium")
+      : `<p class="muted">Nenhuma obra publicada ainda.</p>`}
   `);
 }
 function telaNotificacoesObra(id){
@@ -3131,6 +3151,63 @@ function tempoAtras(quando){
   const d = Math.floor(h/24);
   return "há " + d + (d===1?" dia":" dias");
 }
+let notifContaLista = [], notifContaPerfis = {}, notifContaOrdem = "novas";
+function htmlNotificacaoConta(n, idx){
+if(n.tipo==="moderacao"){
+  const capaOk = /^(data:image\/|https:)[^'"<>\s]+$/.test(n.capa||"") ? n.capa : "";
+  const titulos = {analise:"Obra em análise", aprovada:"Obra aprovada ✓",
+    negada:"Obra negada", bloqueada:"Obra bloqueada"};
+  return `
+<div class="item">
+  ${capaOk ? `<img src="${capaOk}" style="width:48px;height:72px;border-radius:8px;object-fit:cover;object-position:center top;flex:0 0 auto">`
+    : `<div style="width:48px;height:72px;border-radius:8px;display:flex;align-items:center;justify-content:center;background:rgba(124,58,237,.22);font-size:22px;flex:0 0 auto">📚</div>`}
+  <div style="flex:1;min-width:0"><h4>${titulos[n.estado]||"Moderação"}</h4>
+  <p><b>${esc(n.titulo||"")}</b><br>${esc(n.texto||"")}<br>${tempoAtras(n.quando)}</p></div>
+  <button class="btn sec" style="padding:6px 12px;font-size:18px;line-height:1" title="Justificativa e contato" onclick="abrirJustificativaModeracao(${idx})">⋯</button>
+</div>`;
+}
+if(n.tipo==="pagamento") return `
+<button class="item" style="width:100%;text-align:left" onclick="telaPagamentosEstudio()">
+  <div style="width:48px;height:48px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:rgba(124,58,237,.22);font-size:22px;flex:0 0 auto">💸</div>
+  <div style="flex:1;min-width:0"><h4>Pagamento recebido</h4><p>${esc(n.texto||"Seu pagamento foi feito.")}<br>${tempoAtras(n.quando)}</p></div>
+</button>`;
+const perfil = notifContaPerfis[n.uid||n.de] || {};
+const nick = String(perfil.usuario || perfil.id || n.de || "")
+  .replace(/[^a-z0-9._-]/gi,"");
+const foto = /^(data:image\/|https?:)[^'"<>\s]+$/.test(perfil.foto||"")
+  ? perfil.foto : "";
+if(n.tipo==="resposta-comentario"){
+  return `
+<button class="item" style="width:100%;text-align:left" onclick="telaComentarios(${Number(n.livroId)||0})">
+  ${foto?`<img src="${foto}" style="width:48px;height:48px;border-radius:50%;object-fit:cover">`:avatarPadrao(48,perfil.nome||nick)}
+  <div style="flex:1;min-width:0"><h4>@${esc(nick)} respondeu seu comentário</h4><p>${n.titulo?esc(n.titulo)+" · ":""}${esc(n.texto||"")}<br>${tempoAtras(n.quando)}</p></div>
+</button>`;
+}
+return `
+<button class="item" style="width:100%;text-align:left" onclick="telaPerfilAutora('${nick}')">
+  ${foto?`<img src="${foto}" style="width:48px;height:48px;border-radius:50%;object-fit:cover">`:avatarPadrao(48,perfil.nome||nick)}
+  <div style="flex:1;min-width:0"><h4>@${esc(nick)} começou a seguir você</h4><p>${perfil.nome?esc(perfil.nome)+" · ":""}${tempoAtras(n.quando)}</p></div>
+</button>`;
+}
+function telaTodasNotificacoesConta(ordem, manterNav){
+  if(ordem) notifContaOrdem = ordem;
+  if(!manterNav && window.__arcusRegistrarNav13)
+    window.__arcusRegistrarNav13("telaTodasNotificacoesConta",[notifContaOrdem]);
+  const ordenadas = notifContaLista
+    .map((n,idx)=>({n,idx}))
+    .sort((a,b)=> notifContaOrdem==="antigas"
+      ? (a.n.quando||0)-(b.n.quando||0)
+      : (b.n.quando||0)-(a.n.quando||0));
+  mostrar(`<button class="voltar" onclick="telaEstudio()">← Notificações</button>
+    <h2 style="margin-top:0">Notificações</h2>
+    <div class="segmento">
+      <button class="${notifContaOrdem==="novas" ? "sel" : ""}" onclick="telaTodasNotificacoesConta('novas',true)">Mais novas</button>
+      <button class="${notifContaOrdem==="antigas" ? "sel" : ""}" onclick="telaTodasNotificacoesConta('antigas',true)">Mais antigas</button>
+    </div>
+    <div class="lista">${ordenadas.length
+      ? ordenadas.map(x=>htmlNotificacaoConta(x.n,x.idx)).join("")
+      : '<p class="muted">Nenhuma notificação ainda.</p>'}</div>`);
+}
 async function carregarNotificacoesSeguidor(){
   const el = document.getElementById("notif-seguidores");
   if(!el || !db || !meuUsuario) return;
@@ -3200,43 +3277,16 @@ async function carregarNotificacoesSeguidor(){
       }catch(e){}
     }));
     window.__notifModeracao = lista;
-    el.innerHTML = lista.length ? lista.map((n,idx)=>{
-      if(n.tipo==="moderacao"){
-        const capaOk = /^(data:image\/|https:)[^'"<>\s]+$/.test(n.capa||"") ? n.capa : "";
-        const titulos = {analise:"Obra em análise", aprovada:"Obra aprovada ✓",
-          negada:"Obra negada", bloqueada:"Obra bloqueada"};
-        return `
-      <div class="item">
-        ${capaOk ? `<img src="${capaOk}" style="width:48px;height:72px;border-radius:8px;object-fit:cover;object-position:center top;flex:0 0 auto">`
-          : `<div style="width:48px;height:72px;border-radius:8px;display:flex;align-items:center;justify-content:center;background:rgba(124,58,237,.22);font-size:22px;flex:0 0 auto">📚</div>`}
-        <div style="flex:1;min-width:0"><h4>${titulos[n.estado]||"Moderação"}</h4>
-        <p><b>${esc(n.titulo||"")}</b><br>${esc(n.texto||"")}<br>${tempoAtras(n.quando)}</p></div>
-        <button class="btn sec" style="padding:6px 12px;font-size:18px;line-height:1" title="Justificativa e contato" onclick="abrirJustificativaModeracao(${idx})">⋯</button>
-      </div>`;
-      }
-      if(n.tipo==="pagamento") return `
-      <button class="item" style="width:100%;text-align:left" onclick="telaPagamentosEstudio()">
-        <div style="width:48px;height:48px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:rgba(124,58,237,.22);font-size:22px;flex:0 0 auto">💸</div>
-        <div style="flex:1;min-width:0"><h4>Pagamento recebido</h4><p>${esc(n.texto||"Seu pagamento foi feito.")}<br>${tempoAtras(n.quando)}</p></div>
-      </button>`;
-      const perfil = perfis[n.uid||n.de] || {};
-      const nick = String(perfil.usuario || perfil.id || n.de || "")
-        .replace(/[^a-z0-9._-]/gi,"");
-      const foto = /^(data:image\/|https?:)[^'"<>\s]+$/.test(perfil.foto||"")
-        ? perfil.foto : "";
-      if(n.tipo==="resposta-comentario"){
-        return `
-      <button class="item" style="width:100%;text-align:left" onclick="telaComentarios(${Number(n.livroId)||0})">
-        ${foto?`<img src="${foto}" style="width:48px;height:48px;border-radius:50%;object-fit:cover">`:avatarPadrao(48,perfil.nome||nick)}
-        <div style="flex:1;min-width:0"><h4>@${esc(nick)} respondeu seu comentário</h4><p>${n.titulo?esc(n.titulo)+" · ":""}${esc(n.texto||"")}<br>${tempoAtras(n.quando)}</p></div>
-      </button>`;
-      }
-      return `
-      <button class="item" style="width:100%;text-align:left" onclick="telaPerfilAutora('${nick}')">
-        ${foto?`<img src="${foto}" style="width:48px;height:48px;border-radius:50%;object-fit:cover">`:avatarPadrao(48,perfil.nome||nick)}
-        <div style="flex:1;min-width:0"><h4>@${esc(nick)} começou a seguir você</h4><p>${perfil.nome?esc(perfil.nome)+" · ":""}${tempoAtras(n.quando)}</p></div>
-      </button>`;
-    }).join("") : '<p class="muted">Nenhuma notificação ainda.</p>';
+    notifContaLista = lista;
+    notifContaPerfis = perfis;
+    /* so as 6 ultimas aqui; as anteriores ficam no Ver todas,
+       pra obra nao ficar la embaixo depois de rolar tudo */
+    el.innerHTML = lista.length
+      ? lista.slice(0,6).map((n,idx)=>htmlNotificacaoConta(n,idx)).join("")
+        + (lista.length>6
+          ? '<div style="display:flex;justify-content:flex-end"><button class="btn sec" style="padding:9px 16px" onclick="telaTodasNotificacoesConta(\'novas\')">Ver todas ›</button></div>'
+          : "")
+      : '<p class="muted">Nenhuma notificação ainda.</p>';
   }catch(e){ el.innerHTML = '<p class="muted">Não consegui carregar as notificações.</p>'; }
 }
 function abrirJustificativaModeracao(idx){
@@ -10364,34 +10414,72 @@ telaPerfilAutora = async nick => {
     if(el) el.innerHTML=visiveis.length
       ? visiveis.map(n=>n.html).join("")
       : '<p class="muted">Nada por aqui ainda.</p>';
-    if(window.__marcarObraVistaArcus) window.__marcarObraVistaArcus(id);
+    if(window.__marcarObraVistaArcus) await window.__marcarObraVistaArcus(id);
   };
-  /* contagem por obra na lista de notificacoes */
+  /* contagem por obra: SO as nao vistas. Antes contava comentario/
+     curtida/avaliacao todos, entao a bolinha da obra nunca sumia
+     mesmo depois de visualizar dentro dela. As chaves sao as
+     mesmas que __marcarObraVistaArcus grava em vistas. */
+  window.__pintarBadgesNotifObras=async function(){
+    const meuUid=usuarioAtual?usuarioAtual.uid:"";
+    const vistas=new Set();
+    try{
+      const v=JSON.parse(localStorage.getItem(
+        "arcus_notif_vistas_"+meuUid)||"null");
+      if(v&&Array.isArray(v.ids)) v.ids.forEach(id=>vistas.add(id));
+    }catch(e){}
+    try{
+      const d=(await db.collection("usuarios").doc(meuUid).get()).data()||{};
+      (d.notificacoesVistasIds||[]).forEach(id=>vistas.add(id));
+    }catch(e){}
+    const quandoValor=v=>{
+      if(typeof v==="number") return v;
+      if(v&&typeof v.toMillis==="function") return v.toMillis();
+      return Number(v)||0;
+    };
+    const publicadas=(typeof OBRAS!=="undefined"?OBRAS:[])
+      .filter(o=>o.status==="publicado");
+    const totalArea={gratis:0,premium:0};
+    await Promise.all(publicadas.map(async o=>{
+      try{
+        const resultados=await Promise.all(
+          [lerComentariosSnap(o.id),lerVotosSnap(o.id)]);
+        let qtd=0;
+        resultados[0].forEach(d=>{
+          if((d.data()||{}).uid===meuUid) return;
+          if(!vistas.has("comentario:"+o.id+":"+d.id)) qtd++;
+        });
+        resultados[1].forEach(d=>{
+          if(d.id===meuUid) return;
+          const v=d.data()||{};
+          if(v.curtiu&&!vistas.has("curtida:"+o.id+":"+d.id+":"
+            +quandoValor(v.quandoCurtida||v.quando))) qtd++;
+          if(Number(v.nota)>0&&!vistas.has("avaliacao:"+o.id+":"+d.id+":"
+            +quandoValor(v.quandoNota||v.quando))) qtd++;
+        });
+        totalArea[o.area==="gratis"?"gratis":"premium"]+=qtd;
+        document.querySelectorAll('[data-notif-obra="'+o.id+'"]')
+          .forEach(el=>{
+            el.textContent=qtd>99?"99+":qtd;
+            el.style.display=qtd?"inline-flex":"none";
+          });
+      }catch(e){}
+    }));
+    /* card Ver tudo: bolinha soma as nao vistas da area inteira,
+       incluindo as obras escondidas atras do limite da fileira */
+    ["gratis","premium"].forEach(area=>{
+      document.querySelectorAll('[data-notif-area="'+area+'"]')
+        .forEach(el=>{
+          const qtd=totalArea[area];
+          el.textContent=qtd>99?"99+":qtd;
+          el.style.display=qtd?"inline-flex":"none";
+        });
+    });
+  };
   const telaNotificacoesAntesObra=telaNotificacoes;
   telaNotificacoes=function(){
     const r=telaNotificacoesAntesObra();
-    (async()=>{
-      const meuUid=usuarioAtual?usuarioAtual.uid:"";
-      const publicadas=(typeof OBRAS!=="undefined"?OBRAS:[])
-        .filter(o=>o.status==="publicado");
-      await Promise.all(publicadas.map(async o=>{
-        try{
-          const resultados=await Promise.all(
-            [lerComentariosSnap(o.id),lerVotosSnap(o.id)]);
-          let qtd=0;
-          resultados[0].forEach(d=>{ if((d.data()||{}).uid!==meuUid) qtd++; });
-          resultados[1].forEach(d=>{
-            if(d.id===meuUid) return;
-            const v=d.data()||{};
-            if(v.curtiu) qtd++;
-            if(Number(v.nota)>0) qtd++;
-          });
-          const el=document.querySelector(
-            '[data-notif-obra="'+o.id+'"]');
-          if(el&&qtd){ el.textContent=qtd; el.style.display=""; }
-        }catch(e){}
-      }));
-    })();
+    window.__pintarBadgesNotifObras();
     return r;
   };
 
