@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#17102b">
-<script>window.ARCUS_VERSAO = "2026-12-17 09:10";</script>
+<script>window.ARCUS_VERSAO = "2026-12-17 09:30";</script>
 <script>
 /* ===== boot seguro: independe do app; nunca fica em carregando/preto ===== */
 (function(){
@@ -1047,7 +1047,7 @@ function desenharPagina(){
       </div>
     </div>` : ""}
     <div class="pagina-livro ${temaPagina==="escuro" ? "escura" : ""}" id="pagina-livro">
-      ${pg.titulo ? `<h4 style="${pg.tituloEstilo||""}">${esc(pg.titulo)}</h4>` : ""}
+      ${pg.titulo ? `<h4 ${pg.tituloEstilo?'data-titulo-decorativo="1"':""} style="${pg.tituloEstilo||""}">${esc(pg.titulo)}</h4>` : ""}
       ${pg.sub ? `<p style="text-align:center;color:#8a6d4f;font-style:italic;margin-top:-8px">${pg.sub}</p>` : ""}
       ${pg.arte ? `<img class="arte-cena" src="${l.capa}" alt="">` : ""}
       <div style="font-size:${tamanhoFonte}px">${pg.texto.map(x=>`<p>${x}</p>`).join("")}</div>
@@ -7893,7 +7893,13 @@ telaPerfilAutora = async nick => {
   }
   function tituloAlturaEditor(){
     if(paginaEditorAtual!==0) return 0;
-    return tituloCapituloAtual&&tituloCapituloAtual.texto?76:(nomeCapituloAtual?54:0);
+    /* reserva ADAPTAVEL: altura real do titulo (linhas x fonte x
+       estilo) + margem natural. O 76 fixo antigo fazia titulo de
+       3 linhas (96,6 de altura) invadir o texto. Sem titulo e sem
+       nome: 0, o texto comeca no topo da folha (y=30). */
+    return tituloCapituloAtual&&tituloCapituloAtual.texto
+      ? alturaReservaTituloCapitulo(tituloCapituloAtual)
+      : (nomeCapituloAtual?54:0);
   }
   function geoEditor(k){
     return {paginaW:360*k,paginaH:560*k,esq:28*k,dir:332*k,topo:30*k,
@@ -8427,12 +8433,20 @@ telaPerfilAutora = async nick => {
     if(paginaEditorAtual===0&&(tituloCapituloAtual&&tituloCapituloAtual.texto||nomeCapituloAtual)){
       const t=tituloCapituloAtual&&tituloCapituloAtual.texto;
       desejados.push({chave:"titulo",tag:"div",editavel:false,
-        html:'<div style="'+(t?estiloTituloCapitulo(tituloCapituloAtual)
+        html:'<div style="'+(t?estiloTituloCapitulo(tituloCapituloAtual,k,false)
           :"font-family:Georgia,serif;font-size:"+(20*k)+"px;font-weight:800;color:#33261a;text-align:center")
           +'">'+esc(t?t:(nomeCapituloAtual+" · Capítulo "+capituloEditorAtual))+"</div>",
-        estilo:"position:absolute;left:0;top:0px;width:100%;height:"+(tituloAlturaEditor()*k+30*k)
-          +"px;display:flex;align-items:center;justify-content:center;padding:"
-          +(24*k)+"px "+(28*k)+"px "+(6*k)+"px;box-sizing:border-box;pointer-events:none;z-index:1"});
+        /* titulo decorativo: nasce no topo da folha (30, igual a
+           leitura) e o texto comeca logo abaixo da altura real
+           dele + margem natural -- mesma regua da paginacao.
+           So nome: desenho antigo centrado na reserva de 54. */
+        estilo:t
+          ? "position:absolute;left:0;top:0px;width:100%;height:"+((30+tituloAlturaEditor())*k)
+            +"px;display:flex;align-items:flex-start;justify-content:center;padding:"
+            +(30*k)+"px "+(28*k)+"px 0;box-sizing:border-box;pointer-events:none;z-index:1"
+          : "position:absolute;left:0;top:0px;width:100%;height:"+(tituloAlturaEditor()*k+30*k)
+            +"px;display:flex;align-items:center;justify-content:center;padding:"
+            +(24*k)+"px "+(28*k)+"px "+(6*k)+"px;box-sizing:border-box;pointer-events:none;z-index:1"});
     }
     segmentosDesenho.forEach((seg,i)=>{
       if(seg.branco) return;
@@ -8946,7 +8960,71 @@ telaPerfilAutora = async nick => {
     if(t&&ESTILOS_TITULO.includes(t.estilo)) return t.estilo;
     return t&&t.tresD?"3d":"normal";
   }
-  function estiloTituloCapitulo(t){
+  /* altura REAL do titulo decorativo na folha fixa 360x560:
+     fonte 28px peso 800, coluna de 304 (360-28-28), linha 1.15.
+     Conta as linhas que o titulo ocupa na fonte escolhida
+     (medindo no canvas com a mesma fonte/peso do desenho, com
+     folga de 6px pra fonte que ainda nao carregou nao virar
+     linha extra depois) + margem natural de 18 abaixo (+ respiro
+     do efeito: neon/sombra/3d sangram pra baixo). Fonte unica
+     da reserva: editor, paginacao, leitura e tela cheia usam
+     este numero -- titulo curto reserva pouco, titulo de 3
+     linhas reserva as 3 linhas e nunca sobrepoe o texto. */
+  let ctxTituloCapitulo=null;
+  function extraEstiloTitulo(t){
+    switch(estiloDoTitulo(t)){
+      case "neon": return 6;
+      case "3d": case "sombra": case "dourado": return 3;
+      case "contorno": return 2;
+      default: return 0;
+    }
+  }
+  function medirLarguraTitulo(texto,fonte){
+    try{
+      if(!ctxTituloCapitulo)
+        ctxTituloCapitulo=document.createElement("canvas").getContext("2d");
+      ctxTituloCapitulo.font="800 28px "+fonte;
+      const w=ctxTituloCapitulo.measureText(texto).width;
+      if(w>0) return w;
+    }catch(e){}
+    const fator=/Courier/.test(fonte)?0.6:/Impact/.test(fonte)?0.45
+      :/Arial/.test(fonte)?0.52:0.52;
+    return String(texto).length*28*fator;
+  }
+  function linhasTituloCapitulo(t){
+    if(!t||!t.texto) return 0;
+    const fonte=FONTES_TITULO.includes(t.fonte)?t.fonte:"Georgia,serif";
+    const max=298; /* coluna 304 com folga */
+    let linhas=0;
+    String(t.texto).split("\n").forEach(seg=>{
+      const palavras=seg.split(/\s+/).filter(Boolean);
+      if(!palavras.length){ linhas++; return; }
+      let atual="";
+      palavras.forEach(palavra=>{
+        if(medirLarguraTitulo(palavra,fonte)>max){
+          if(atual){ linhas++; atual=""; }
+          let pedaco="";
+          for(const ch of palavra){
+            if(pedaco&&medirLarguraTitulo(pedaco+ch,fonte)>max){
+              linhas++; pedaco=ch;
+            }else pedaco+=ch;
+          }
+          atual=pedaco;
+        }else if(!atual) atual=palavra;
+        else if(medirLarguraTitulo(atual+" "+palavra,fonte)<=max)
+          atual+=" "+palavra;
+        else{ linhas++; atual=palavra; }
+      });
+      if(atual) linhas++;
+    });
+    return Math.max(1,Math.min(6,linhas));
+  }
+  function alturaReservaTituloCapitulo(t){
+    if(!t||!t.texto) return 0;
+    return linhasTituloCapitulo(t)*28*1.15+18+extraEstiloTitulo(t);
+  }
+  window.__alturaReservaTituloCapitulo=alturaReservaTituloCapitulo;
+  function estiloTituloCapitulo(t,escala,comMargem){
     if(!t) return "";
     const fonte=FONTES_TITULO.includes(t.fonte)?t.fonte:"Georgia,serif";
     const cor=/^#[0-9a-f]{6}$/i.test(t.cor||"")?t.cor:"#33261a";
@@ -8970,7 +9048,16 @@ telaPerfilAutora = async nick => {
           +"filter:drop-shadow(.03em .04em .05em rgba(0,0,0,.35));";
         break;
     }
-    return "font-family:"+fonte+";color:"+cor+";font-size:28px;font-weight:800;line-height:1.15;text-align:center;"+extra;
+    const escT=escala||1;
+    /* margem de baixo = a mesma margem natural da reserva
+       (18 + respiro do efeito), pra leitura em fluxo o texto
+       nascer exatamente onde a paginacao mandou. No editor e na
+       previa quem posiciona e o recipiente: sem margem. */
+    const margem=comMargem===false?""
+      :"margin:0 0 "+((18+extraEstiloTitulo(t))*escT)+"px;";
+    return "font-family:"+fonte+";color:"+cor+";font-size:"+(28*escT)
+      +"px;font-weight:800;line-height:1.15;text-align:center;width:100%;"
+      +"box-sizing:border-box;overflow-wrap:anywhere;"+margem+extra;
   }
   window.__estiloTituloCapitulo=estiloTituloCapitulo;
   window.abrirTituloCapitulo=function(){
@@ -9010,7 +9097,7 @@ telaPerfilAutora = async nick => {
     let corSel=t.cor||"#33261a";
     const atualizar=()=>{
       const atual={texto:campoT.value.trim(),fonte:fonteT.value,cor:corSel,estilo:estiloT.value,tresD:estiloT.value==="3d"};
-      previa.innerHTML=atual.texto?'<div style="'+estiloTituloCapitulo(atual)+'">'+esc(atual.texto)+'</div>':'<span class="muted">Prévia do título</span>';
+      previa.innerHTML=atual.texto?'<div style="'+estiloTituloCapitulo(atual,1,false)+'">'+esc(atual.texto)+'</div>':'<span class="muted">Prévia do título</span>';
       fundo.querySelectorAll("[data-cor]").forEach(b=>b.style.outline=b.dataset.cor===corSel?"3px solid #a78bfa":"none");
       return atual;
     };
@@ -10081,6 +10168,8 @@ telaPerfilAutora = async nick => {
       aberto:tecladoAbertoEditor,scrollAntes:scrollAntesTecladoEditor}; },
     proporcaoEfetiva:proporcaoEfetiva,htmlImgRecortada:htmlImgRecortada,
     layoutEditor:layoutEditor,offsetPorPontoEditor:offsetPorPontoEditor,
+    alturaReservaTituloCapitulo:alturaReservaTituloCapitulo,
+    linhasTituloCapitulo:linhasTituloCapitulo,estiloTituloCapitulo:estiloTituloCapitulo,
     selecionarPalavraEditor:selecionarPalavraEditor,posicaoOffsetEditor:posicaoOffsetEditor,
     xNoSegmentoEditor:xNoSegmentoEditor,desenharFolhaEditor:desenharFolhaEditor,
     estadoFmtEditor:estadoFmtEditor,atualizarBotoesFmtEditor:atualizarBotoesFmtEditor,
@@ -10288,8 +10377,20 @@ telaPerfilAutora = async nick => {
         dadosLayout.imagens,melhorLayout.geo);
       var tituloLayout=folha.querySelector("h4");
       if(tituloLayout){
-        tituloLayout.style.fontSize=(22*melhorFonte/15)+"px";
-        tituloLayout.style.marginBottom=(16*melhorFonte/15)+"px";
+        if(!tituloLayout.dataset.fonteBase){
+          var csL=getComputedStyle(tituloLayout);
+          tituloLayout.dataset.fonteBase=parseFloat(csL.fontSize)||22;
+          tituloLayout.dataset.margemBase=parseFloat(csL.marginBottom)||16;
+        }
+        tituloLayout.style.fontSize=(Number(tituloLayout.dataset.fonteBase)*melhorFonte/15)+"px";
+        tituloLayout.style.marginBottom=(Number(tituloLayout.dataset.margemBase)*melhorFonte/15)+"px";
+        if(tituloLayout.dataset.tituloDecorativo){
+          /* mesma coluna logica da reserva (304): o titulo quebra
+             nas mesmas linhas do minimizado, nunca invade o texto */
+          tituloLayout.style.width=(304*melhorFonte/15)+"px";
+          tituloLayout.style.marginLeft="auto";
+          tituloLayout.style.marginRight="auto";
+        }
       }
       return;
     }
@@ -10299,6 +10400,16 @@ telaPerfilAutora = async nick => {
     var ps=folha.querySelectorAll("p");
     if(!ps.length||!folha.clientHeight) return;
     var titulo=folha.querySelector("h4");
+    var fonteTituloBase=22, margemTituloBase=16;
+    if(titulo){
+      if(!titulo.dataset.fonteBase){
+        var csT=getComputedStyle(titulo);
+        titulo.dataset.fonteBase=parseFloat(csT.fontSize)||22;
+        titulo.dataset.margemBase=parseFloat(csT.marginBottom)||16;
+      }
+      fonteTituloBase=Number(titulo.dataset.fonteBase);
+      margemTituloBase=Number(titulo.dataset.margemBase);
+    }
     var arte=folha.querySelector(".arte-cena");
     function aplicar(fonte,alturaLinha){
       for(var i=0;i<ps.length;i++){
@@ -10307,8 +10418,13 @@ telaPerfilAutora = async nick => {
         ps[i].style.marginBottom=(fonte*16/15)+"px";
       }
       if(titulo){
-        titulo.style.fontSize=(22*fonte/15)+"px";
-        titulo.style.marginBottom=(16*fonte/15)+"px";
+        titulo.style.fontSize=(fonteTituloBase*fonte/15)+"px";
+        titulo.style.marginBottom=(margemTituloBase*fonte/15)+"px";
+        if(titulo.dataset.tituloDecorativo){
+          titulo.style.width=(304*fonte/15)+"px";
+          titulo.style.marginLeft="auto";
+          titulo.style.marginRight="auto";
+        }
       }
       if(arte) arte.style.width=Math.min(220,150*fonte/15)+"px";
     }
@@ -10451,6 +10567,10 @@ telaPerfilAutora = async nick => {
        scrollHeight<=clientHeight da folha real. Na leitura o padding de
        baixo e 44 (14 a mais) e a 1a pagina tem o titulo do capitulo. */
     if(comTitulo===false||comTitulo==="sem") return alturaPagina()-14;
+    /* numero = reserva adaptavel do titulo decorativo (altura
+       real + margem), a mesma do editor/leitura/tela cheia */
+    if(typeof comTitulo==="number")
+      return alturaPagina()-14-(primeira?comTitulo:0);
     if(comTitulo==="custom") return alturaPagina()-14-(primeira?76:0);
     return alturaPagina()-14-(primeira?54:0);
   }
@@ -10935,7 +11055,8 @@ telaPerfilAutora = async nick => {
     partirPalavraGigante:partirPalavraGigante,juntarTokens:juntarTokens,
     larguraTrechoFormatado:larguraTrechoFormatado,larguraLinhaMontada:larguraLinhaMontada,
     htmlFormatado:htmlFormatadoLayout,
-    proporcaoImagem:proporcaoImagem};
+    proporcaoImagem:proporcaoImagem,
+    alturaReservaTituloCapitulo:window.__alturaReservaTituloCapitulo||null};
 
   var teste=(typeof window!=="undefined"&&window.__arcusEditorTeste)||null;
   function parseImgsSeguro(texto){
@@ -10952,7 +11073,10 @@ telaPerfilAutora = async nick => {
   {
     dividirEmPaginas=function(texto){
       var r=parseImgsSeguro(texto);
-      var tituloAltura=r.titulo?76:(r.nome?54:0);
+      var tituloAltura=r.titulo
+        ?(window.__alturaReservaTituloCapitulo
+          ?window.__alturaReservaTituloCapitulo(r.titulo):76)
+        :(r.nome?54:0);
       if(r.imagens.length){
         return paginarComImagens(r.limpo,r.imagens,tituloAltura).map(function(pg,i){
           var marcas=pg.imagens.map(function(img){
@@ -10961,7 +11085,7 @@ telaPerfilAutora = async nick => {
           return "[quebras-v2]\n"+pg.pars.join("")+marcas.join("");
         });
       }
-      var pags=paginarTexto(r.limpo,r.titulo?"custom":(r.nome?true:"sem"));
+      var pags=paginarTexto(r.limpo,r.titulo?tituloAltura:(r.nome?true:"sem"));
       return pags.map(function(pars){ return "[quebras-v2]\n"+pars.join(""); });
     };
   }
@@ -10994,7 +11118,10 @@ telaPerfilAutora = async nick => {
         return pagsCat;
       }
       var metaLeitura=parseImgsSeguro((l.textos&&l.textos[cap])||"");
-      var tituloAlturaLeitura=metaLeitura.titulo?76:(metaLeitura.nome?54:0);
+      var tituloAlturaLeitura=metaLeitura.titulo
+        ?(window.__alturaReservaTituloCapitulo
+          ?window.__alturaReservaTituloCapitulo(metaLeitura.titulo):76)
+        :(metaLeitura.nome?54:0);
       var tituloLeitura=metaLeitura.titulo?metaLeitura.titulo.texto
         :(metaLeitura.nome?metaLeitura.nome+" · Capítulo "+cap:"");
       if(imagens.length){
@@ -11008,7 +11135,7 @@ telaPerfilAutora = async nick => {
           pagsImg[0].tituloEstilo=window.__estiloTituloCapitulo(metaLeitura.titulo);
         return pagsImg;
       }
-      var pags=paginarTexto(texto,metaLeitura.titulo?"custom":(metaLeitura.nome?true:"sem")).map(function(pars){
+      var pags=paginarTexto(texto,metaLeitura.titulo?tituloAlturaLeitura:(metaLeitura.nome?true:"sem")).map(function(pars){
         return {texto:pars.map(function(p){return htmlFormatadoLayout(p);})};
       });
       pags[0].titulo=tituloLeitura;
