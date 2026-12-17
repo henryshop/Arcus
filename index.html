@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#17102b">
-<script>window.ARCUS_VERSAO = "2026-12-16 20:10";</script>
+<script>window.ARCUS_VERSAO = "2026-12-16 20:35";</script>
 <script>
 /* ===== boot seguro: independe do app; nunca fica em carregando/preto ===== */
 (function(){
@@ -389,6 +389,7 @@ async function entrarAdmin(){
 }
 async function sairConta(){ try{sessionStorage.removeItem("arcus_html");}catch(e){} dentroDoApp=false; if(auth) await auth.signOut(); location.reload(); }
 let sessaoRestaurada = false;
+let bloqueioConta = "";
 if(auth) auth.onAuthStateChanged(async u=>{
   usuarioAtual = u;
   if(!u){
@@ -414,6 +415,7 @@ if(auth) auth.onAuthStateChanged(async u=>{
   const antes = plano;
   await Promise.race([carregarPerfil(u), new Promise(r=>setTimeout(r,4000))]);
   if(!usuarioAtual) return;
+  if(bloqueioConta && !ehAdmin){ telaContaBloqueada(); return; }
   if(!dentroDoApp) entrarApp(); else if(antes!==plano && window.__aposCarregarDados) __aposCarregarDados();
 });
 
@@ -432,6 +434,7 @@ async function carregarPerfil(u){
   if(!meuUsuario || meuUsuario==="leitor") meuUsuario = (u.email||"leitor").split("@")[0].toLowerCase();
   try{
     const d = (await db.collection("usuarios").doc(u.uid).get()).data() || {};
+    bloqueioConta = ehAdmin ? "" : (d.bloqueio || "");
     if(d.nome) meuNome = d.nome;
     if(d.usuario) meuUsuario = d.usuario;
     if(d.foto) minhaFoto = d.foto;
@@ -1615,14 +1618,14 @@ async function telaPerfil(){
       <div style="display:flex;justify-content:center">${meuAvatar(88)}</div>
       <h3 id="meu-nome" style="margin:12px 0 2px;font-size:22px">${meuNome}</h3>
       <p class="muted" id="meu-usuario" style="margin:0;font-size:13.5px">@${meuUsuario}</p>
+      <div style="margin-top:10px"><span class="tag" style="font-size:13px;padding:7px 16px">${ehAdmin ? "👑 Administrador" : plano==="premium" ? "Premium" + (premiumAte ? " · faltam " + Math.ceil((premiumAte-Date.now())/86400000) + " dias" : "") : "Plano grátis"}</span></div>
       <button class="btn sec" style="margin-top:14px;padding:10px 22px" onclick="telaEditarPerfil()">Editar perfil</button>
-      <span class="tag" style="margin-top:10px">${plano==="premium" ? ehAdmin ? "Administrador · acesso total" : "Plano Premium" + (premiumAte ? " · faltam " + Math.ceil((premiumAte-Date.now())/86400000) + " dias" : "") : "Plano grátis"}</span>
-      <div class="stats" style="margin-top:18px;display:grid;grid-template-columns:repeat(6,1fr);gap:10px">
-        <div class="stat" style="grid-column:span 2"><b>${lidos}</b><small>livros lidos</small></div>
-        <div class="stat" style="grid-column:span 2"><b id="qtd-estante">${LIVROS.length ? estanteIds.filter(id=>LIVROS.some(l=>l.id===id)).length : [...new Set(estanteIds)].length}</b><small>na estante</small></div>
-        <div class="stat" style="grid-column:span 2"><b>${LIVROS.reduce((s,l)=>s+(l.lidas||0),0)}</b><small>páginas lidas</small></div>
-        <div class="stat" style="grid-column:span 3;cursor:pointer" onclick="telaListaSeguidores()"><b>${meusSeguidores}</b><small>seguidores</small></div>
-        <div class="stat" style="grid-column:span 3;cursor:pointer" onclick="telaListaSeguindo()"><b>${seguindo.length}</b><small>seguindo</small></div>
+      <div class="stats" style="margin-top:20px;display:flex;justify-content:space-between;gap:4px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:16px 2px">
+        <div class="stat" style="flex:1;background:none;border:none;padding:0"><b>${lidos}</b><small>livros lidos</small></div>
+        <div class="stat" style="flex:1;background:none;border:none;padding:0"><b id="qtd-estante">${LIVROS.length ? estanteIds.filter(id=>LIVROS.some(l=>l.id===id)).length : [...new Set(estanteIds)].length}</b><small>na estante</small></div>
+        <div class="stat" style="flex:1;background:none;border:none;padding:0"><b>${LIVROS.reduce((s,l)=>s+(l.lidas||0),0)}</b><small>páginas lidas</small></div>
+        <div class="stat" style="flex:1;background:none;border:none;padding:0;cursor:pointer" onclick="telaListaSeguidores()"><b>${meusSeguidores}</b><small>seguidores</small></div>
+        <div class="stat" style="flex:1;background:none;border:none;padding:0;cursor:pointer" onclick="telaListaSeguindo()"><b>${seguindo.length}</b><small>seguindo</small></div>
       </div>
       ${plano==="premium"
         ? `<p class="muted" style="margin:16px 0 0;font-size:14px">Todos os livros desbloqueados. Boa leitura!</p>`
@@ -1758,8 +1761,8 @@ function renderGestaoContasLista(){
       <h4>${esc(c.nome)}</h4>
       <p>${c.usuario ? "@"+esc(c.usuario)+" · " : ""}${esc(c.email || "sem e-mail")}<br>
       Criada em ${dataGestao(c.criadoEm)}<br>Última entrada: ${dataGestao(c.ultimoAcesso)}</p>
-      <span class="tag">${c.plano==="premium" ? "Premium fixo" : "Conta"}</span></div>
-      ${c.plano==="premium" ? `<button class="btn sec" style="padding:9px 14px;color:#fca5a5" onclick="tirarPremium('${c.uid}')">Tirar Premium</button>` : ""}
+      <span class="tag">${c.bloqueio==="permanente" ? "Bloqueada permanente" : c.bloqueio==="temporario" ? "Bloqueada temporária" : c.plano==="premium" ? "Premium fixo" : "Conta"}</span></div>
+      <button class="btn sec" style="padding:6px 12px;font-size:18px;line-height:1" title="Opções da conta" onclick="menuContaGestao('${c.uid}')">⋯</button>
     </div>`).join("") || '<p class="muted">Nenhuma conta encontrada.</p>');
 }
 function telaGestaoContas(){
@@ -1767,7 +1770,7 @@ function telaGestaoContas(){
     <button class="voltar" onclick="telaGestao()">← Gestão</button>
     <h2 style="margin-top:0">Contas cadastradas: <span id="g-contas-total">${gestaoContasDados.length || "…"}</span></h2>
     <div class="campo"><label>🔎 Buscar por nome, @ ou e-mail</label>
-      <input id="g-contas-busca" placeholder="Ex.: Maria, @maria ou maria@email.com" value="${esc(gestaoContasBusca)}"
+      <input id="g-contas-busca" placeholder="Ex.: usuario, @usuario ou usuario@email.com" value="${esc(gestaoContasBusca)}"
         oninput="gestaoContasBusca=this.value;renderGestaoContasLista()"></div>
     <div class="campo"><label>Ordenar</label>
       <select onchange="gestaoContasOrdem=this.value;renderGestaoContasLista()">
@@ -1806,7 +1809,7 @@ async function carregarGestao(){
         nome: c.nome || pf.nome || (souEu ? meuNome : "") || "Sem nome",
         email: c.email || (souEu ? usuarioAtual.email : ""),
         usuario: c.usuario || pf.usuario || (souEu ? meuUsuario : ""),
-        plano: c.plano || "gratis",
+        plano: c.plano || "gratis", bloqueio: c.bloqueio || "",
         criadoEm: tempoGestao(c.criadoEm || pf.criadoEm),
         ultimoAcesso: tempoGestao(c.ultimoAcesso || pf.ultimoAcesso)
       };
@@ -1820,6 +1823,42 @@ async function carregarGestao(){
 async function excluirCodigo(id){
   if(!confirm("Excluir o código "+id+"? Quem estiver usando perde o Premium.")) return;
   try{ await db.collection("codigos").doc(id).delete(); toast("Código excluído"); carregarGestao(); }catch(e){ toast("Não consegui excluir"); }
+}
+function menuContaGestao(uid){
+  const c = gestaoContasDados.find(x=>x.uid===uid); if(!c) return;
+  const ehContaAdmin = ADMINS.includes(c.email||"") || (usuarioAtual && uid===usuarioAtual.uid);
+  const fundo = document.createElement("div");
+  fundo.style.cssText = "position:fixed;inset:0;z-index:999;background:rgba(10,5,24,.88);display:flex;align-items:center;justify-content:center;padding:18px";
+  fundo.innerHTML = `<div class="card" style="width:100%;max-width:420px">
+    <h3 style="margin:0 0 4px">${esc(c.nome)}</h3>
+    <p class="muted" style="margin:0 0 16px;font-size:13.5px">${c.usuario?"@"+esc(c.usuario)+" · ":""}${esc(c.email||"sem e-mail")}</p>
+    ${ehContaAdmin ? '<p class="muted" style="font-size:14px">Conta de administrador não pode ser bloqueada.</p>' : `
+    ${c.bloqueio ? `<button class="btn" id="conta-desbloquear" style="width:100%">Desbloquear conta</button>` : `
+    <button class="btn sec" id="conta-temp" style="width:100%">Bloquear temporariamente</button>
+    <p class="muted" style="margin:6px 0 14px;font-size:13px;line-height:1.5">A pessoa não entra, mas vê o contato da moderação para se justificar.</p>
+    <button class="btn sec" id="conta-perm" style="width:100%;color:#fca5a5">Bloquear permanentemente</button>
+    <p class="muted" style="margin:6px 0 0;font-size:13px;line-height:1.5">A pessoa não entra e não tem contato com a moderação.</p>`}`}
+    ${c.plano==="premium" ? `<button class="btn sec" id="conta-premium" style="width:100%;margin-top:14px;color:#fca5a5">Tirar Premium</button>` : ""}
+    <button class="btn sec" id="conta-fechar" style="width:100%;margin-top:10px">Fechar</button>
+  </div>`;
+  document.body.appendChild(fundo);
+  const fechar = ()=>fundo.remove();
+  fundo.querySelector("#conta-fechar").onclick = fechar;
+  fundo.onclick = e=>{ if(e.target===fundo) fechar(); };
+  const ligar = (id, fn)=>{ const b=fundo.querySelector(id); if(b) b.onclick=()=>{ fechar(); fn(); }; };
+  ligar("#conta-temp", ()=>bloquearConta(uid,"temporario"));
+  ligar("#conta-perm", ()=>bloquearConta(uid,"permanente"));
+  ligar("#conta-desbloquear", ()=>bloquearConta(uid,""));
+  ligar("#conta-premium", ()=>tirarPremium(uid));
+}
+async function bloquearConta(uid, tipo){
+  const rotulo = tipo==="permanente" ? "permanentemente" : tipo==="temporario" ? "temporariamente" : "";
+  if(!confirm(tipo ? "Bloquear esta conta " + rotulo + "?" : "Desbloquear esta conta?")) return;
+  try{
+    await db.collection("usuarios").doc(uid).update({bloqueio:tipo, bloqueioEm:tipo?Date.now():0});
+    toast(tipo ? "Conta bloqueada" : "Conta desbloqueada");
+    carregarGestao();
+  }catch(e){ toast("Não consegui alterar"); }
 }
 async function tirarPremium(uid){
   if(!confirm("Tirar o Premium desta conta?")) return;
@@ -1842,7 +1881,7 @@ function telaGestao(){
     <div class="lista" id="g-pagamentos">${cacheHtmlGestao.pagamentos || '<div class="girando" style="margin:10px auto"></div>'}</div>
     <h2>Criar novo usuário Premium</h2>
     <div class="card">
-      <div class="campo"><label>Nome da pessoa</label><input id="novo-usuario-nome" placeholder="Ex.: Maria Clara"></div>
+      <div class="campo"><label>Nome da pessoa</label><input id="novo-usuario-nome" placeholder="Ex.: usuario"></div>
       <div class="campo"><label>E-mail ou WhatsApp</label><input id="novo-usuario-contato" placeholder="Ex.: (92) 99999-9999"></div>
       <div class="campo"><label>Validade do plano (dias)</label>
         <input id="novo-usuario-dias" type="number" value="30" min="1" max="365">
@@ -2009,7 +2048,24 @@ function telaConta(destino){
     <button style="width:100%;margin-top:18px;background:none;border:none;color:var(--muted);font-size:13px;font-weight:700;opacity:.8" onclick="telaAdminLogin()">Administrador</button>
   `);
 }
+function telaContaBloqueada(){
+  dentroDoApp = false;
+  document.getElementById("topo").style.display = "none";
+  document.getElementById("nav").style.display = "none";
+  const permanente = bloqueioConta === "permanente";
+  mostrar(`
+    <div class="card" style="text-align:center;margin-top:40px">
+      <div style="font-size:44px">🔒</div>
+      <h2 style="margin:10px 0 8px">Conta bloqueada</h2>
+      <p class="muted" style="line-height:1.6;font-size:15px">${permanente
+        ? "Esta conta foi bloqueada permanentemente pela moderação do Arcus."
+        : "Esta conta foi bloqueada temporariamente pela moderação do Arcus. Entre em contato com a moderação para verificar e se justificar."}</p>
+      ${permanente ? "" : `<a class="btn" style="display:block;text-decoration:none;margin-top:16px" target="_blank" href="https://wa.me/5592995010643?text=${encodeURIComponent("Oi, moderação do Arcus! Minha conta foi bloqueada temporariamente e quero me justificar.")}">Falar com a moderação</a>`}
+      <button class="btn sec" style="width:100%;margin-top:12px" onclick="sairConta()">Sair da conta</button>
+    </div>`);
+}
 function entrarApp(){
+  if(bloqueioConta && !ehAdmin){ telaContaBloqueada(); return; }
   dentroDoApp = true;
   document.getElementById("nav").style.display = "";
   let salva = "inicio";
@@ -2142,7 +2198,7 @@ telaObra = async id => {
   await Promise.all(Array.from({length:o.capitulos},(_,i)=>capRef(id,i+1).get().then(c=>{ if(c.exists) paginasCaps[i+1]=c.data().paginas||1; }).catch(()=>{})));
   mostrar(`<button class="voltar" onclick="irPara('estudio')">← Minhas obras</button>
     <h2 style="margin-top:0">${o.titulo}</h2>
-    <p class="muted">${o.genero} · ${o.area==="paga"?"Área paga":"Área grátis"} · ${({publicado:"Publicado",analise:"Em análise",bloqueado:"Tirado do ar"})[o.real]||"Rascunho"}</p>
+    <p class="muted">${o.genero} · ${o.area==="paga"?"Área paga":"Área grátis"} · ${({publicado:"Publicado",analise:"Em análise",bloqueado:"Tirado do ar",negado:"Negada pela moderação"})[o.real]||"Rascunho"}</p>
     <div class="campo"><label>Sinopse (as leitoras veem)</label><textarea id="ob-sinopse" rows="3">${esc(o.sinopse)}</textarea></div>
     <div class="campo"><label>Personagens e anotações (só você vê)</label><textarea id="ob-notas" rows="5">${esc(notas)}</textarea></div>
     <button class="btn sec" style="width:100%" onclick="salvarDados('${id}')">Salvar sinopse e anotações</button>
@@ -2185,6 +2241,8 @@ publicarRascunho = async (id, areaEscolhida) => {
   if(!o.capitulos){ toast("Salve pelo menos um capítulo antes"); return; }
   const area = areaEscolhida==="gratis" ? "gratis" : "paga";
   try{ await obraRef(id).update({status:ehAdmin?"publicado":"analise", area, autora:meuUsuario}); }catch(e){ falhou(); return; }
+  if(!ehAdmin && typeof notificarModeracao==="function")
+    notificarModeracao({id, titulo:o.titulo, capa:o.capa||"", autora:meuUsuario}, "analise");
   o.area = area;
   await carregarObras(); areaObras=area; statusObras=ehAdmin?"publicado":"rascunho"; irPara("estudio"); toast(ehAdmin?"Publicado!":"Enviado para aprovação");
 };
@@ -2734,7 +2792,7 @@ telaObra = async id => {
   await Promise.all(Array.from({length:o.capitulos},(_,i)=>capRef(id,i+1).get().then(c=>{ if(c.exists) paginasCaps[i+1]=c.data().paginas||1; }).catch(()=>{})));
   mostrar(`<button class="voltar" onclick="irPara('estudio')">← Minhas obras</button>
     <h2 style="margin-top:0">${o.titulo}</h2>
-    <p class="muted">${o.genero} · ${o.area==="paga"?"Área Premium":"Área grátis"} · ${({publicado:"Publicado",analise:"Em análise",bloqueado:"Tirado do ar"})[o.real]||"Rascunho"}</p>
+    <p class="muted">${o.genero} · ${o.area==="paga"?"Área Premium":"Área grátis"} · ${({publicado:"Publicado",analise:"Em análise",bloqueado:"Tirado do ar",negado:"Negada pela moderação"})[o.real]||"Rascunho"}</p>
     <div class="card" style="margin-bottom:14px">
       <div class="campo"><label>Gênero</label><select id="ob-genero">${[...new Set([o.genero,...GENEROS.filter(g=>g!=="Todos")])].map(g=>`<option ${g===o.genero?"selected":""}>${g}</option>`).join("")}</select></div>
       <div class="campo"><label>Área</label><select id="ob-area"><option value="gratis" ${o.area!=="paga"?"selected":""}>Grátis</option><option value="paga" ${o.area==="paga"?"selected":""}>Premium</option></select></div>
@@ -3036,7 +3094,7 @@ async function carregarNotificacoesSeguidor(){
        senao pelo @ gravado): trocar foto/@ atualiza a notificacao
        antiga tambem. A foto gravada no item nao e usada. */
     const perfis = {};
-    await Promise.all([...new Set(lista.filter(n=>n.tipo!=="pagamento")
+    await Promise.all([...new Set(lista.filter(n=>n.tipo!=="pagamento" && n.tipo!=="moderacao")
       .map(n=>n.uid||n.de).filter(Boolean))].map(async chave=>{
       try{
         let docs=[];
@@ -3052,7 +3110,21 @@ async function carregarNotificacoesSeguidor(){
         if(docs[0]) perfis[chave]=docs[0];
       }catch(e){}
     }));
-    el.innerHTML = lista.length ? lista.map(n=>{
+    window.__notifModeracao = lista;
+    el.innerHTML = lista.length ? lista.map((n,idx)=>{
+      if(n.tipo==="moderacao"){
+        const capaOk = /^(data:image\/|https:)[^'"<>\s]+$/.test(n.capa||"") ? n.capa : "";
+        const titulos = {analise:"Obra em análise", aprovada:"Obra aprovada ✓",
+          negada:"Obra negada", bloqueada:"Obra bloqueada"};
+        return `
+      <div class="item">
+        ${capaOk ? `<img src="${capaOk}" style="width:48px;height:72px;border-radius:8px;object-fit:cover;object-position:center top;flex:0 0 auto">`
+          : `<div style="width:48px;height:72px;border-radius:8px;display:flex;align-items:center;justify-content:center;background:rgba(124,58,237,.22);font-size:22px;flex:0 0 auto">📚</div>`}
+        <div style="flex:1;min-width:0"><h4>${titulos[n.estado]||"Moderação"}</h4>
+        <p><b>${esc(n.titulo||"")}</b><br>${esc(n.texto||"")}<br>${tempoAtras(n.quando)}</p></div>
+        <button class="btn sec" style="padding:6px 12px;font-size:18px;line-height:1" title="Justificativa e contato" onclick="abrirJustificativaModeracao(${idx})">⋯</button>
+      </div>`;
+      }
       if(n.tipo==="pagamento") return `
       <button class="item" style="width:100%;text-align:left" onclick="telaPagamentosEstudio()">
         <div style="width:48px;height:48px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:rgba(124,58,237,.22);font-size:22px;flex:0 0 auto">💸</div>
@@ -3068,6 +3140,25 @@ async function carregarNotificacoesSeguidor(){
       </button>`;
     }).join("") : '<p class="muted">Nenhuma notificação ainda.</p>';
   }catch(e){ el.innerHTML = '<p class="muted">Não consegui carregar as notificações.</p>'; }
+}
+function abrirJustificativaModeracao(idx){
+  const n = (window.__notifModeracao||[])[idx]; if(!n) return;
+  const fundo = document.createElement("div");
+  fundo.style.cssText = "position:fixed;inset:0;z-index:999;background:rgba(10,5,24,.88);display:flex;align-items:center;justify-content:center;padding:18px";
+  const zap = "https://wa.me/5592995010643?text=" + encodeURIComponent(
+    "Oi, moderação do Arcus! Quero me justificar sobre a obra “" + (n.titulo||"") + "”.");
+  fundo.innerHTML = `<div class="card" style="width:100%;max-width:420px">
+    <h3 style="margin:0 0 8px">${esc(n.titulo||"Obra")}</h3>
+    <p class="muted" style="margin:0 0 12px;font-size:14px;line-height:1.55">${esc(n.texto||"")}</p>
+    ${n.motivo ? `<p style="margin:0 0 8px;font-size:14.5px"><b>Justificativa:</b> ${esc(n.motivo)}</p>` : ""}
+    ${n.prova ? `<p class="muted" style="margin:0 0 12px;font-size:14px;line-height:1.55;overflow-wrap:anywhere"><b>Prova:</b> ${esc(n.prova)}</p>` : ""}
+    ${(n.estado==="negada"||n.estado==="bloqueada")
+      ? `<a class="btn" style="display:block;text-align:center;text-decoration:none;width:100%;box-sizing:border-box" target="_blank" href="${zap}">Entrar em contato com a moderação</a>` : ""}
+    <button class="btn sec" id="mod-fechar" style="width:100%;margin-top:10px">Fechar</button>
+  </div>`;
+  document.body.appendChild(fundo);
+  fundo.querySelector("#mod-fechar").onclick = ()=>fundo.remove();
+  fundo.onclick = e=>{ if(e.target===fundo) fundo.remove(); };
 }
 const telaNotificacoesBase = telaNotificacoes;
 telaNotificacoes = () => { telaNotificacoesBase(); carregarNotificacoesSeguidor(); };
@@ -3125,7 +3216,8 @@ salvarCapituloPaginado = async () => {
   const volta = o.real==="publicado" && !ehAdmin && num<=o.capitulos;
   if(volta && !confirm("Editar um capítulo publicado tira a obra do ar até o admin aprovar. Continuar?")) return;
   clearTimeout(esperas[ref.id]);
-  if(volta){ try{ await obraRef(id).update({status:"analise"}); }catch(e){ falhou(); return; } }
+  if(volta){ try{ await obraRef(id).update({status:"analise"}); }catch(e){ falhou(); return; }
+    if(typeof notificarModeracao==="function") notificarModeracao({id, titulo:o.titulo, capa:o.capa||"", autora:meuUsuario}, "analise"); }
   await salvarPagBase();
   if(!document.getElementById("pagina-editor")){ ref.delete().catch(()=>{}); obraRef(id).update({atualizadoEm:Date.now()}).catch(()=>{}); }
 };
@@ -3218,7 +3310,7 @@ function cartaoObraGestao(o, tipo){
   const capa = /^(data:image\/|https:)[^'"<>\s]+$/.test(o.capa||"") ? o.capa : "";
   const cor = /^#[0-9a-f]{3,8}$/i.test(o.cor||"") ? o.cor : "#6d28d9";
   const bt = (st,t) => `<button class="btn sec" style="padding:7px 10px;font-size:12.5px" onclick="moderar('${o.id}','${st}')">${t}</button>`;
-  const acoes = tipo==="analise" ? bt("publicado","Aprovar")+bt("rascunho","Devolver")
+  const acoes = tipo==="analise" ? bt("publicado","Aprovar")+bt("negado","Negar")
     : tipo==="bloqueado" ? bt("publicado","Aprovar e subir")
     : bt("bloqueado","Tirar do ar");
   return `<div class="livro" style="cursor:default">
@@ -3226,6 +3318,7 @@ function cartaoObraGestao(o, tipo){
       <span class="selo">${o.area==="gratis" ? "Grátis" : "Premium"}</span></div>
     <div class="titulo">${esc(o.titulo)}</div>
     <div class="autora">@${esc(o.autora)}</div>
+    ${tipo==="bloqueado" ? `<div class="muted" style="font-size:12px;margin-top:4px">${o.motivo ? "Motivo: "+esc(o.motivo)+" · " : ""}apaga de vez em ${diasRestantesBloqueio(o.bloqueadoEm)} dia(s)</div>` : ""}
     <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px">
       <button class="btn sec" style="padding:7px 10px;font-size:12.5px" onclick="revisar('${o.id}',${Number(o.capitulos)||0},'${tipo}')">Ler</button>${acoes}
     </div></div>`;
@@ -3254,7 +3347,7 @@ function telaGestaoObras(tipo){
     <button class="voltar" onclick="telaGestao()">← Gestão</button>
     <h2 style="margin-top:0">${GESTAO_OBRAS_TITULOS[gestaoObrasTipo]}: <span id="g-obras-total">${total || "…"}</span></h2>
     <div class="campo"><label>🔎 Buscar por obra ou autora</label>
-      <input id="g-obras-busca" placeholder="Ex.: nome da obra ou @autora" value="${esc(gestaoObrasBusca)}"
+      <input id="g-obras-busca" placeholder="Ex.: nome da obra ou @usuario" value="${esc(gestaoObrasBusca)}"
         oninput="gestaoObrasBusca=this.value;renderGestaoObrasLista()"></div>
     <div class="campo"><label>Ordenar</label>
       <select onchange="gestaoObrasOrdem=this.value;renderGestaoObrasLista()">
@@ -3290,20 +3383,122 @@ async function listarObras(){
     const simples = docs => docs.map(d=>{ const x=d.data()||{}; return {
       id:d.id, titulo:x.titulo||"Sem título", autora:x.autora||"sem-autora",
       area:x.area==="gratis" ? "gratis" : "paga", capa:x.capa||"", cor:x.cor||"",
-      capitulos:Number(x.capitulos)||0,
+      capitulos:Number(x.capitulos)||0, autorUid:x.autorUid||"",
+      bloqueadoEm:tempoGestao(x.bloqueadoEm), motivo:x.moderacaoMotivo||"",
       tempo:tempoGestao(x.atualizadoEm) || tempoGestao(x.criadoEm)
     };});
     gestaoObrasDados = {analise:simples(analise), publicado:simples(publicado), bloqueado:simples(bloqueado)};
+    await expirarObrasBloqueadas();
     gestaoObrasCarregado = true;
-    pintarBolinhaGestao(analise.length);
+    pintarBolinhaGestao(gestaoObrasDados.analise.length);
     const total = document.getElementById("g-obras-total");
     if(total) total.textContent = (gestaoObrasDados[gestaoObrasTipo]||[]).length;
     renderGestaoObrasLista();
     preencherSemPuxar(document.getElementById("g-obras"), htmlBotoesObrasGestao());
   }catch(e){}
 }
+/* ===== moderacao: motivo obrigatorio, notificacao pra autora,
+   obra bloqueada apaga de vez apos 1 mes e 1 semana (37 dias),
+   prazo pra autora se justificar com a moderacao ===== */
+const PRAZO_BLOQUEIO_MS = 37*86400000;
+function obraBloqueadaExpirou(bloqueadoEm, agora){
+  return !!bloqueadoEm && (agora||Date.now()) - bloqueadoEm >= PRAZO_BLOQUEIO_MS;
+}
+function diasRestantesBloqueio(bloqueadoEm){
+  if(!bloqueadoEm) return 37;
+  return Math.max(0, Math.ceil((bloqueadoEm + PRAZO_BLOQUEIO_MS - Date.now())/86400000));
+}
+async function apagarObraPermanente(id, capitulos){
+  for(let n=1;n<=(Number(capitulos)||0);n++)
+    try{ await capRef(id,n).delete(); }catch(e){}
+  for(const doc of ["notas","personagens"])
+    try{ await obraRef(id).collection("privado").doc(doc).delete(); }catch(e){}
+  await obraRef(id).delete();
+}
+async function expirarObrasBloqueadas(){
+  const restantes = [];
+  for(const o of gestaoObrasDados.bloqueado){
+    if(!o.bloqueadoEm){
+      /* bloqueada antes desta regra: o prazo comeca a contar agora */
+      o.bloqueadoEm = Date.now();
+      try{ await obraRef(o.id).update({bloqueadoEm:o.bloqueadoEm}); }catch(e){}
+      restantes.push(o);
+    } else if(obraBloqueadaExpirou(o.bloqueadoEm)){
+      try{ await apagarObraPermanente(o.id, o.capitulos); }
+      catch(e){ restantes.push(o); }
+    } else restantes.push(o);
+  }
+  gestaoObrasDados.bloqueado = restantes;
+}
+function escolherMotivoModeracao(acao){
+  return new Promise(resolve=>{
+    const fundo = document.createElement("div");
+    fundo.style.cssText = "position:fixed;inset:0;z-index:999;background:rgba(10,5,24,.88);display:flex;align-items:center;justify-content:center;padding:18px";
+    fundo.innerHTML = `<div class="card" style="width:100%;max-width:420px">
+      <h3 style="margin:0 0 6px">${acao} obra</h3>
+      <p class="muted" style="margin:0 0 14px;font-size:14px;line-height:1.5">A justificativa é obrigatória e vai para a autora na notificação.</p>
+      ${["Plágio","Cópia","Outros"].map((m,i)=>`<label style="display:flex;gap:10px;align-items:center;padding:11px 4px;font-weight:700;cursor:pointer">
+        <input type="radio" name="mod-motivo" value="${m}" ${i===0?"checked":""} style="width:19px;height:19px"> ${m}</label>`).join("")}
+      <div class="campo" style="margin-top:10px"><label>Prova (opcional)</label>
+        <textarea id="mod-prova" rows="3" placeholder="Ex.: link ou explicação da prova"></textarea></div>
+      <button class="btn" id="mod-confirmar" style="width:100%">${acao}</button>
+      <button class="btn sec" id="mod-cancelar" style="width:100%;margin-top:10px">Cancelar</button>
+    </div>`;
+    document.body.appendChild(fundo);
+    fundo.querySelector("#mod-cancelar").onclick = ()=>{ fundo.remove(); resolve(null); };
+    fundo.querySelector("#mod-confirmar").onclick = ()=>{
+      const motivo = fundo.querySelector('input[name="mod-motivo"]:checked')?.value || "";
+      const prova = fundo.querySelector("#mod-prova").value.trim();
+      fundo.remove();
+      resolve(motivo ? {motivo, prova} : null);
+    };
+  });
+}
+const TEXTOS_MODERACAO = {
+  analise: t => `Sua obra “${t}” está em análise pela moderação.`,
+  aprovada: t => `Sua obra “${t}” foi aprovada com sucesso e já está no ar!`,
+  negada: t => `Sua obra “${t}” foi para análise e foi negada pela moderação.`,
+  bloqueada: t => `Sua obra “${t}” foi bloqueada pela moderação. Você tem 1 mês para se justificar; depois de 1 mês e 1 semana ela é apagada de vez.`
+};
+async function notificarModeracao(obra, estado, extra){
+  if(!db || !obra) return;
+  const destino = obra.autora || obra.autorUid;
+  if(!destino) return;
+  const chave = obra.id + "|" + estado;
+  window.__notifModCache = window.__notifModCache || {};
+  if(Date.now() - (window.__notifModCache[chave]||0) < 10000) return;
+  window.__notifModCache[chave] = Date.now();
+  const item = {tipo:"moderacao", estado, obraId:String(obra.id),
+    titulo:obra.titulo||"Sem título", capa:obra.capa||"",
+    motivo:(extra&&extra.motivo)||"", prova:(extra&&extra.prova)||"",
+    texto:TEXTOS_MODERACAO[estado](obra.titulo||"Sem título"),
+    de:meuUsuario, quando:Date.now()};
+  try{ await db.collection("notificacoes").doc(destino).collection("itens").add(item); }
+  catch(e){ window.__notifModCache[chave] = 0; }
+}
 async function moderar(id,status){
-  try{ await obraRef(id).update({status, atualizadoEm:Date.now()}); await carregarObras(); toast("Feito"); listarObras(); }catch(e){ falhou(); }
+  const obra = [...gestaoObrasDados.analise, ...gestaoObrasDados.bloqueado, ...gestaoObrasDados.publicado]
+    .find(o=>String(o.id)===String(id));
+  let dados = {status, atualizadoEm:Date.now()};
+  let estado = null, extra = null;
+  if(status==="negado" || status==="bloqueado"){
+    extra = await escolherMotivoModeracao(status==="negado" ? "Negar" : "Bloquear");
+    if(!extra) return;
+    dados.moderacaoMotivo = extra.motivo;
+    dados.moderacaoProva = extra.prova;
+    dados.moderacaoEm = Date.now();
+    if(status==="bloqueado") dados.bloqueadoEm = Date.now();
+    estado = status==="negado" ? "negada" : "bloqueada";
+  }
+  if(status==="publicado"){
+    dados.bloqueadoEm = 0; dados.moderacaoMotivo = ""; dados.moderacaoProva = "";
+    estado = "aprovada";
+  }
+  try{
+    await obraRef(id).update(dados);
+    if(obra && estado) await notificarModeracao(obra, estado, extra);
+    await carregarObras(); toast("Feito"); listarObras();
+  }catch(e){ falhou(); }
 }
 async function revisar(id,total,tipo){
   let html = "";
@@ -6971,6 +7166,7 @@ telaPerfilAutora = async nick => {
   telaLogin=(...args)=>{ tirarSplash13(); return telaLogin13(...args); };
   const entrarApp13=entrarApp;
   entrarApp=()=>{
+    if(typeof bloqueioConta!=="undefined" && bloqueioConta && !ehAdmin){ tirarSplash13(); telaContaBloqueada(); return; }
     if(/^#obra=\d+/.test(location.hash)){ tirarSplash13(); return entrarApp13(); }
     dentroDoApp=true;
     try{
@@ -7940,7 +8136,8 @@ telaPerfilAutora = async nick => {
     if(volta&&!confirm("Editar um capítulo publicado tira a obra do ar até o admin aprovar. Continuar?")) return;
     clearTimeout(timerRasc);
     try{
-      if(volta) await obraRef(id).update({status:"analise"});
+      if(volta){ await obraRef(id).update({status:"analise"});
+      if(typeof notificarModeracao==="function") notificarModeracao({id, titulo:o.titulo, capa:o.capa||"", autora:meuUsuario}, "analise"); }
       const pags=dividirEmPaginas(texto).filter(p=>p.trim()).length;
       await capRef(id,n).set({numero:n,texto:texto,paginas:pags});
       const total=Math.max(o?o.capitulos||0:0,n);
@@ -13002,7 +13199,7 @@ function arcusPodePersistirContagem(leituraCompleta){
         ? 'Vinculado: <b>'+escH(oficialCache.emailVinculado)+'</b>. Já dá pra logar por fora como @'+escH(oficialNick)+'.'
         : 'Opcional: só se um dia quiserem logar por fora, direto na conta @'+escH(oficialNick)+'.')
       +'</p>'
-      +'<div class="campo"><label>E-mail</label><input id="arcus-email" type="email" placeholder="arcus@exemplo.com"></div>'
+      +'<div class="campo"><label>E-mail</label><input id="arcus-email" type="email" placeholder="usuario@email.com"></div>'
       +'<div class="campo"><label>Senha</label><input id="arcus-senha" type="password" placeholder="Mínimo 6 caracteres"></div>'
       +'<button class="btn" style="width:100%" onclick="vincularEmailArcus()">Vincular e-mail</button>'
       +'</div></div></div>'
