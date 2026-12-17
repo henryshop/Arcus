@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#17102b">
-<script>window.ARCUS_VERSAO = "2026-12-16 23:40";</script>
+<script>window.ARCUS_VERSAO = "2026-12-16 23:59";</script>
 <script>
 /* ===== boot seguro: independe do app; nunca fica em carregando/preto ===== */
 (function(){
@@ -6889,263 +6889,6 @@ telaPerfilAutora = async nick => {
     });
   };
 
-  /* ================= 5/6: imagem no capitulo ================= */
-  const regexImagem13=/\[imagem:(data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=\s]+?)(?:\|([^\]]*))?\]/g;
-  function parseImagens13(texto){
-    const imagens=[];
-    const limpo=String(texto||"").replace(regexImagem13,(m,src,params)=>{
-      const img={src:src.replace(/\s+/g,""),largura:70,x:50,y:45,pagina:0};
-      String(params||"").split(";").forEach(par=>{
-        const [k,v]=par.split("=");
-        if(k==="l") img.largura=Math.min(100,Math.max(15,Number(v)||70));
-        if(k==="x") img.x=Math.min(100,Math.max(0,Number(v)||50));
-        if(k==="y") img.y=Math.min(100,Math.max(0,Number(v)||45));
-        if(k==="p") img.pagina=Math.max(0,Number(v)||0);
-      });
-      imagens.push(img);
-      return "\n";
-    }).replace(/\n{3,}/g,"\n\n");
-    return {limpo,imagens};
-  }
-  function marcaImagem13(img){
-    return "[imagem:"+img.src+"|l="+Math.round(img.largura)+";x="+Math.round(img.x)
-      +";y="+Math.round(img.y)+";p="+(img.pagina||0)+"]";
-  }
-  function montarTexto13(limpo,imagens){
-    const base=String(limpo||"").trim();
-    if(!imagens.length) return base;
-    return (base?base+"\n\n":"")+imagens.map(marcaImagem13).join("\n");
-  }
-  /* dividir em paginas sem quebrar a marca da imagem no meio */
-  const dividir13=dividirEmPaginas;
-  dividirEmPaginas=texto=>{
-    const marcas=[];
-    const protegido=String(texto||"").replace(regexImagem13,m=>{
-      marcas.push(m.replace(/\s+/g,""));
-      return "\n\u0001IMG"+(marcas.length-1)+"\u0001\n";
-    });
-    return dividir13(protegido).map(p=>p.replace(/\u0001IMG(\d+)\u0001/g,(m,i)=>marcas[Number(i)]||""));
-  };
-  let imagensPagina13=[], imagemSel13=-1, timerRascunho13=null;
-  function salvarRascunho13(){
-    clearTimeout(timerRascunho13);
-    timerRascunho13=setTimeout(()=>{
-      try{
-        if(db&&obraEditorAtual&&typeof obraRef==="function"){
-          const texto=paginasEditor.map(p=>p.trim()).filter(Boolean).join("\n\n");
-          obraRef(obraEditorAtual).collection("privado")
-            .doc("cap_"+capituloEditorAtual).set({texto}).catch(()=>{});
-        }
-      }catch(e){}
-    },700);
-  }
-  function sincronizarEditor13(){
-    const campo=document.getElementById("pagina-editor");
-    if(!campo) return;
-    imagensPagina13.forEach(img=>img.pagina=paginaEditorAtual);
-    paginasEditor[paginaEditorAtual]=montarTexto13(campo.value,imagensPagina13);
-  }
-  function renderImagensEditor13(){
-    const campo=document.getElementById("pagina-editor");
-    if(!campo) return;
-    let caixa=document.getElementById("caixa-pagina-editor");
-    if(!caixa){
-      caixa=document.createElement("div");
-      caixa.id="caixa-pagina-editor";
-      caixa.style.cssText="position:relative";
-      campo.parentNode.insertBefore(caixa,campo);
-      caixa.appendChild(campo);
-      const overlay=document.createElement("div");
-      overlay.id="overlay-imagens-editor";
-      overlay.style.cssText="pointer-events:none;overflow:hidden;border-radius:6px 16px 16px 6px";
-      caixa.appendChild(overlay);
-      const controles=document.createElement("div");
-      controles.id="img-controles";
-      controles.innerHTML='<span style="font-size:13px;font-weight:800">Imagem selecionada</span>'
-        +'<button class="btn sec" style="padding:7px 13px" id="img-menor">−</button>'
-        +'<input type="range" id="img-tamanho" min="15" max="100" value="70">'
-        +'<button class="btn sec" style="padding:7px 13px" id="img-maior">+</button>'
-        +'<button class="btn sec" style="padding:7px 13px;color:#fca5a5" id="img-remover">Remover</button>';
-      caixa.insertAdjacentElement("afterend",controles);
-      controles.querySelector("#img-tamanho").addEventListener("input",e=>{
-        const img=imagensPagina13[imagemSel13]; if(!img) return;
-        img.largura=Number(e.target.value); posicionarImagens13(); sincronizarEditor13(); salvarRascunho13();
-      });
-      controles.querySelector("#img-menor").addEventListener("click",()=>ajustarTamanho13(-8));
-      controles.querySelector("#img-maior").addEventListener("click",()=>ajustarTamanho13(8));
-      controles.querySelector("#img-remover").addEventListener("click",()=>{
-        if(imagemSel13<0) return;
-        imagensPagina13.splice(imagemSel13,1); imagemSel13=-1;
-        sincronizarEditor13(); renderImagensEditor13(); salvarRascunho13();
-        toast("Imagem removida");
-      });
-    }
-    const overlay=document.getElementById("overlay-imagens-editor");
-    overlay.innerHTML="";
-    imagensPagina13.forEach((img,i)=>{
-      const el=document.createElement("img");
-      el.src=img.src; el.alt=""; el.draggable=false;
-      el.className="img-capitulo-editor"+(i===imagemSel13?" sel":"");
-      el.dataset.indice=i;
-      overlay.appendChild(el);
-      ligarArrasto13(el,i,caixa);
-    });
-    posicionarImagens13();
-    const controles=document.getElementById("img-controles");
-    if(controles){
-      controles.style.display=imagemSel13>=0&&imagensPagina13[imagemSel13]?"flex":"none";
-      const slider=controles.querySelector("#img-tamanho");
-      if(slider&&imagensPagina13[imagemSel13]) slider.value=imagensPagina13[imagemSel13].largura;
-    }
-  }
-  function posicionarImagens13(){
-    const overlay=document.getElementById("overlay-imagens-editor");
-    if(!overlay) return;
-    [...overlay.children].forEach((el,i)=>{
-      const img=imagensPagina13[i]; if(!img) return;
-      el.style.left=img.x+"%"; el.style.top=img.y+"%"; el.style.width=img.largura+"%";
-      el.classList.toggle("sel",i===imagemSel13);
-    });
-  }
-  function ajustarTamanho13(d){
-    const img=imagensPagina13[imagemSel13]; if(!img) return;
-    img.largura=Math.min(100,Math.max(15,img.largura+d));
-    posicionarImagens13(); renderImagensEditor13(); sincronizarEditor13(); salvarRascunho13();
-  }
-  function ligarArrasto13(el,i,caixa){
-    const ponteiros=new Map();
-    let distInicial=0,larguraInicial=0;
-    el.addEventListener("pointerdown",e=>{
-      e.preventDefault(); e.stopPropagation();
-      imagemSel13=i; posicionarImagens13();
-      const controles=document.getElementById("img-controles");
-      if(controles){ controles.style.display="flex";
-        const slider=controles.querySelector("#img-tamanho");
-        if(slider) slider.value=imagensPagina13[i].largura; }
-      ponteiros.set(e.pointerId,{x:e.clientX,y:e.clientY});
-      try{ el.setPointerCapture(e.pointerId); }catch(err){}
-      if(ponteiros.size===2){
-        const [a,b]=[...ponteiros.values()];
-        distInicial=Math.hypot(a.x-b.x,a.y-b.y);
-        larguraInicial=imagensPagina13[i].largura;
-      }
-    });
-    el.addEventListener("pointermove",e=>{
-      if(!ponteiros.has(e.pointerId)) return;
-      e.preventDefault();
-      ponteiros.set(e.pointerId,{x:e.clientX,y:e.clientY});
-      const img=imagensPagina13[i]; if(!img) return;
-      if(ponteiros.size===2&&distInicial>0){
-        const [a,b]=[...ponteiros.values()];
-        const dist=Math.hypot(a.x-b.x,a.y-b.y);
-        img.largura=Math.min(100,Math.max(15,larguraInicial*dist/distInicial));
-      }else if(ponteiros.size===1){
-        const r=(document.getElementById("overlay-imagens-editor")||caixa).getBoundingClientRect();
-        /* sem parede no meio: arrasta livre ate a borda da folha,
-           imagem inteira dentro da pagina (nunca cortada) */
-        const meiaLarg=Math.min(50,(img.largura||70)/2);
-        const alturaPct=Math.min(100,(img.largura||70)*(img.proporcao||0.75)*360/560);
-        const meiaAlt=Math.min(50,alturaPct/2);
-        img.x=Math.min(100-meiaLarg,Math.max(meiaLarg,(e.clientX-r.left)/r.width*100));
-        img.y=Math.min(100-meiaAlt,Math.max(meiaAlt,(e.clientY-r.top)/r.height*100));
-      }
-      posicionarImagens13();
-      const slider=document.querySelector("#img-tamanho");
-      if(slider) slider.value=img.largura;
-    });
-    const soltar=e=>{
-      if(!ponteiros.has(e.pointerId)) return;
-      ponteiros.delete(e.pointerId);
-      sincronizarEditor13(); salvarRascunho13();
-    };
-    el.addEventListener("pointerup",soltar);
-    el.addEventListener("pointercancel",soltar);
-  }
-  const desenharEditor13=desenharEditorPaginado;
-  desenharEditorPaginado=()=>{
-    desenharEditor13();
-    const campo=document.getElementById("pagina-editor");
-    if(!campo) return;
-    const {limpo,imagens}=parseImagens13(paginasEditor[paginaEditorAtual]||"");
-    imagensPagina13=imagens; imagemSel13=-1;
-    campo.value=limpo.replace(/^\n+/,"");
-    renderImagensEditor13();
-  };
-  const digitar13=digitarPagina;
-  digitarPagina=campo=>{
-    const idx=paginaEditorAtual, imgs=imagensPagina13;
-    digitar13(campo);
-    /* se encheu e nasceu pagina nova, as imagens ficam na pagina delas */
-    if(paginaEditorAtual!==idx){
-      const {limpo}=parseImagens13(paginasEditor[idx]||"");
-      paginasEditor[idx]=montarTexto13(limpo,imgs);
-    }else{
-      sincronizarEditor13();
-    }
-    salvarRascunho13();
-  };
-  const mudarPagina13=mudarPaginaNova;
-  mudarPaginaNova=d=>{
-    const idx=paginaEditorAtual, imgs=imagensPagina13;
-    sincronizarEditor13();
-    mudarPagina13(d);
-    const {limpo}=parseImagens13(paginasEditor[idx]||"");
-    paginasEditor[idx]=montarTexto13(limpo,imgs);
-  };
-  const formatar13=formatarPagina;
-  formatarPagina=tipo=>{ formatar13(tipo); sincronizarEditor13(); salvarRascunho13(); };
-  const salvarCapitulo13=salvarCapituloPaginado;
-  salvarCapituloPaginado=async()=>{
-    const campo=document.getElementById("pagina-editor");
-    if(campo){
-      sincronizarEditor13();
-      campo.value=paginasEditor[paginaEditorAtual]||"";
-    }
-    try{ await salvarCapitulo13(); }
-    finally{
-      const c2=document.getElementById("pagina-editor");
-      if(c2){ const {limpo}=parseImagens13(paginasEditor[paginaEditorAtual]||""); c2.value=limpo; }
-    }
-  };
-  inserirImagemPagina=input=>{
-    const arq=input.files&&input.files[0]; if(!arq) return;
-    const img=new Image();
-    img.onload=()=>{
-      const escala=Math.min(1,900/img.width);
-      const cv=document.createElement("canvas");
-      cv.width=Math.round(img.width*escala); cv.height=Math.round(img.height*escala);
-      cv.getContext("2d").drawImage(img,0,0,cv.width,cv.height);
-      imagensPagina13.push({src:cv.toDataURL("image/jpeg",0.82),largura:70,x:50,y:45,pagina:paginaEditorAtual});
-      imagemSel13=imagensPagina13.length-1;
-      sincronizarEditor13(); renderImagensEditor13(); salvarRascunho13();
-      toast("Imagem inserida — arraste pra mover, pinça ou barra pra tamanho");
-    };
-    img.onerror=()=>toast("Não consegui abrir essa imagem");
-    img.src=URL.createObjectURL(arq);
-    input.value="";
-  };
-  /* leitura: imagem de verdade, no tamanho/posicao salvos; marca antiga tambem */
-  const paginasCapitulo13=paginasDoCapitulo;
-  paginasDoCapitulo=(l,cap)=>{
-    if(!l.nuvem) return paginasCapitulo13(l,cap);
-    const {limpo,imagens}=parseImagens13(l.textos[cap]||"Capítulo indisponível.");
-    const partes=limpo.split(/\n+/).filter(Boolean).map(p=>esc(p));
-    const pags=[]; let atual=[],n=0;
-    partes.forEach(p=>{
-      if(n+p.length>900&&atual.length){ pags.push({texto:atual}); atual=[]; n=0; }
-      atual.push(p); n+=p.length;
-    });
-    pags.push({texto:atual});
-    imagens.forEach(img=>{
-      const idx=Math.min(pags.length-1,img.pagina||0);
-      pags[idx].texto.push('<img src="'+img.src+'" alt="" style="position:absolute;left:'+img.x
-        +'%;top:'+img.y+'%;width:'+img.largura+'%;transform:translate(-50%,-50%);'
-        +'border-radius:10px;z-index:2;box-shadow:0 8px 20px rgba(0,0,0,.25)">');
-    });
-    pags[0].titulo="Capítulo "+cap;
-    return pags;
-  };
-
   /* ================= 8: icones exatamente como a referencia ================= */
   (function icones13(){
     const svg=(inner)=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+inner+'</svg>';
@@ -7710,9 +7453,10 @@ telaPerfilAutora = async nick => {
   const escAttr=v=>String(v).replace(/\\/g,"\\\\").replace(/'/g,"\\'");
 
   const telaObraAntesX=telaObra;
-  telaObra=id=>abrirComTeto(telaObraAntesX,[id],
+  telaObra=id=>{ if(window.__arcusRegistrarNav13) window.__arcusRegistrarNav13("telaObra",[id]);
+    return abrirComTeto(telaObraAntesX,[id],
     '<button class="voltar" onclick="irPara(\'estudio\')">← Minhas obras</button>',
-    "telaObra('"+escAttr(id)+"')");
+    "telaObra('"+escAttr(id)+"')"); };
 
   const telaLivroAntesX=telaLivro;
   telaLivro=id=>abrirComTeto(telaLivroAntesX,[id],
@@ -7833,7 +7577,7 @@ telaPerfilAutora = async nick => {
     });
     /* capitulo inteiro pela regua com imagem: o texto contorna a
        imagem na pagina dela e o excesso pula pra proxima */
-    const completo=[limpos.filter(Boolean).join("\n\n")]
+    const completo=[limpos.filter(Boolean).join("\n")]
       .concat(todasImgs.map(marcaImg)).filter(Boolean).join("\n\n");
     paginasEditor=dividirEmPaginas(completo);
     if(paginaEditorAtual>=paginasEditor.length) paginaEditorAtual=paginasEditor.length-1;
@@ -7862,7 +7606,7 @@ telaPerfilAutora = async nick => {
       const r=parseImgs(p); if(r.limpo) limpos.push(r.limpo);
       r.imagens.forEach(img=>{ img.pagina=i; imgs.push(img); });
     });
-    const limpo=semDobro(limpos.join("\n\n"));
+    const limpo=semDobro(limpos.join("\n"));
     /* salvar repagina com a imagem reservando espaco: texto nunca
        fica atras dela e o excesso vai pra pagina seguinte */
     const completo=[limpo].concat(imgs.map(marcaImg)).filter(Boolean).join("\n\n");
@@ -7898,6 +7642,15 @@ telaPerfilAutora = async nick => {
     const c=document.getElementById("contador-pagina-editor");
     if(c) c.textContent="Página "+(paginaEditorAtual+1)+" de "+paginasEditor.length;
   }
+  function clampImgEditor(img,proporcao){
+    const prop=proporcao>0?proporcao:(img.proporcao>0?img.proporcao:0.75);
+    const meiaL=Math.min(50,(img.largura||70)/2);
+    const alturaPct=Math.min(100,(img.largura||70)*prop*360/560);
+    const meiaA=Math.min(50,alturaPct/2);
+    img.x=Math.min(100-meiaL,Math.max(meiaL,img.x==null?50:img.x));
+    img.y=Math.min(100-meiaA,Math.max(meiaA,img.y==null?45:img.y));
+    return img;
+  }
   function posicionarImgs(){
     const overlay=document.getElementById("overlay-imagens-editor");
     if(!overlay) return;
@@ -7927,7 +7680,7 @@ telaPerfilAutora = async nick => {
       campo.parentNode.insertBefore(caixa,campo); caixa.appendChild(campo);
       const overlay=document.createElement("div");
       overlay.id="overlay-imagens-editor";
-      overlay.style.cssText="position:absolute;inset:0;pointer-events:none;overflow:hidden;border-radius:6px 16px 16px 6px";
+      overlay.style.cssText="position:absolute;left:50%;top:0;width:360px;height:560px;transform-origin:top center;pointer-events:none;overflow:hidden;border-radius:6px 16px 16px 6px";
       caixa.appendChild(overlay);
       const controles=document.createElement("div");
       controles.id="img-controles";
@@ -7942,8 +7695,7 @@ telaPerfilAutora = async nick => {
       controles.querySelector("#img-tamanho").addEventListener("input",e=>{
         const img=imagensAtual[imagemSel]; if(!img) return;
         img.largura=Number(e.target.value);
-        const meiaL=Math.min(50,img.largura/2);
-        img.x=Math.min(100-meiaL,Math.max(meiaL,img.x));
+        clampImgEditor(img);
         posicionarImgs(); sincronizar(); salvarRascunho();
       });
       controles.querySelector("#img-tamanho").addEventListener("change",()=>{
@@ -7993,13 +7745,16 @@ telaPerfilAutora = async nick => {
       e.preventDefault();
       ponteiros.set(e.pointerId,{x:e.clientX,y:e.clientY});
       const img=imagensAtual[i]; if(!img) return;
+      const propEl=(el.naturalWidth>0&&el.naturalHeight>0)?el.naturalHeight/el.naturalWidth:0;
       if(ponteiros.size===2&&dist0>0){
         const v=Array.from(ponteiros.values());
         img.largura=Math.min(100,Math.max(15,larg0*Math.hypot(v[0].x-v[1].x,v[0].y-v[1].y)/dist0));
+        clampImgEditor(img,propEl);
       }else if(ponteiros.size===1){
         const r=(document.getElementById("overlay-imagens-editor")||caixa).getBoundingClientRect();
-        img.x=Math.min(95,Math.max(5,(e.clientX-r.left)/r.width*100));
-        img.y=Math.min(95,Math.max(5,(e.clientY-r.top)/r.height*100));
+        img.x=(e.clientX-r.left)/r.width*100;
+        img.y=(e.clientY-r.top)/r.height*100;
+        clampImgEditor(img,propEl);
       }
       posicionarImgs();
     });
@@ -8043,7 +7798,7 @@ telaPerfilAutora = async nick => {
     const t=tituloCapituloAtual||{texto:"",fonte:"Georgia,serif",cor:"#33261a",tresD:false};
     const fundo=document.createElement("div");
     fundo.style.cssText="position:fixed;inset:0;z-index:1000;background:rgba(10,5,24,.88);display:flex;align-items:center;justify-content:center;padding:18px";
-    const cores=["#33261a","#7c3aed","#db2777","#dc2626","#2563eb","#059669","#d97706"];
+    const cores=["#33261a","#000000","#7c3aed","#9333ea","#db2777","#dc2626","#ea580c","#d97706","#059669","#0891b2","#2563eb","#4f46e5"];
     fundo.innerHTML='<div class="card" style="width:100%;max-width:420px;max-height:92dvh;overflow:auto">'
       +'<h3 style="margin:0 0 12px">Título do capítulo</h3>'
       +'<div class="campo"><label>Título</label><input id="tit-texto" maxlength="80" placeholder="Ex.: A origem"></div>'
@@ -8104,18 +7859,17 @@ telaPerfilAutora = async nick => {
       +'<button class="btn sec" style="width:100%;text-align:left;color:#fca5a5" onclick="apagarCapituloArcus()">Apagar capítulo</button>'
       +'</div></div></div>'
       +'<div class="card">'
-      +'<div class="ferramentas" style="gap:8px;flex-wrap:wrap;margin-bottom:14px">'
-      +'<button class="btn sec" style="padding:9px 16px" onclick="formatarPagina(\'negrito\')"><b>B</b></button>'
-      +'<button class="btn sec" style="padding:9px 16px" onclick="formatarPagina(\'italico\')"><i>I</i></button>'
-      +'<button class="btn sec" style="padding:9px 16px" onclick="formatarPagina(\'sublinhado\')"><u>U</u></button>'
-      +'<label class="btn sec" style="padding:9px 16px;cursor:pointer">Inserir imagem<input type="file" accept="image/*" style="display:none" onchange="inserirImagemPagina(this)"></label>'
-      +'<button class="btn sec" style="padding:9px 16px" onclick="abrirTituloCapitulo()">Título</button>'
+      +'<div class="ferramentas" style="display:grid;grid-template-columns:repeat(3,44px) 1fr;gap:8px;margin-bottom:14px;align-items:stretch">'
+      +'<button class="btn sec" style="height:44px;padding:0;display:flex;align-items:center;justify-content:center" onclick="formatarPagina(\'negrito\')"><b>B</b></button>'
+      +'<button class="btn sec" style="height:44px;padding:0;display:flex;align-items:center;justify-content:center" onclick="formatarPagina(\'italico\')"><i>I</i></button>'
+      +'<button class="btn sec" style="height:44px;padding:0;display:flex;align-items:center;justify-content:center" onclick="formatarPagina(\'sublinhado\')"><u>U</u></button>'
+      +'<button class="btn sec" style="height:44px;padding:0;display:flex;align-items:center;justify-content:center" onclick="abrirTituloCapitulo()">Título</button>'
+      +'<label class="btn sec" style="grid-column:1/-1;height:44px;padding:0;display:flex;align-items:center;justify-content:center;cursor:pointer">Inserir imagem<input type="file" accept="image/*" style="display:none" onchange="inserirImagemPagina(this)"></label>'
       +'</div>'
       +'<div style="display:flex;justify-content:space-between;align-items:center;margin:6px 0 10px;gap:8px">'
       +'<button class="btn sec" style="padding:8px 14px" onclick="mudarPaginaNova(-1)">← Anterior</button>'
       +'<b id="contador-pagina-editor">Página '+(paginaEditorAtual+1)+' de '+paginasEditor.length+'</b>'
       +'<button class="btn sec" style="padding:8px 14px" onclick="mudarPaginaNova(1)">Próxima →</button></div>'
-      +'<div class="campo"><label>Nome do capítulo (opcional)</label><input id="nome-capitulo-editor" maxlength="80" placeholder="Ex.: A origem" value="'+esc(nomeCapituloAtual||"")+'" oninput="window.__nomeCapituloEditor(this.value)"><p class="muted" style="font-size:12.5px;margin:6px 0 0">'+(nomeCapituloAtual?esc(nomeCapituloAtual)+" · ":"")+'Capítulo '+capituloEditorAtual+'</p></div>'
       +'<div class="campo"><label>Texto</label>'
       +'<textarea id="pagina-editor" oninput="digitarPagina(this,event)" style="font-family:Georgia,serif;font-size:16px;line-height:1.7;text-align:left;background:linear-gradient(105deg,#efe3c8 0%,#fffdf5 12%,#fffdf5 88%,#f3e8cf 100%);color:#33261a;border-radius:6px 16px 16px 6px;padding:30px 28px;box-shadow:inset 16px 0 26px rgba(120,84,40,.20);height:calc(100dvh - 330px);min-height:340px;width:100%;overflow:hidden;resize:none"></textarea></div>'
       +'<button class="btn" style="width:100%" onclick="salvarCapituloPaginado()">Salvar capítulo</button></div>');
@@ -8125,6 +7879,11 @@ telaPerfilAutora = async nick => {
     imagensAtual=r.imagens; imagemSel=-1;
     campo.value=r.limpo; ultimoTamanho=campo.value.length;
     campo.addEventListener("paste",aoColar);
+    campo.addEventListener("compositionstart",()=>{ campo.__compondo=true; });
+    campo.addEventListener("compositionend",()=>{
+      campo.__compondo=false;
+      digitarPagina(campo,{inputType:"insertCompositionText"});
+    });
     renderImgs(); pintarTituloEditor(); atualizarContador();
     if(window.__arcusAjustarFolhas) requestAnimationFrame(()=>{ window.__arcusAjustarFolhas(); pintarTituloEditor(); });
   };
@@ -8171,45 +7930,83 @@ telaPerfilAutora = async nick => {
     const ultima=Math.max(0,limpos.length-1);
     return {pagina:ultima,pos:(limpos[ultima]||"").length};
   }
+  /* cursor ancorado no texto: marcadores invisiveis entram na folha
+     antes de repaginar e sao localizados depois, na pagina nova.
+     Offset bruto/normalizado apagado: ele deslocava a cada tecla. */
+  const MARCA_INI="\uE000", MARCA_FIM="\uE001";
+  function assinaturaPaginasEditor(){
+    return paginasEditor.map(pg=>{
+      const r=parseImgs(pg);
+      const texto=r.limpo.split(MARCA_INI).join("").split(MARCA_FIM).join("")
+        .replace(/\s+/g," ").trim();
+      const imgs=r.imagens.map(img=>[img.src.length,Math.round(img.x),Math.round(img.y),
+        Math.round(img.largura),img.pagina,img.opacidade].join(":")).join(",");
+      return texto+"|"+imgs;
+    }).join("\uE002");
+  }
+  function inserirMarcaEditor(offset,marca){
+    const loc=localizarOffsetEditor(offset);
+    const r=parseImgs(paginasEditor[loc.pagina]||"");
+    const pos=Math.min(loc.pos,r.limpo.length);
+    const limpo=r.limpo.slice(0,pos)+marca+r.limpo.slice(pos);
+    paginasEditor[loc.pagina]=montarPagina(limpo,r.imagens);
+  }
   function aplicarRefluxoTotal(campo,iniGlobal,fimGlobal){
     if(!campo) return;
+    if(campo.__compondo){ refluxoPendente=true; return; }
     cancelAnimationFrame(timerRefluxo); refluxoPendente=false;
     sincronizar();
+    const antes=assinaturaPaginasEditor();
+    const paginaAntes=paginaEditorAtual;
+    inserirMarcaEditor(Math.max(iniGlobal,fimGlobal),MARCA_FIM);
+    inserirMarcaEditor(Math.min(iniGlobal,fimGlobal),MARCA_INI);
     refluirPaginas();
-    const locIni=localizarOffsetEditor(iniGlobal);
-    const locFim=localizarOffsetEditor(fimGlobal);
-    paginaEditorAtual=locIni.pagina;
+    /* localiza os marcadores e remove todos das paginas */
+    let locIni=null,locFim=null;
+    paginasEditor=paginasEditor.map((pg,i)=>{
+      const r=parseImgs(pg);
+      const pIni=r.limpo.indexOf(MARCA_INI), pFim=r.limpo.indexOf(MARCA_FIM);
+      if(pIni>=0) locIni={pagina:i,pos:pIni};
+      if(pFim>=0) locFim={pagina:i,pos:pFim-(pIni>=0&&pIni<pFim?1:0)};
+      const limpo=r.limpo.split(MARCA_INI).join("").split(MARCA_FIM).join("");
+      return montarPagina(limpo,r.imagens);
+    });
+    /* distribuicao igual: nao reescreve o campo nem mexe no cursor.
+       Era a reescrita a cada tecla que brigava com o teclado. */
+    if(assinaturaPaginasEditor()===antes){
+      paginaEditorAtual=Math.min(paginaAntes,paginasEditor.length-1);
+      const r0=parseImgs(paginasEditor[paginaEditorAtual]||"");
+      imagensAtual=r0.imagens;
+      ultimoTamanho=campo.value.length;
+      atualizarContador(); salvarRascunho();
+      return;
+    }
+    const destino=locIni||localizarOffsetEditor(iniGlobal);
+    paginaEditorAtual=destino.pagina;
     const r=parseImgs(paginasEditor[paginaEditorAtual]||"");
     imagensAtual=r.imagens; imagemSel=-1;
     if(campo.value!==r.limpo) campo.value=r.limpo;
     ultimoTamanho=campo.value.length;
-    renderImgs(); atualizarContador();
-    const iniPos=locIni.pagina===paginaEditorAtual ? locIni.pos : 0;
-    const fimPos=locFim.pagina===paginaEditorAtual ? locFim.pos : campo.value.length;
+    renderImgs(); pintarTituloEditor(); atualizarContador();
+    const iniPos=destino.pos;
+    const fimPos=(locFim&&locFim.pagina===paginaEditorAtual)?locFim.pos:iniPos;
     try{
       campo.focus({preventScroll:true});
       campo.setSelectionRange(Math.min(iniPos,campo.value.length),
-        Math.min(fimPos,campo.value.length));
+        Math.min(Math.max(fimPos,iniPos),campo.value.length));
     }catch(e){}
     salvarRascunho();
   }
-  function offsetNormalizadoEditor(pagina,pos){
-    const limpos=limposPaginasEditor();
-    const global=limpos.join("\n\n");
-    const bruto=offsetGlobalEditor(pagina,pos);
-    const prefixo=global.slice(0,bruto)
-      .replace(/\n{3,}/g,"\n\n")
-      .replace(/([^\n])\n(?![-—–\n])/g,"$1 ");
-    return prefixo.length;
-  }
   function agendarRefluxoTotal(campo){
     refluxoPendente=true;
+    if(campo.__compondo) return; /* compositionend reagenda */
     cancelAnimationFrame(timerRefluxo);
     timerRefluxo=requestAnimationFrame(()=>{
       const atual=campoEditor();
       if(!atual || atual!==campo){ refluxoPendente=false; return; }
-      const ini=offsetNormalizadoEditor(paginaEditorAtual,campo.selectionStart||0);
-      const fim=offsetNormalizadoEditor(paginaEditorAtual,campo.selectionEnd||ini);
+      if(campo.__compondo) return;
+      const ini=offsetGlobalEditor(paginaEditorAtual,campo.selectionStart||0);
+      const fim=offsetGlobalEditor(paginaEditorAtual,campo.selectionEnd||ini);
       aplicarRefluxoTotal(campo,ini,fim);
     });
   }
@@ -8217,6 +8014,9 @@ telaPerfilAutora = async nick => {
     cancelAnimationFrame(timerRefluxo); refluxoPendente=false;
   }
   digitarPagina=function(campo,evento){
+    /* durante a composicao do teclado (Gboard) nada reescreve o campo:
+       o refluxo espera o compositionend */
+    if(campo.__compondo||(evento&&evento.isComposing)) return;
     /* linhas em branco extras colapsam na hora, visivelmente, com o
        cursor pousando na juncao: bruto e modelo nunca divergem */
     if(/\n{3,}/.test(campo.value)){
@@ -8371,6 +8171,7 @@ telaPerfilAutora = async nick => {
     toast("Capítulo salvo · "+dividirEmPaginas(texto).filter(p=>p.trim()).length+" página(s)");
   };
   telaEditorCapitulo=async function(id,n){
+    if(window.__arcusRegistrarNav13) window.__arcusRegistrarNav13("telaEditorCapitulo",[id,n]);
     obraEditorAtual=id; capituloEditorAtual=n;
     const o=OBRAS.find(x=>x.id===id);
     let texto="", capSalvoEm=0;
@@ -8953,8 +8754,17 @@ telaPerfilAutora = async nick => {
     if(atual.length) pags.push(atual);
     return pags.length?pags:[[]];
   }
+  function hashTextoInteiro(t){
+    var h1=0x811c9dc5,h2=5381;
+    for(var i=0;i<t.length;i++){
+      var c=t.charCodeAt(i);
+      h1=Math.imul(h1^c,0x01000193);
+      h2=(Math.imul(h2,33)^c)|0;
+    }
+    return (h1>>>0).toString(36)+"."+(h2>>>0).toString(36)+"."+t.length;
+  }
   function paginarTexto(texto,comTitulo){
-    var chave=String(comTitulo)+"|fixa"+PAGINA_W+"x"+PAGINA_H+"|"+String(texto||"").length+"|"+String(texto||"").slice(0,60);
+    var chave=String(comTitulo)+"|fixa"+PAGINA_W+"x"+PAGINA_H+"|"+hashTextoInteiro(String(texto||""));
     if(cachePags[chave]) return cachePags[chave];
     var pags=paginarMedido(texto,medir,function(primeira){
       return limiteReal(primeira,comTitulo); });
