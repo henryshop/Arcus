@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#17102b">
-<script>window.ARCUS_VERSAO = "2026-12-17 07:20";</script>
+<script>window.ARCUS_VERSAO = "2026-12-17 07:35";</script>
 <script>
 /* ===== boot seguro: independe do app; nunca fica em carregando/preto ===== */
 (function(){
@@ -7469,8 +7469,8 @@ telaPerfilAutora = async nick => {
     return {texto:saida.join(""),
       cursor:cursor==null?null:Math.min(cursorNovo,saida.length)};
   }
-  function trechoTodoFormatado(trecho,tipo){
-    const par=FMT_MARCAS[tipo]; let dentro=false, viu=false;
+  function trechoTodoFormatado(trecho,tipo,estadoIni){
+    const par=FMT_MARCAS[tipo]; let dentro=!!estadoIni, viu=false;
     for(const c of String(trecho||"")){
       if(c===par[0]) dentro=true;
       else if(c===par[1]) dentro=false;
@@ -7480,11 +7480,18 @@ telaPerfilAutora = async nick => {
     }
     return viu;
   }
-  function alternarFormatoTrecho(trecho,tipo){
+  /* toggle de verdade sobre a selecao: o marcador pode estar FORA
+     dela (selecionar a palavra dentro do intervalo). Todo formatado
+     desliga fechando antes e reabrindo depois, pra nao mexer no
+     texto vizinho; nao todo liga o trecho inteiro do mesmo jeito.
+     Antes so olhava marcadores dentro da selecao: selecionar a
+     palavra ja negrita ligava de novo (aninhado) e nunca desligava. */
+  function alternarFormatoTrecho(trecho,tipo,estadoIni,estadoFim){
     const par=FMT_MARCAS[tipo]; if(!par) return trecho;
-    if(trechoTodoFormatado(trecho,tipo))
-      return String(trecho).split(par[0]).join("").split(par[1]).join("");
-    return envolverPalavrasFmt(trecho,tipo);
+    const sem=String(trecho).split(par[0]).join("").split(par[1]).join("");
+    if(trechoTodoFormatado(trecho,tipo,estadoIni))
+      return (estadoIni?par[1]:"")+sem+(estadoFim?par[0]:"");
+    return (estadoIni?"":par[0])+sem+(estadoFim?"":par[1]);
   }
   function htmlFormatadoEditor(texto){
     const estado={negrito:false,italico:false,sublinhado:false};
@@ -8116,7 +8123,7 @@ telaPerfilAutora = async nick => {
     botoes.forEach(b=>{
       const tipo=b.dataset.fmt;
       const ativo=sel.fim>sel.ini
-        ? trechoTodoFormatado(limpoAtual.substring(sel.ini,sel.fim),tipo)
+        ? trechoTodoFormatado(limpoAtual.substring(sel.ini,sel.fim),tipo,estado[tipo])
         : !!estado[tipo];
       b.setAttribute("aria-pressed",ativo?"true":"false");
       b.style.background=ativo?"linear-gradient(135deg,#7c3aed,#db2777)":"";
@@ -9088,21 +9095,29 @@ telaPerfilAutora = async nick => {
     if(modoEditarImagem) return;
     const sel=selecaoEditor(), par=FMT_MARCAS[tipo];
     if(!par) return;
+    const estadoIni=estadoFmtEditor(sel.ini)[tipo];
     if(sel.ini===sel.fim){
-      /* sem selecao: abre o intervalo e o que digitar ja nasce
-         formatado; par vazio some na limpeza ao salvar */
-      limpoAtual=limpoAtual.slice(0,sel.ini)+par[0]+par[1]+limpoAtual.slice(sel.ini);
+      /* toggle no cursor: inativo abre o intervalo e o que digitar
+         nasce formatado; ativo FECHA aqui e reabre depois do cursor,
+         entao o que digitar sai normal (botao apaga) e o texto
+         seguinte que ja estava formatado continua. Antes sempre
+         abria um par novo: clicar de novo nunca desligava. */
+      const inserido=estadoIni?par[1]+par[0]:par[0]+par[1];
+      limpoAtual=limpoAtual.slice(0,sel.ini)+inserido+limpoAtual.slice(sel.ini);
       selIniEditor=selFimEditor=sel.ini+1;
       sincronizar(); desenharFolhaEditor(); sincronizarOculto(true);
       atualizarBotoesFmtEditor(); salvarRascunho();
       return;
     }
     const trecho=limpoAtual.substring(sel.ini,sel.fim);
-    const novo=alternarFormatoTrecho(trecho,tipo);
+    const estadoFim=estadoFmtEditor(sel.fim)[tipo];
+    const novo=alternarFormatoTrecho(trecho,tipo,estadoIni,estadoFim);
+    const sem=trecho.split(par[0]).join("").split(par[1]).join("");
+    const prefixo=(novo[0]===par[0]||novo[0]===par[1])?1:0;
     limpoAtual=limpoAtual.substring(0,sel.ini)+novo+limpoAtual.substring(sel.fim);
     sincronizar();
-    aplicarRefluxoTotal(offsetGlobalEditor(paginaEditorAtual,sel.ini),
-      offsetGlobalEditor(paginaEditorAtual,sel.ini+novo.length),true);
+    aplicarRefluxoTotal(offsetGlobalEditor(paginaEditorAtual,sel.ini+prefixo),
+      offsetGlobalEditor(paginaEditorAtual,sel.ini+prefixo+sem.length),true);
     salvarRascunho();
   };
   inserirImagemPagina=function(input){
@@ -9222,8 +9237,18 @@ telaPerfilAutora = async nick => {
         o.paginasTotal=capsAtuais.reduce((a,b)=>a+(Number(b)||0),0); }
     }catch(e){ fecharBalao(); toast(erroSalvar(e)); return; }
     fecharBalao();
-    try{ await carregarObras(); await telaObra(id); }catch(e){}
     toast("Capítulo salvo · "+pags+" página(s)");
+    /* sucesso sai do editor e volta pra tela da obra/rascunho na
+       hora, com os dados ja atualizados em memoria. Antes esperava
+       carregarObras()+telaObra() dentro de catch silencioso: leitura
+       lenta ou falha prendia a pessoa no editor mesmo ja salvo, e o
+       balao sumia sem expulsar. Recarregar obras vai em segundo
+       plano; se a obra nao abrir, cai no Estudio, nunca fica preso. */
+    try{ await telaObra(id); }catch(e){}
+    if(document.getElementById("pagina-editor")&&typeof irPara==="function"){
+      try{ irPara("estudio"); }catch(e){}
+    }
+    carregarObras().catch(()=>{});
   };
   telaEditorCapitulo=async function(id,n){
     if(window.__arcusRegistrarNav13) window.__arcusRegistrarNav13("telaEditorCapitulo",[id,n]);
