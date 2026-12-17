@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#17102b">
-<script>window.ARCUS_VERSAO = "2026-12-17 10:55";</script>
+<script>window.ARCUS_VERSAO = "2026-12-17 11:00";</script>
 <script>
 /* ===== boot seguro: independe do app; nunca fica em carregando/preto ===== */
 (function(){
@@ -3279,11 +3279,11 @@ async function carregarNotificacoesSeguidor(){
     window.__notifModeracao = lista;
     notifContaLista = lista;
     notifContaPerfis = perfis;
-    /* so as 6 ultimas aqui; as anteriores ficam no Ver todas,
+    /* so as 3 ultimas aqui; as anteriores ficam no Ver todas,
        pra obra nao ficar la embaixo depois de rolar tudo */
     el.innerHTML = lista.length
-      ? lista.slice(0,6).map((n,idx)=>htmlNotificacaoConta(n,idx)).join("")
-        + (lista.length>6
+      ? lista.slice(0,3).map((n,idx)=>htmlNotificacaoConta(n,idx)).join("")
+        + (lista.length>3
           ? '<div style="display:flex;justify-content:flex-end"><button class="btn sec" style="padding:9px 16px" onclick="telaTodasNotificacoesConta(\'novas\')">Ver todas ›</button></div>'
           : "")
       : '<p class="muted">Nenhuma notificação ainda.</p>';
