@@ -9,7 +9,7 @@
 <meta name="theme-color" content="#17102b">
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.googleusercontent.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://www.gstatic.com; object-src 'none'; base-uri 'self'; form-action 'self'">
-<script>window.ARCUS_VERSAO = "2026-12-17 14:10";</script>
+<script>window.ARCUS_VERSAO = "2026-12-17 16:37";</script>
 <script>
 /* ===== lote1 XSS: validacao/escape de tudo que vem do Firestore/usuario ===== */
 function escTextoArcus(v){ return String(v==null?"":v).replace(/[&<>"']/g,function(c){
@@ -954,11 +954,18 @@ function aplicarEmAltaNaTela(){
     }).forEach(c=>grade.appendChild(c));
   }
   if(typeof aba!=="undefined" && aba==="gratis"
-    && typeof filtroLivros!=="undefined" && filtroLivros.ordem==="alta"
-    && document.querySelector("#app .lista .item")){
-    const y=window.scrollY;
-    telaGratis();
-    window.scrollTo(0,y);
+    && typeof filtroLivros!=="undefined" && filtroLivros.ordem==="alta"){
+    /* Reordena os itens ja desenhados, igual a grade do Inicio.
+       Nunca chamar telaGratis() daqui: ela chama buscarEmAlta(),
+       que com cache fresco volta pra ca -- loop infinito que
+       congelava a aba Livros. */
+    const listaEl=document.querySelector("#app .lista");
+    if(listaEl){
+      [...listaEl.querySelectorAll(".item")].sort((a,b)=>{
+        const ida=(a.getAttribute("onclick")||"").match(/\d+/), idb=(b.getAttribute("onclick")||"").match(/\d+/);
+        return compararEmAlta({id:ida?ida[0]:0},{id:idb?idb[0]:0});
+      }).forEach(c=>listaEl.appendChild(c));
+    }
   }
 }
 async function buscarEmAlta(){
