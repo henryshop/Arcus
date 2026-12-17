@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#17102b">
-<script>window.ARCUS_VERSAO = "2026-12-17 00:25";</script>
+<script>window.ARCUS_VERSAO = "2026-12-17 00:50";</script>
 <script>
 /* ===== boot seguro: independe do app; nunca fica em carregando/preto ===== */
 (function(){
@@ -7415,7 +7415,7 @@ telaPerfilAutora = async nick => {
     const imagens=[]; const vistos=new Set();
     const meta=extrairMetaCapitulo(texto);
     const limpo=meta.texto.replace(regexImg,(m,src,params)=>{
-      const img={src:src.replace(/\s+/g,""),largura:70,x:50,y:45,pagina:0,opacidade:100,proporcao:0};
+      const img={src:src.replace(/\s+/g,""),largura:70,x:50,y:45,pagina:0,opacidade:100,proporcao:0,corte:null};
       String(params||"").split(";").forEach(par=>{
         const kv=par.split("="),k=kv[0],v=kv[1];
         if(k==="l") img.largura=Math.min(100,Math.max(15,Number(v)||70));
@@ -7424,8 +7424,16 @@ telaPerfilAutora = async nick => {
         if(k==="p") img.pagina=Math.max(0,Number(v)||0);
         if(k==="o") img.opacidade=Math.min(100,Math.max(10,Number(v)||100));
         if(k==="a") img.proporcao=Math.min(3,Math.max(0.2,Number(v)||0));
+        if(k==="c"){ const q=String(v||"").split(".").map(Number);
+          if(q.length===4&&q.every(n=>isFinite(n))){
+            const cx=Math.min(990,Math.max(0,q[0]))/1000, cy=Math.min(990,Math.max(0,q[1]))/1000;
+            const cw=Math.min(1000-q[0],Math.max(10,q[2]))/1000, ch=Math.min(1000-q[1],Math.max(10,q[3]))/1000;
+            if(cw>0.01&&ch>0.01&&(cx>0.001||cy>0.001||cw<0.999||ch<0.999))
+              img.corte={x:cx,y:cy,w:cw,h:ch};
+          } }
       });
-      const chave=img.src.slice(0,80)+"|"+img.src.length+"|"+img.pagina;
+      const chave=img.src.slice(0,80)+"|"+img.src.length+"|"+img.pagina+"|"+img.x+","+img.y+","+img.largura
+        +"|"+(img.corte?[img.corte.x,img.corte.y,img.corte.w,img.corte.h].join("."):"");
       if(!vistos.has(chave)){ vistos.add(chave); imagens.push(img); }
       return "\n";
     }).replace(/\n{3,}/g,"\n\n");
@@ -7434,7 +7442,22 @@ telaPerfilAutora = async nick => {
   function marcaImg(img){
     return "[imagem:"+img.src+"|l="+Math.round(img.largura)+";x="+Math.round(img.x)
       +";y="+Math.round(img.y)+";p="+(img.pagina||0)+";o="+Math.round(img.opacidade==null?100:img.opacidade)
-      +(img.proporcao?";a="+(Math.round(img.proporcao*1000)/1000):"")+"]";
+      +(img.proporcao?";a="+(Math.round(img.proporcao*1000)/1000):"")
+      +(img.corte?";c="+[img.corte.x,img.corte.y,img.corte.w,img.corte.h]
+        .map(v=>Math.round(v*1000)).join("."):"")+"]";
+  }
+  /* recorte NAO destrutivo: a imagem original inteira continua no
+     marcador (c=x.y.w.h em milesimos); so a janela visivel muda.
+     Reabrir o corte mostra a inteira com a parte cortada ao redor. */
+  function proporcaoEfetiva(img){
+    const base=img.proporcao>0?img.proporcao:0.75;
+    return img.corte?base*(img.corte.h/img.corte.w):base;
+  }
+  function htmlImgRecortada(img){
+    const c=img.corte;
+    if(!c) return '<img src="'+img.src+'" alt="" draggable="false" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none">';
+    return '<img src="'+img.src+'" alt="" draggable="false" style="position:absolute;max-width:none;pointer-events:none;width:'
+      +(100/c.w)+'%;height:'+(100/c.h)+'%;left:'+(-100*c.x/c.w)+'%;top:'+(-100*c.y/c.h)+'%">'; 
   }
   function montarPagina(limpo,imagens){
     const base=normalizarTexto(limpo);
@@ -7468,6 +7491,10 @@ telaPerfilAutora = async nick => {
      o redesenho reaproveita os nos das linhas que nao mudaram. */
   let imagensAtual=[], imagemSel=-1, timerRasc=null, geracaoRascunho=0;
   let limpoAtual="", segmentosRender=[], compondoEditor=false;
+  /* texto-base da ultima renderizacao: reconstruirDoDOM aplica o
+     diff do DOM sobre ELE (nunca sobre limpoAtual ja mutado), entao
+     varios inputs antes do redesenho sao idempotentes */
+  let baseRenderTexto="", baseRenderSegmentos=[];
   let timerRefluxo=null, refluxoPendente=false, cursorRefluxo=null;
   function campoEditor(){ return document.getElementById("pagina-editor"); }
   function camadaImagensEditor(){ return document.getElementById("camada-imagens-editor"); }
@@ -7522,12 +7549,13 @@ telaPerfilAutora = async nick => {
         });
         if(ini<0){ ini=ponteiro; fim=ponteiro; }
         segmentos.push({y:linha.y,esq:seg.esq,dir:seg.dir,
+          altura:seg.altura||geo.linha,quebra:!!seg.quebra,
           palavras:seg.palavras,texto:seg.palavras.join(" "),ini:ini,fim:fim});
       });
     });
     /* excesso alem do fundo nao desenha escondido: e proxima pagina
        (o refluxo repagina; aqui so nao renderiza fora da folha) */
-    const dentro=segmentos.filter(seg=>seg.y+geo.linha<=geo.fundo+0.5);
+    const dentro=segmentos.filter(seg=>seg.y+(seg.altura||geo.linha)<=geo.fundo+0.5);
     return {geo:geo,segmentos:dentro};
   }
   /* nenhum segmento pode cruzar o retangulo de uma imagem */
@@ -7538,7 +7566,7 @@ telaPerfilAutora = async nick => {
     let n=0;
     layoutEditor(1).segmentos.forEach(seg=>{
       rets.forEach(r=>{
-        if(seg.esq<r.right&&seg.dir>r.left&&seg.y<r.bottom&&seg.y+geo.linha>r.top) n++;
+        if(seg.esq<r.right&&seg.dir>r.left&&seg.y<r.bottom&&seg.y+(seg.altura||geo.linha)>r.top) n++;
       });
     });
     return n;
@@ -7561,6 +7589,8 @@ telaPerfilAutora = async nick => {
     const k=Math.min(1.25,Math.max(0.5,largura/360));
     const lay=layoutEditor(k), geo=lay.geo;
     segmentosRender=lay.segmentos;
+    baseRenderTexto=limpoAtual;
+    baseRenderSegmentos=lay.segmentos.map(seg=>Object.assign({},seg));
     const desejados=[];
     if(paginaEditorAtual===0&&(tituloCapituloAtual&&tituloCapituloAtual.texto||nomeCapituloAtual)){
       const t=tituloCapituloAtual&&tituloCapituloAtual.texto;
@@ -7576,8 +7606,9 @@ telaPerfilAutora = async nick => {
       desejados.push({chave:"seg"+i,tag:"span",seg:seg,
         texto:seg.texto,
         estilo:"position:absolute;left:"+seg.esq.toFixed(1)+"px;top:"+seg.y.toFixed(1)
-          +"px;width:"+(seg.dir-seg.esq).toFixed(1)+"px;height:"+geo.linha.toFixed(1)
-          +"px;white-space:nowrap;text-align:left;font-family:Georgia,'Times New Roman',serif;font-size:"
+          +"px;width:"+(seg.dir-seg.esq).toFixed(1)+"px;height:"+(seg.altura||geo.linha).toFixed(1)
+          +"px;"+(seg.quebra?"white-space:normal;overflow-wrap:anywhere;word-break:break-all;":"white-space:nowrap;")
+          +"text-align:left;font-family:Georgia,'Times New Roman',serif;font-size:"
           +geo.fonte.toFixed(2)+"px;line-height:"+geo.linha.toFixed(1)+"px;color:#33261a;z-index:1"});
     });
     if(!lay.segmentos.length){
@@ -7592,9 +7623,9 @@ telaPerfilAutora = async nick => {
     }
     const desejadosImgs=[];
     imagensAtual.forEach((img,i)=>{
-      desejadosImgs.push({chave:"img"+i,tag:"img",img:img,idx:i,
+      desejadosImgs.push({chave:"img"+i,tag:"div",img:img,idx:i,html:htmlImgRecortada(img),
         estilo:"position:absolute;left:"+img.x+"%;top:"+img.y+"%;width:"+img.largura
-          +"%;opacity:"+((img.opacidade==null?100:img.opacidade)/100)
+          +"%;aspect-ratio:"+(1/proporcaoEfetiva(img))+";overflow:hidden;opacity:"+((img.opacidade==null?100:img.opacidade)/100)
           +";transform:translate(-50%,-50%);border-radius:10px;z-index:2;pointer-events:auto;touch-action:none;cursor:grab;box-shadow:0 8px 20px rgba(0,0,0,.25);outline:"
           +(i===imagemSel?"3px solid #a78bfa":"none")});
     });
@@ -7619,14 +7650,16 @@ telaPerfilAutora = async nick => {
         const emGesto=!!(d.img&&el.dataset.arrastando);
         if(!emGesto){
           const assinatura=[d.estilo,d.texto||"",d.html||"",
-            d.seg?d.seg.ini+":"+d.seg.fim:"",d.img?d.img.src.length+":"+d.idx:""].join("|");
+            d.seg?d.seg.ini+":"+d.seg.fim:"",d.img?d.img.src.length+":"+d.idx+":"
+            +(d.img.corte?[d.img.corte.x,d.img.corte.y,d.img.corte.w,d.img.corte.h].join("."):""):""].join("|");
           if(el.dataset.assinatura!==assinatura){
             el.style.cssText=d.estilo;
             if(d.tag==="img"){
               if(el.src!==d.img.src) el.src=d.img.src;
               el.alt=""; el.draggable=false; el.contentEditable="false";
               el.dataset.idx=d.idx; ligarArrasto(el);
-            }else if(d.html!=null){ el.innerHTML=d.html; el.contentEditable="false"; }
+            }else if(d.html!=null){ el.innerHTML=d.html; el.contentEditable="false";
+              if(d.img){ el.dataset.idx=d.idx; ligarArrasto(el); } }
             else if(el.textContent!==d.texto) el.textContent=d.texto;
             if(d.seg){ el.dataset.ini=d.seg.ini; el.dataset.fim=d.seg.fim; delete el.dataset.vazio; }
             if(d.vazio){ el.dataset.ini=0; el.dataset.fim=0; el.dataset.vazio="1"; }
@@ -7670,7 +7703,9 @@ telaPerfilAutora = async nick => {
       return {ini:limpoAtual.length,fim:limpoAtual.length};
     const a=offsetNoSegmento(sel.anchorNode,sel.anchorOffset);
     const b=offsetNoSegmento(sel.focusNode,sel.focusOffset);
-    if(!a||!b) return {ini:limpoAtual.length,fim:limpoAtual.length};
+    /* ancora no titulo/dica (sem segmento): inicio do texto,
+       nunca o fim da pagina */
+    if(!a||!b) return {ini:0,fim:0};
     const pa=a.vazio?0:a.ini+a.dentro, pb=b.vazio?0:b.ini+b.dentro;
     return {ini:Math.min(pa,pb),fim:Math.max(pa,pb)};
   }
@@ -7698,42 +7733,79 @@ telaPerfilAutora = async nick => {
       const sel=window.getSelection(); sel.removeAllRanges(); sel.addRange(range);
     }catch(e){}
   }
-  /* le o que o teclado fez nos segmentos e aplica no modelo */
+  /* le o que o teclado fez nos segmentos e aplica no modelo.
+     Idempotente: o diff e calculado contra o texto-base da ultima
+     renderizacao e aplicado SOBRE ELE, casando spans por
+     dataset.ini:fim (nunca por indice). Varios inputs antes do
+     redesenho (segurar tecla, lote do Gboard) nao duplicam nem
+     comem a cauda; segmentos mudados nao-contiguos sao aplicados
+     separados, de tras pra frente, sem apagar o meio; span que o
+     navegador removeu conta como segmento apagado; folha sem
+     spans com texto-base = apagar tudo. */
   function reconstruirDoDOM(){
     const folha=campoEditor(); if(!folha) return null;
     const spans=Array.prototype.filter.call(folha.children,
       el=>el.dataset&&el.dataset.ini!=null);
+    const base=baseRenderTexto;
+    if(!spans.length){
+      if(base) return {texto:"",cursor:0};
+      return null;
+    }
     const sel=window.getSelection();
-    let caretSpan=-1,caretDentro=0;
+    let caretChave=null,caretDentro=0,caretVazio=false;
     if(sel&&sel.rangeCount&&folha.contains(sel.anchorNode)){
       const o=offsetNoSegmento(sel.anchorNode,sel.anchorOffset);
-      if(o){ caretSpan=spans.indexOf(o.el); caretDentro=o.dentro; }
+      if(o){ caretChave=o.ini+":"+o.el.dataset.fim; caretDentro=o.dentro; caretVazio=o.vazio; }
     }
-    const mudados=[];
-    spans.forEach((el,i)=>{
-      const seg=segmentosRender[i];
+    const basePorChave={};
+    baseRenderSegmentos.forEach(seg=>{
+      const chave=seg.ini+":"+seg.fim;
+      (basePorChave[chave]=basePorChave[chave]||[]).push(seg);
+    });
+    const vistos=new Set(), mudados=[];
+    spans.forEach(el=>{
       const dom=el.textContent.split("\u200b").join("");
       if(el.dataset.vazio){
-        if(dom) mudados.push({i:i,ini:0,fim:0,dom:dom});
+        if(dom) mudados.push({ini:0,fim:0,dom:dom,chave:"vazio"});
+        vistos.add("vazio");
         return;
       }
-      if(!seg||dom!==seg.texto)
-        mudados.push({i:i,ini:seg?seg.ini:Number(el.dataset.ini),
-          fim:seg?seg.fim:Number(el.dataset.fim),dom:dom});
+      const chave=el.dataset.ini+":"+el.dataset.fim;
+      const fila=basePorChave[chave];
+      const seg=fila&&fila.length?fila.shift():null;
+      if(!seg) return; /* span estranho a renderizacao: ignora */
+      vistos.add(seg);
+      if(dom!==seg.texto) mudados.push({ini:seg.ini,fim:seg.fim,dom:dom,chave:chave});
+    });
+    /* segmentos da base que sumiram do DOM = apagados */
+    baseRenderSegmentos.forEach(seg=>{
+      if(!vistos.has(seg))
+        mudados.push({ini:seg.ini,fim:seg.fim,dom:"",chave:seg.ini+":"+seg.fim});
     });
     if(!mudados.length) return null;
-    const primeiro=mudados[0], ultimo=mudados[mudados.length-1];
-    const reposicao=mudados.map(m=>m.dom).filter(Boolean).join(" ");
-    const texto=limpoAtual.slice(0,primeiro.ini)+reposicao+limpoAtual.slice(ultimo.fim);
-    let cursor=primeiro.ini+reposicao.length;
-    if(caretSpan>=primeiro.i&&caretSpan<=ultimo.i){
-      cursor=primeiro.ini;
-      mudados.forEach(m=>{
-        if(m.i<caretSpan) cursor+=m.dom.length+(m.dom?1:0);
-        else if(m.i===caretSpan) cursor+=Math.min(caretDentro,m.dom.length);
-      });
+    mudados.sort((a,b)=>a.ini-b.ini);
+    let texto=base;
+    for(let i=mudados.length-1;i>=0;i--){
+      const m=mudados[i];
+      texto=texto.slice(0,m.ini)+m.dom+texto.slice(m.fim);
     }
-    return {texto:texto,cursor:cursor};
+    const deltaAntes=pos=>mudados.reduce((acc,m)=>
+      m.fim<=pos?acc+(m.dom.length-(m.fim-m.ini)):acc,0);
+    let cursor=null;
+    if(caretVazio) cursor=mudados[0].ini+mudados[0].dom.length;
+    else if(caretChave){
+      const segBase=baseRenderSegmentos.find(seg=>seg.ini+":"+seg.fim===caretChave);
+      if(segBase){
+        const m=mudados.find(x=>x.chave===caretChave);
+        cursor=segBase.ini+deltaAntes(segBase.ini)
+          +Math.min(caretDentro,m?m.dom.length:segBase.texto.length);
+      }
+    }
+    if(cursor==null){
+      const ultimo=mudados[mudados.length-1];
+      cursor=ultimo.ini+deltaAntes(ultimo.ini)+ultimo.dom.length;
+    }
+    return {texto:texto,cursor:Math.max(0,Math.min(cursor,texto.length))};
   }
   function ligarArrasto(el){
     if(el.dataset.ligado) return; el.dataset.ligado="1";
@@ -7762,7 +7834,7 @@ telaPerfilAutora = async nick => {
       e.preventDefault();
       ponteiros.set(e.pointerId,{x:e.clientX,y:e.clientY});
       const img=imagensAtual[Number(el.dataset.idx)]; if(!img) return;
-      const propEl=(el.naturalWidth>0&&el.naturalHeight>0)?el.naturalHeight/el.naturalWidth:0;
+      const propEl=proporcaoEfetiva(img);
       if(ponteiros.size===2&&dist0>0){
         const v=Array.from(ponteiros.values());
         img.largura=Math.min(100,Math.max(15,larg0*Math.hypot(v[0].x-v[1].x,v[0].y-v[1].y)/dist0));
@@ -7838,7 +7910,7 @@ telaPerfilAutora = async nick => {
     if(c) c.textContent="Página "+(paginaEditorAtual+1)+" de "+paginasEditor.length;
   }
   function clampImgEditor(img,proporcao){
-    const prop=proporcao>0?proporcao:(img.proporcao>0?img.proporcao:0.75);
+    const prop=proporcao>0?proporcao:proporcaoEfetiva(img);
     const meiaL=Math.min(50,(img.largura||70)/2);
     const alturaPct=Math.min(100,(img.largura||70)*prop*360/560);
     const meiaA=Math.min(50,alturaPct/2);
@@ -7907,6 +7979,89 @@ telaPerfilAutora = async nick => {
       toast("Título excluído");
     };
   };
+  /* corte nao destrutivo: abre a imagem INTEIRA com a regua do
+     recorte atual por cima (parte cortada visivel ao redor,
+     escurecida); arrastar move, cantos redimensionam, confirmar
+     guarda so a janela no marcador */
+  function abrirCorteImagem(){
+    const img=imagensAtual[imagemSel]; if(!img) return;
+    let corte=img.corte?Object.assign({},img.corte):{x:0,y:0,w:1,h:1};
+    const fundo=document.createElement("div");
+    fundo.style.cssText="position:fixed;inset:0;z-index:1000;background:rgba(10,5,24,.92);display:flex;align-items:center;justify-content:center;padding:16px";
+    fundo.innerHTML='<div class="card" style="width:100%;max-width:440px;max-height:94dvh;overflow:auto">'
+      +'<h3 style="margin:0 0 6px">Cortar imagem</h3>'
+      +'<p class="muted" style="font-size:12.5px;margin:0 0 12px">Arraste a regua ou os cantos. A parte escurecida sai da folha, mas continua guardada: cortar de novo mostra a imagem inteira.</p>'
+      +'<div id="corte-palco" style="position:relative;width:100%;touch-action:none;user-select:none;-webkit-user-select:none">'
+      +'<img id="corte-img" alt="" draggable="false" style="display:block;width:100%;border-radius:10px;pointer-events:none">'
+      +'<div id="corte-regua" style="position:absolute;border:3px solid #a78bfa;border-radius:6px;box-shadow:0 0 0 9999px rgba(0,0,0,.45);cursor:move;touch-action:none">'
+      +["nw","ne","sw","se"].map(c=>'<div data-canto="'+c+'" style="position:absolute;width:30px;height:30px;border-radius:50%;background:#a78bfa;border:3px solid #fff;touch-action:none;'
+        +(c==="nw"?"left:-16px;top:-16px;cursor:nwse-resize":c==="ne"?"right:-16px;top:-16px;cursor:nesw-resize"
+        :c==="sw"?"left:-16px;bottom:-16px;cursor:nesw-resize":"right:-16px;bottom:-16px;cursor:nwse-resize")+'"></div>').join("")
+      +'</div></div>'
+      +'<button class="btn" id="corte-confirmar" style="width:100%;margin-top:14px;background:#16a34a;color:#fff">Confirmar corte</button>'
+      +(img.corte?'<button class="btn sec" id="corte-remover" style="width:100%;margin-top:10px">Remover recorte (imagem inteira)</button>':"")
+      +'<button class="btn sec" id="corte-cancelar" style="width:100%;margin-top:10px">Cancelar</button></div>';
+    document.body.appendChild(fundo);
+    const palco=fundo.querySelector("#corte-palco"), regua=fundo.querySelector("#corte-regua");
+    fundo.querySelector("#corte-img").src=img.src;
+    const pintar=()=>{
+      regua.style.left=(corte.x*100)+"%"; regua.style.top=(corte.y*100)+"%";
+      regua.style.width=(corte.w*100)+"%"; regua.style.height=(corte.h*100)+"%";
+    };
+    pintar();
+    let gesto=null;
+    const posFracao=e=>{
+      const r=palco.getBoundingClientRect();
+      return {x:Math.min(1,Math.max(0,(e.clientX-r.left)/r.width)),
+              y:Math.min(1,Math.max(0,(e.clientY-r.top)/r.height))};
+    };
+    regua.addEventListener("pointerdown",e=>{
+      e.preventDefault(); e.stopPropagation();
+      try{ regua.setPointerCapture(e.pointerId); }catch(err){}
+      gesto={canto:e.target.dataset?e.target.dataset.canto:null,
+        ini:posFracao(e),corte0:Object.assign({},corte)};
+    });
+    regua.addEventListener("pointermove",e=>{
+      if(!gesto) return;
+      e.preventDefault();
+      const p=posFracao(e), dx=p.x-gesto.ini.x, dy=p.y-gesto.ini.y, c0=gesto.corte0;
+      const MIN=0.05;
+      if(!gesto.canto){
+        corte.x=Math.min(1-c0.w,Math.max(0,c0.x+dx));
+        corte.y=Math.min(1-c0.h,Math.max(0,c0.y+dy));
+        corte.w=c0.w; corte.h=c0.h;
+      }else{
+        let x1=c0.x,y1=c0.y,x2=c0.x+c0.w,y2=c0.y+c0.h;
+        if(gesto.canto.includes("w")) x1=Math.min(x2-MIN,Math.max(0,c0.x+dx));
+        if(gesto.canto.includes("e")) x2=Math.max(x1+MIN,Math.min(1,c0.x+c0.w+dx));
+        if(gesto.canto.includes("n")) y1=Math.min(y2-MIN,Math.max(0,c0.y+dy));
+        if(gesto.canto.includes("s")) y2=Math.max(y1+MIN,Math.min(1,c0.y+c0.h+dy));
+        corte={x:x1,y:y1,w:x2-x1,h:y2-y1};
+      }
+      pintar();
+    });
+    const soltarCorte=()=>{ gesto=null; };
+    regua.addEventListener("pointerup",soltarCorte);
+    regua.addEventListener("pointercancel",soltarCorte);
+    const fechar=()=>fundo.remove();
+    fundo.querySelector("#corte-cancelar").onclick=fechar;
+    fundo.onclick=e=>{ if(e.target===fundo) fechar(); };
+    const aplicar=novo=>{
+      img.corte=novo; clampImgEditor(img);
+      fechar(); sincronizar(); refluirPaginas(); carregarPaginaAtual();
+      const i=imagensAtual.findIndex(x=>x.src===img.src);
+      if(i>=0) imagemSel=i;
+      desenharFolhaEditor(); salvarRascunho();
+      toast(novo?(cruzamentosEditor()===0?"Imagem cortada — o texto se adaptou ao redor dela":"Imagem cortada")
+        :"Recorte removido — imagem inteira");
+    };
+    fundo.querySelector("#corte-confirmar").onclick=()=>{
+      const inteiro=corte.x<=0.001&&corte.y<=0.001&&corte.w>=0.999&&corte.h>=0.999;
+      aplicar(inteiro?null:{x:corte.x,y:corte.y,w:corte.w,h:corte.h});
+    };
+    const rem=fundo.querySelector("#corte-remover");
+    if(rem) rem.onclick=()=>aplicar(null);
+  }
   desenharEditorPaginado=function(){
     const o=OBRAS.find(x=>x.id===obraEditorAtual);
     mostrar(
@@ -7941,6 +8096,7 @@ telaPerfilAutora = async nick => {
       +'<label style="font-size:12px;font-weight:700">Tamanho<input type="range" id="img-tamanho" min="15" max="100" value="70" style="width:100%"></label>'
       +'<label style="font-size:12px;font-weight:700">Mesclar com a página<input type="range" id="img-opacidade" min="10" max="100" value="100" style="width:100%"></label>'
       +'<div style="display:flex;gap:10px">'
+      +'<button class="btn sec" id="img-cortar" style="flex:1">Cortar</button>'
       +'<button class="btn" id="img-confirmar" style="flex:1;background:#16a34a;color:#fff">Confirmar</button>'
       +'<button class="btn" id="img-excluir" style="flex:1;background:#dc2626;color:#fff">Excluir</button></div></div>'
       +'</div>'
@@ -7953,11 +8109,33 @@ telaPerfilAutora = async nick => {
       if(e.inputType==="insertParagraph"||e.inputType==="insertLineBreak"){
         e.preventDefault();
         const sel=selecaoEditor();
-        limpoAtual=limpoAtual.slice(0,sel.ini)+"\n\n"+limpoAtual.slice(sel.fim);
+        const bruto=limpoAtual.slice(0,sel.ini)+"\n\n"+limpoAtual.slice(sel.fim);
+        const norm=normalizarEditorComCursor(bruto,sel.ini+2);
+        limpoAtual=norm.texto;
         sincronizar();
-        agendarRefluxoTotal(offsetGlobalEditor(paginaEditorAtual,sel.ini+2),
-          offsetGlobalEditor(paginaEditorAtual,sel.ini+2));
+        agendarRefluxoTotal(offsetGlobalEditor(paginaEditorAtual,norm.cursor),
+          offsetGlobalEditor(paginaEditorAtual,norm.cursor));
         salvarRascunho();
+      }
+      /* backspace no comeco da pagina volta pra pagina anterior
+         (cursor no fim dela); o proximo apaga de verdade */
+      if(e.inputType==="deleteContentBackward"&&paginaEditorAtual>0){
+        const sel=selecaoEditor();
+        if(sel.ini===0&&sel.fim===0){
+          e.preventDefault();
+          sincronizar(); paginaEditorAtual--; carregarPaginaAtual(); imagemSel=-1;
+          desenharFolhaEditor({cursorIni:limpoAtual.length,cursorFim:limpoAtual.length,manterFoco:true});
+          atualizarContador();
+        }
+      }
+      if(e.inputType==="deleteContentForward"&&paginaEditorAtual<paginasEditor.length-1){
+        const sel=selecaoEditor();
+        if(sel.ini>=limpoAtual.length&&sel.fim>=limpoAtual.length){
+          e.preventDefault();
+          sincronizar(); paginaEditorAtual++; carregarPaginaAtual(); imagemSel=-1;
+          desenharFolhaEditor({cursorIni:0,cursorFim:0,manterFoco:true});
+          atualizarContador();
+        }
       }
     });
     folha.addEventListener("paste",aoColar);
@@ -7995,6 +8173,7 @@ telaPerfilAutora = async nick => {
       img.opacidade=Number(e.target.value);
       desenharFolhaEditor(); sincronizar(); salvarRascunho();
     });
+    controles.querySelector("#img-cortar").addEventListener("click",()=>abrirCorteImagem());
     controles.querySelector("#img-confirmar").addEventListener("click",()=>{
       imagemSel=-1; sincronizar(); refluirPaginas(); carregarPaginaAtual();
       desenharFolhaEditor(); salvarRascunho();
@@ -8060,7 +8239,8 @@ telaPerfilAutora = async nick => {
       const r=parseImgs(pg);
       const texto=r.limpo.split(MARCA_INI).join("").split(MARCA_FIM).join("");
       const imgs=r.imagens.map(img=>[img.src.length,Math.round(img.x),Math.round(img.y),
-        Math.round(img.largura),img.pagina,img.opacidade].join(":")).join(",");
+        Math.round(img.largura),img.pagina,img.opacidade,
+        img.corte?[img.corte.x,img.corte.y,img.corte.w,img.corte.h].join("."):""].join(":")).join(",");
       return texto+"|"+imgs;
     }).join("\uE002");
   }
@@ -8119,18 +8299,24 @@ telaPerfilAutora = async nick => {
   function cancelarRefluxoPendente(){
     cancelAnimationFrame(timerRefluxo); refluxoPendente=false;
   }
+  /* mesma coordenada pro texto e pro cursor: espacos repetidos e
+     linhas em branco extras colapsam na hora e o cursor e remapeado
+     pela mesma normalizacao (Enter/espaco seguidos nao derivam) */
+  function normalizarEditorComCursor(texto,cursor){
+    const norm=v=>String(v||"").replace(/\r\n?/g,"\n").replace(/\t/g," ")
+      .replace(/ {2,}/g," ").replace(/ +\n/g,"\n").replace(/\n +/g,"\n")
+      .replace(/\n{3,}/g,"\n\n");
+    const t=norm(texto);
+    return {texto:t,cursor:Math.min(norm(String(texto||"").slice(0,cursor)).length,t.length)};
+  }
   digitarPagina=function(campo,evento){
     if(compondoEditor||(evento&&evento.isComposing)) return;
     const rec=reconstruirDoDOM();
     let cursor;
     if(rec){ limpoAtual=rec.texto; cursor=rec.cursor; }
     else cursor=selecaoEditor().ini;
-    /* linhas em branco extras colapsam na hora, cursor na juncao */
-    if(/\n{3,}/.test(limpoAtual)){
-      const norm=v=>v.replace(/\n{3,}/g,"\n\n");
-      cursor=norm(limpoAtual.slice(0,cursor)).length;
-      limpoAtual=norm(limpoAtual);
-    }
+    const norm=normalizarEditorComCursor(limpoAtual,cursor);
+    limpoAtual=norm.texto; cursor=norm.cursor;
     sincronizar();
     agendarRefluxoTotal(offsetGlobalEditor(paginaEditorAtual,cursor),
       offsetGlobalEditor(paginaEditorAtual,cursor));
@@ -8162,7 +8348,7 @@ telaPerfilAutora = async nick => {
       cv.width=Math.round(img.width*escala); cv.height=Math.round(img.height*escala);
       cv.getContext("2d").drawImage(img,0,0,cv.width,cv.height);
       const nova={src:cv.toDataURL("image/jpeg",0.78),largura:70,x:50,y:45,
-        pagina:paginaEditorAtual,opacidade:100,
+        pagina:paginaEditorAtual,opacidade:100,corte:null,
         proporcao:cv.width?cv.height/cv.width:0};
       imagensAtual.push(nova);
       sincronizar(); refluirPaginas(); carregarPaginaAtual();
@@ -8294,9 +8480,11 @@ telaPerfilAutora = async nick => {
     pags.push({texto:atual});
     r.imagens.forEach(img=>{
       const idx=Math.min(pags.length-1,img.pagina||0);
-      pags[idx].texto.push('<img src="'+img.src+'" alt="" style="position:absolute;left:'+img.x
-        +'%;top:'+img.y+'%;width:'+img.largura+'%;opacity:'+((img.opacidade==null?100:img.opacidade)/100)
-        +';transform:translate(-50%,-50%);border-radius:10px;z-index:2;box-shadow:0 8px 20px rgba(0,0,0,.25)">');
+      pags[idx].texto.push('<span style="position:absolute;left:'+img.x
+        +'%;top:'+img.y+'%;width:'+img.largura+'%;aspect-ratio:'+(1/proporcaoEfetiva(img))
+        +';overflow:hidden;opacity:'+((img.opacidade==null?100:img.opacidade)/100)
+        +';transform:translate(-50%,-50%);border-radius:10px;z-index:2;box-shadow:0 8px 20px rgba(0,0,0,.25)">'
+        +htmlImgRecortada(img)+'</span>');
     });
     pags[0].titulo="Capítulo "+cap;
     return pags;
@@ -8497,6 +8685,8 @@ telaPerfilAutora = async nick => {
   window.__arcusEditorTeste={normalizarTexto:normalizarTexto,semDobro:semDobro,
     parseImgs:parseImgs,marcaImg:marcaImg,htmlComentario:htmlComentario,
     cruzamentosEditor:cruzamentosEditor,paragrafosExplicitos:paragrafosExplicitos,
+    reconstruirDoDOM:reconstruirDoDOM,normalizarEditorComCursor:normalizarEditorComCursor,
+    proporcaoEfetiva:proporcaoEfetiva,htmlImgRecortada:htmlImgRecortada,
     layoutEditor:layoutEditor};
 })();
 </script>
@@ -8744,12 +8934,14 @@ telaPerfilAutora = async nick => {
   window.addEventListener("resize",function(){
     requestAnimationFrame(ajustarFolhasFixas);
   });
-  var medidor=null;
+  var medidor=null, cacheMedidas={};
   function medir(paragrafos){
+    var chaveMedida=hashTextoInteiro(paragrafos.filter(Boolean).join("\n\n"));
+    if(cacheMedidas[chaveMedida]!=null) return cacheMedidas[chaveMedida];
     if(!medidor){
       medidor=document.createElement("textarea");
       medidor.setAttribute("aria-hidden","true");
-      medidor.style.cssText="position:absolute;visibility:hidden;left:-9999px;top:0;box-sizing:border-box;font-family:Georgia,'Times New Roman',serif;font-size:15px;line-height:1.65;text-align:left;padding:30px 28px;border:0;overflow:hidden;resize:none";
+      medidor.style.cssText="position:absolute;visibility:hidden;left:-9999px;top:0;box-sizing:border-box;font-family:Georgia,'Times New Roman',serif;font-size:15px;line-height:1.65;text-align:left;overflow-wrap:anywhere;padding:30px 28px;border:0;overflow:hidden;resize:none";
       document.body.appendChild(medidor);
     }
     medidor.style.width=larguraFolha()+"px";
@@ -8761,40 +8953,66 @@ telaPerfilAutora = async nick => {
        mostrava o excesso). */
     medidor.style.height="1px";
     medidor.value=paragrafos.filter(Boolean).join("\n\n");
-    return medidor.scrollHeight;
+    var alturaMedida=medidor.scrollHeight;
+    if(Object.keys(cacheMedidas).length>200) cacheMedidas={};
+    cacheMedidas[chaveMedida]=alturaMedida;
+    return alturaMedida;
   }
   /* pagina pelo limite real: palavra que passaria da margem abre a proxima;
      nenhuma linha fica cortada pela metade (folga de meia linha) */
   function paginarMedido(texto,medirFn,limiteFn){
     var limpo=normalizarParagrafos(texto);
     if(!limpo) return [[]];
-    var paragrafos=limpo.split(/\n\n+/);
-    var pags=[], atual=[];
-    function cabe(tentativa,primeira){
-      var limite=limiteFn(primeira);
-      return medirFn(tentativa)<=limite;
+    /* incremental: conta linhas pela largura medida em cache
+       (canvas), palavra a palavra, sem forcar layout (scrollHeight)
+       a cada palavra tentada -- capitulo grande nao derruba frame.
+       Mesma geometria do layout da leitura/editor: coluna 304,
+       linha 24.75, topo 30, fundo 516, titulo reserva na 1a. */
+    var geoP=geoFixa(0);
+    var tituloPrimeira=Math.max(0,546-limiteFn(true));
+    var pags=[], atual=[], y=geoP.topo+tituloPrimeira;
+    var espaco=larguraPalavra(" ",geoP.fonte)||geoP.fonte*0.25;
+    function novaPagina(){
+      var pagina=atual.filter(Boolean);
+      if(pagina.length) pags.push(pagina);
+      atual=[]; y=geoP.topo;
     }
-    paragrafos.forEach(function(par){
-      /* falas separadas por travessao viram paragrafos proprios */
+    limpo.split(/\n\n+/).forEach(function(par){
       par.split("\n").forEach(function(trecho){
         var palavras=trecho.split(/\s+/).filter(Boolean);
         if(!palavras.length) return;
         atual.push("");
+        var usado=0;
         palavras.forEach(function(palavra){
+          var wp=larguraPalavra(palavra,geoP.fonte);
+          var larguraColuna=geoP.dir-geoP.esq;
+          var linhasPalavra=wp>larguraColuna?Math.ceil(wp/larguraColuna):1;
+          var precisa=usado>0?usado+espaco+wp:wp;
+          if(usado>0&&precisa>larguraColuna){
+            y+=geoP.linha; usado=0; precisa=wp;
+          }
+          if(y+geoP.linha*linhasPalavra>geoP.fundo+0.01&&atual.some(Boolean)){
+            /* nao cabe nesta pagina: fecha com o trecho parcial
+               incluido e a palavra comeca trecho na pagina nova */
+            pags.push(atual.filter(Boolean));
+            atual=[""]; y=geoP.topo; usado=0; precisa=wp;
+          }
           var antes=atual[atual.length-1];
           atual[atual.length-1]=antes?antes+" "+palavra:palavra;
-          if(!cabe(atual,pags.length===0)){
-            atual[atual.length-1]=antes;
-            var pagina=atual.filter(Boolean);
-            if(pagina.length) pags.push(pagina);
-            atual=[palavra];
-            /* palavra sozinha maior que a pagina: fica mesmo assim */
-          }
+          usado=Math.min(precisa,larguraColuna);
+          if(linhasPalavra>1){ y+=geoP.linha*(linhasPalavra-1); usado=larguraColuna; }
         });
+        y+=geoP.linha+geoP.gap;
+        if(y>geoP.fundo+0.01&&atual.some(Boolean)){
+          /* proximo trecho comeca em pagina nova se esta encheu */
+          var resto=atual.filter(Boolean);
+          if(resto.length){ pags.push(resto); atual=[]; }
+          y=geoP.topo;
+        }
       });
     });
-    var resto=atual.filter(Boolean);
-    if(resto.length) pags.push(resto);
+    var restoFinal=atual.filter(Boolean);
+    if(restoFinal.length) pags.push(restoFinal);
     return pags.length?pags:[[]];
   }
   function limiteReal(primeira,comTitulo){
@@ -8880,8 +9098,14 @@ telaPerfilAutora = async nick => {
     return w;
   }
   function proporcaoImagem(img){
-    if(img.proporcao>0) return Math.min(3,Math.max(0.2,img.proporcao));
-    if(img._prop>0) return img._prop;
+    if(img.proporcao>0){
+      var base=Math.min(3,Math.max(0.2,img.proporcao));
+      /* janela do recorte muda a proporcao visivel (contorno e
+         leitura usam a recortada, original continua no marcador) */
+      if(img.corte&&img.corte.w>0) return base*(img.corte.h/img.corte.w);
+      return base;
+    }
+    if(img._prop>0) return (img.corte&&img.corte.w>0)?img._prop*(img.corte.h/img.corte.w):img._prop;
     var prop=0.75;
     try{
       var m=String(img.src||"").match(/^data:image\/[a-zA-Z0-9.+-]+;base64,(.+)$/);
@@ -8910,6 +9134,7 @@ telaPerfilAutora = async nick => {
       }
     }catch(e){}
     img._prop=Math.min(3,Math.max(0.2,prop));
+    if(img.corte&&img.corte.w>0) return img._prop*(img.corte.h/img.corte.w);
     return img._prop;
   }
   function geoFixa(tituloAltura){
@@ -8951,11 +9176,28 @@ telaPerfilAutora = async nick => {
         var wp=larguraPalavra(palavras[i],geo.fonte);
         var precisa=seg.palavras.length?usado+espaco+wp:wp;
         if(precisa<=seg.dir-seg.esq){ seg.palavras.push(palavras[i]); usado=precisa; i++; }
-        else break;
+        else{
+          /* palavra gigante (URL, letra segurada): se cabe num
+             segmento seguinte ou descendo a linha (imagem ao lado),
+             espera; se e maior que a coluna cheia, quebra dentro
+             do segmento ocupando as linhas que precisar */
+          var larguraSeg=seg.dir-seg.esq;
+          var cabeDepois=false;
+          for(var s2=s+1;s2<segs.length;s2++)
+            if(wp<=segs[s2].dir-segs[s2].esq) cabeDepois=true;
+          if(!seg.palavras.length&&!cabeDepois&&larguraSeg>=(geo.dir-geo.esq)-1&&wp>larguraSeg){
+            seg.palavras.push(palavras[i]); i++;
+            seg.quebra=true;
+            seg.altura=geo.linha*Math.max(1,Math.ceil(wp/larguraSeg));
+          }
+          break;
+        }
       }
       if(seg.palavras.length) saida.push(seg);
     }
-    return {segmentos:saida,consumidas:i-inicio,temSegmento:segs.length>0};
+    var alturaExtra=0;
+    saida.forEach(function(seg){ if(seg.altura) alturaExtra=Math.max(alturaExtra,seg.altura-geo.linha); });
+    return {segmentos:saida,consumidas:i-inicio,temSegmento:segs.length>0,alturaExtra:alturaExtra};
   }
   function unidadesDoTexto(texto){
     var limpo=normalizarParagrafos(texto);
@@ -9000,12 +9242,13 @@ telaPerfilAutora = async nick => {
           }
           idxPalavra+=r.consumidas;
           var fimParagrafo=idxPalavra>=palavras.length;
+          var avancoLinha=geo.linha+(r.alturaExtra||0);
           linhas.push({y:y,segmentos:r.segmentos,justificar:!fimParagrafo});
           if(!parsMap[u]){ parsMap[u]=[]; ordemPars.push(u); }
           r.segmentos.forEach(function(seg){
             seg.palavras.forEach(function(p){ parsMap[u].push(p); });
           });
-          y+=geo.linha;
+          y+=avancoLinha;
           if(fimParagrafo){ u++; idxPalavra=0; y+=geo.gap; }
         }
         pags.push({
@@ -9041,7 +9284,7 @@ telaPerfilAutora = async nick => {
         }
         i+=r.consumidas;
         linhas.push({y:y,segmentos:r.segmentos,justificar:i<palavras.length});
-        y+=geo.linha;
+        y+=geo.linha+(r.alturaExtra||0);
       }
       y+=geo.gap;
     });
@@ -9056,20 +9299,26 @@ telaPerfilAutora = async nick => {
           : esc(seg.palavras.join(" "));
         return '<span style="position:absolute;left:'+seg.esq.toFixed(1)+'px;top:'
           +linha.y.toFixed(1)+'px;width:'+(seg.dir-seg.esq).toFixed(1)+'px;height:'
-          +geo.linha.toFixed(1)+'px;display:flex;'
+          +(seg.altura||geo.linha).toFixed(1)+'px;display:flex;'
           +(justificar?"justify-content:space-between;":"justify-content:flex-start;")
-          +'white-space:nowrap;font-family:Georgia,\'Times New Roman\',serif;font-size:'
+          +(seg.quebra?"white-space:normal;overflow-wrap:anywhere;word-break:break-all;":"white-space:nowrap;")
+          +'font-family:Georgia,\'Times New Roman\',serif;font-size:'
           +geo.fonte+'px;line-height:'+geo.linha.toFixed(1)+'px;z-index:1">'
           +conteudo+"</span>";
       }).join("");
     }).join("");
     html+=(imagens||[]).map(function(img){
-      return '<img src="'+img.src+'" alt="" style="position:absolute;left:'
+      var c=img.corte;
+      var interna=c
+        ? '<img src="'+img.src+'" alt="" style="position:absolute;max-width:none;width:'
+          +(100/c.w)+'%;height:'+(100/c.h)+'%;left:'+(-100*c.x/c.w)+'%;top:'+(-100*c.y/c.h)+'%">'
+        : '<img src="'+img.src+'" alt="" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover">';
+      return '<span style="position:absolute;left:'
         +(img.x==null?50:img.x)+'%;top:'+(img.y==null?45:img.y)+'%;width:'
-        +(img.largura||70)+'%;opacity:'
+        +(img.largura||70)+'%;aspect-ratio:'+(1/proporcaoImagem(img))+';overflow:hidden;opacity:'
         +((img.opacidade==null?100:img.opacidade)/100)
         +';transform:translate(-50%,-50%);border-radius:10px;z-index:2;'
-        +'box-shadow:0 8px 20px rgba(0,0,0,.25)">';
+        +'box-shadow:0 8px 20px rgba(0,0,0,.25)">'+interna+'</span>';
     }).join("");
     return html;
   }
