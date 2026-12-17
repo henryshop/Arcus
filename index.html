@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#17102b">
-<script>window.ARCUS_VERSAO = "2026-12-17 08:25";</script>
+<script>window.ARCUS_VERSAO = "2026-12-17 08:40";</script>
 <script>
 /* ===== boot seguro: independe do app; nunca fica em carregando/preto ===== */
 (function(){
@@ -7517,8 +7517,14 @@ telaPerfilAutora = async nick => {
       return (estadoIni?par[1]:"")+sem+(estadoFim?par[0]:"");
     return (estadoIni?"":par[0])+sem+(estadoFim?"":par[1]);
   }
-  function htmlFormatadoEditor(texto){
-    const estado={negrito:false,italico:false,sublinhado:false};
+  function htmlFormatadoEditor(texto,estadoIni){
+    /* nasce com o estado de seg.ini: intervalo B/I/U que comecou
+       num segmento anterior continua neste -- antes nascia sempre
+       desligado, o trecho era desenhado normal mas medido
+       formatado, e o cursor caia sistematicamente ao lado */
+    const estado={negrito:!!(estadoIni&&estadoIni.negrito),
+      italico:!!(estadoIni&&estadoIni.italico),
+      sublinhado:!!(estadoIni&&estadoIni.sublinhado)};
     const tipos={}; Object.keys(FMT_MARCAS).forEach(k=>{
       tipos[FMT_MARCAS[k][0]]=[k,true]; tipos[FMT_MARCAS[k][1]]=[k,false]; });
     let html="", trecho="";
@@ -8107,7 +8113,113 @@ telaPerfilAutora = async nick => {
     while(mapa.length&&mapa[mapa.length-1].caractere===" ") mapa.pop();
     return mapa;
   }
+  /* Medicao pelos GLIFOS REAIS desenhados (Range do DOM), nao pelo
+     canvas: a folha no celular fica menor que 360px e o texto
+     desenha em fonte fracionaria (15*k); canvas a 15px arredonda
+     os avancos diferente do DOM e o erro acumula ao longo da
+     linha -- dedo numa letra, cursor na vizinha, e as ultimas
+     letras do segmento ao lado da imagem passavam do seg.dir e
+     sumiam atras da foto, inalcancaveis. O no do segmento e
+     achado pelo ini/fim e so vale se o texto dele for exatamente
+     o visivel do segmento (no velho de antes da edicao nao
+     mede nada: cai pro canvas naquela quadro e o ajuste pos-
+     reconciliacao corrige com o no novo). Coordenadas devolvidas
+     na escala k do segmento (k=1 logico no toque, k=render no
+     desenho). */
+  function noSegmentoEditor(seg){
+    const folha=campoEditor(); if(!folha||!seg||seg.branco) return null;
+    let achado=null;
+    Array.prototype.forEach.call(folha.children,el=>{
+      if(achado||!el.dataset) return;
+      if(String(el.dataset.chave||"").indexOf("seg")===0
+         &&Number(el.dataset.ini)===seg.ini
+         &&Number(el.dataset.fim)===seg.fim) achado=el;
+    });
+    return achado;
+  }
+  function visivelSegmentoEditor(seg){
+    return mapaSegmentoEditor(seg).map(m=>m.caractere).join("");
+  }
+  function retanguloGlifosEditor(seg,k){
+    const altura=seg.altura||24.75*k;
+    const el=noSegmentoEditor(seg), folha=campoEditor();
+    if(el&&folha&&document.createRange
+       &&el.textContent===visivelSegmentoEditor(seg)){
+      try{
+        const rf=folha.getBoundingClientRect();
+        if(rf.width>0){
+          const faixa=document.createRange();
+          faixa.selectNodeContents(el);
+          const r=faixa.getBoundingClientRect();
+          if(r.width>0||r.height>0){
+            const fator=k/(rf.width/360);
+            return {esq:(r.left-rf.left)*fator,dir:(r.right-rf.left)*fator,
+              topo:seg.y,fundo:seg.y+altura};
+          }
+        }
+      }catch(e){}
+    }
+    /* sem DOM valido: largura do trecho formatado pelo canvas */
+    const largura=seg.branco?0:medirTrechoEditor(
+      limpoAtual.slice(seg.ini,seg.fim),k,estadoFmtEditor(seg.ini));
+    return {esq:seg.esq,dir:seg.esq+largura,topo:seg.y,fundo:seg.y+altura};
+  }
+  /* x de cada fronteira entre caracteres visiveis do segmento,
+     pelo retangulo real de cada glifo no DOM */
+  function fronteirasGlifosEditor(seg,k){
+    const el=noSegmentoEditor(seg), folha=campoEditor();
+    if(!el||!folha||!document.createRange) return null;
+    const mapa=mapaSegmentoEditor(seg);
+    if(!mapa.length||el.textContent!==mapa.map(m=>m.caractere).join(""))
+      return null;
+    const rf=folha.getBoundingClientRect();
+    if(!(rf.width>0)) return null;
+    const fator=k/(rf.width/360);
+    const nos=[];
+    (function coletar(no){
+      Array.prototype.forEach.call(no.childNodes,filho=>{
+        if(filho.nodeType===3) nos.push(filho);
+        else if(filho.childNodes) coletar(filho);
+      });
+    })(el);
+    if(!nos.length) return null;
+    const ponto=idx=>{
+      let resto=idx;
+      for(const no of nos){
+        if(resto<no.length) return {no:no,off:resto};
+        resto-=no.length;
+      }
+      const ultimo=nos[nos.length-1];
+      return {no:ultimo,off:ultimo.length};
+    };
+    const fronteiras=[];
+    try{
+      for(let i=0;i<=mapa.length;i++){
+        const faixa=document.createRange();
+        if(i<mapa.length){
+          const a=ponto(i), b=ponto(i+1);
+          faixa.setStart(a.no,a.off); faixa.setEnd(b.no,b.off);
+        }else{
+          const a=ponto(i-1), b=ponto(i);
+          faixa.setStart(a.no,a.off); faixa.setEnd(b.no,b.off);
+        }
+        const r=faixa.getBoundingClientRect();
+        fronteiras.push(((i<mapa.length?r.left:r.right)-rf.left)*fator);
+      }
+    }catch(e){ return null; }
+    return fronteiras;
+  }
   function xNoSegmentoEditor(seg,offset,k){
+    /* dentro do segmento: fronteira real do glifo no DOM */
+    if(offset>=seg.ini&&offset<=seg.fim){
+      const fronteiras=fronteirasGlifosEditor(seg,k);
+      if(fronteiras){
+        const mapa=mapaSegmentoEditor(seg);
+        let idx=0;
+        while(idx<mapa.length&&mapa[idx].modelo<offset) idx++;
+        return fronteiras[idx];
+      }
+    }
     /* ate pode passar do fim do segmento: o espaco recem-digitado
        fica DEPOIS da ultima palavra (fora do segmento) e o caret
        tem que avancar a largura dele na hora, antes da proxima
@@ -8124,20 +8236,34 @@ telaPerfilAutora = async nick => {
     if(y<segs[0].y-geo.linha/2) return 0; /* acima do texto: comeco da pagina */
     if(y>segs[segs.length-1].y+(segs[segs.length-1].altura||geo.linha)+geo.linha/2)
       return limpoAtual.length;
-    /* segmento pelo RETANGULO (x+y): antes era so a distancia do
-       centro Y, entao na mesma linha o empate ficava sempre com o
-       segmento da esquerda e as linhas do lado direito da imagem
-       eram inalcancaveis pelo toque. Linha (dy) manda; x desempata. */
+    /* segmento pela distancia ao retangulo dos GLIFOS desenhados
+       (x+y): antes o dx era ate [esq,dir] do segmento, e glifo
+       que transbordava o dir (deriva canvas x DOM) caia fora do
+       retangulo e perdia pra linha vizinha de largura cheia --
+       palavra ao lado da imagem que nunca recebia o cursor.
+       Linha (dy) manda; o dx ate os glifos desempata. */
     let alvo=null, melhorDy=Infinity, melhorDx=Infinity;
     segs.forEach(seg=>{
       const altura=seg.altura||geo.linha;
       const dy=y<seg.y?seg.y-y:(y>seg.y+altura?y-(seg.y+altura):0);
-      const dx=x<seg.esq?seg.esq-x:(x>seg.dir?x-seg.dir:0);
+      const ret=retanguloGlifosEditor(seg,k);
+      const dx=x<ret.esq?ret.esq-x:(x>ret.dir?x-ret.dir:0);
       if(dy<melhorDy-0.5||(Math.abs(dy-melhorDy)<=0.5&&dx<melhorDx)){
         melhorDy=dy; melhorDx=dx; alvo=seg;
       }
     });
     const mapa=mapaSegmentoEditor(alvo);
+    /* fronteira entre caracteres pelo glifo real no DOM */
+    const fronteiras=fronteirasGlifosEditor(alvo,k);
+    if(fronteiras){
+      let melhorIdx=0, melhorDistF=Infinity;
+      fronteiras.forEach((px,i)=>{
+        const d=Math.abs(x-px);
+        if(d<melhorDistF){ melhorDistF=d; melhorIdx=i; }
+      });
+      const posF=melhorIdx<mapa.length?mapa[melhorIdx].modelo:alvo.fim;
+      return Math.max(0,Math.min(posF,limpoAtual.length));
+    }
     const estadoIni=estadoFmtEditor(alvo.ini);
     let melhorPos=alvo.ini, melhorDist=Infinity;
     for(let i=0;i<=mapa.length;i++){
@@ -8225,8 +8351,11 @@ telaPerfilAutora = async nick => {
       const r=folha.getBoundingClientRect();
       const ponta=el.dataset.ponta||"caret";
       const pos=posicoesAlcasEditor[ponta]||ultimaPosCaretEditor||{x:0,y:0,k:1};
-      /* guarda a distancia dedo->ponta: arrastar nao pula */
-      gesto={id:e.pointerId,ponta:ponta,dy:e.clientY-(r.top+pos.y)};
+      /* guarda a distancia dedo->ponta nos DOIS eixos: arrastar
+         nao pula (antes so o dy era compensado e o x saltava pro
+         centro do dedo) */
+      gesto={id:e.pointerId,ponta:ponta,x:e.clientX,y:e.clientY,
+        dx:e.clientX-(r.left+pos.x),dy:e.clientY-(r.top+pos.y)};
     });
     el.addEventListener("pointermove",e=>{
       if(!gesto||e.pointerId!==gesto.id) return;
@@ -8234,7 +8363,7 @@ telaPerfilAutora = async nick => {
       const folha=campoEditor(); if(!folha) return;
       const r=folha.getBoundingClientRect();
       const k=(r.width||360)/360;
-      const pos=offsetPorPontoEditor((e.clientX-r.left)/k,
+      const pos=offsetPorPontoEditor((e.clientX-gesto.dx-r.left)/k,
         (e.clientY-gesto.dy-r.top)/k,1);
       if(gesto.ponta==="ini") selIniEditor=Math.min(pos,selFimEditor);
       else if(gesto.ponta==="fim") selFimEditor=Math.max(pos,selIniEditor);
@@ -8243,13 +8372,31 @@ telaPerfilAutora = async nick => {
       cancelAnimationFrame(raf);
       raf=requestAnimationFrame(()=>{ sincronizarOculto(true); desenharFolhaEditor(); });
     });
-    const soltar=e=>{
+    const soltar=(e,cancelado)=>{
       if(!gesto||e.pointerId!==gesto.id) return;
-      gesto=null; cancelAnimationFrame(raf); delete el.dataset.arrastando;
+      const g=gesto; gesto=null; cancelAnimationFrame(raf);
+      delete el.dataset.arrastando;
+      /* toque parado NA alca reposiciona no ponto tocado: a alca
+         fica sobre a palavra de baixo e interceptava o toque
+         nela -- sem arrastar, nada acontecia e aquela palavra
+         nunca recebia o cursor pelo toque direto */
+      if(!cancelado&&Math.hypot(e.clientX-g.x,e.clientY-g.y)<=6){
+        const folha=campoEditor();
+        if(folha){
+          const r=folha.getBoundingClientRect();
+          const k=(r.width||360)/360;
+          const pos=offsetPorPontoEditor((e.clientX-r.left)/k,
+            (e.clientY-r.top)/k,1);
+          if(g.ponta==="ini") selIniEditor=Math.min(pos,selFimEditor);
+          else if(g.ponta==="fim") selFimEditor=Math.max(pos,selIniEditor);
+          else selIniEditor=selFimEditor=pos;
+          mostrarAlcaEditor=true;
+        }
+      }
       sincronizarOculto(true); desenharFolhaEditor();
     };
-    el.addEventListener("pointerup",soltar);
-    el.addEventListener("pointercancel",soltar);
+    el.addEventListener("pointerup",e=>soltar(e,false));
+    el.addEventListener("pointercancel",e=>soltar(e,true));
   }
   function desenharFolhaEditor(opcoes){
     opcoes=opcoes||{};
@@ -8285,7 +8432,7 @@ telaPerfilAutora = async nick => {
     segmentosDesenho.forEach((seg,i)=>{
       if(seg.branco) return;
       desejados.push({chave:"seg"+i,tag:"span",seg:seg,
-        html:htmlFormatadoEditor(seg.texto),
+        html:htmlFormatadoEditor(seg.texto,estadoFmtEditor(seg.ini)),
         estilo:"position:absolute;left:"+seg.esq.toFixed(1)+"px;top:"+seg.y.toFixed(1)
           +"px;width:"+(seg.dir-seg.esq).toFixed(1)+"px;height:"+(seg.altura||geo.linha).toFixed(1)
           +"px;"+(seg.quebra?"white-space:normal;overflow-wrap:anywhere;word-break:break-all;":"white-space:nowrap;")
@@ -8402,6 +8549,37 @@ telaPerfilAutora = async nick => {
     };
     reconciliar(folha,desejados);
     reconciliar(camadaImagensEditor(),desejadosImgs);
+    /* com os nos novos ja na folha, caret/alca/selecao sao
+       reposicionados pelas fronteiras reais dos glifos: na
+       primeira passagem o no ainda era o texto velho e a conta
+       caia no canvas (deriva de alguns px na fonte fracionaria) */
+    Array.prototype.forEach.call(folha.children,el=>{
+      const chave=el.dataset&&el.dataset.chave;
+      if(chave==="caret"&&selIniEditor===selFimEditor){
+        const pos=posicaoOffsetEditor(selIniEditor,segmentosDesenho,geo,k);
+        el.style.left=pos.x.toFixed(1)+"px";
+        el.style.top=(pos.y+3*k).toFixed(1)+"px";
+        ultimaPosCaretEditor={x:pos.x,y:pos.y,k:k};
+      }else if(chave&&chave.indexOf("alca-")===0){
+        const ponta=chave.slice(5);
+        const off=ponta==="ini"?selIniEditor:selFimEditor;
+        const pos=posicaoOffsetEditor(off,segmentosDesenho,geo,k);
+        const tam=Math.max(22,26*k);
+        el.style.left=(pos.x-tam/2+1).toFixed(1)+"px";
+        el.style.top=Math.min(pos.y+geo.linha-2*k,geo.paginaH-tam-2).toFixed(1)+"px";
+        posicoesAlcasEditor[ponta]={x:pos.x,y:pos.y,k:k};
+      }else if(chave&&chave.indexOf("sel")===0){
+        const seg=segmentosDesenho[Number(chave.slice(3))];
+        if(!seg) return;
+        const ini=Math.max(seg.ini,selIniEditor), fim=Math.min(seg.fim,selFimEditor);
+        if(fim<=ini) return;
+        const x1=Math.min(seg.dir,xNoSegmentoEditor(seg,ini,k));
+        const x2=Math.min(seg.dir,xNoSegmentoEditor(seg,
+          fim===seg.fim&&selFimEditor>fim?selFimEditor:fim,k));
+        el.style.left=x1.toFixed(1)+"px";
+        el.style.width=Math.max(3,x2-x1).toFixed(1)+"px";
+      }
+    });
     atualizarControlesImg(); atualizarContador(); atualizarBotoesFmtEditor();
     sincronizarOculto(!!opcoes.manterFoco);
     if(taEditor&&document.activeElement===taEditor) ajustarCursorAcimaTeclado();
@@ -9116,6 +9294,16 @@ telaPerfilAutora = async nick => {
       cancelAnimationFrame(rafToque);
       if(modoEditarImagem) return;
       if(g.selecionando){
+        /* ponta final pelo ponto onde o dedo SOLTOU, nao pelo
+           ultimo pointermove */
+        const posSolta=offsetDoToque(e);
+        if(g.ancoraIni!=null){
+          selIniEditor=Math.min(g.ancoraIni,posSolta);
+          selFimEditor=Math.max(g.ancoraFim,posSolta);
+        }else{
+          selIniEditor=Math.min(g.ancora,posSolta);
+          selFimEditor=Math.max(g.ancora,posSolta);
+        }
         /* selecao pronta (arrasto ou segurar): alcas nas duas pontas,
            apagar/B/I/U agem sobre ela */
         mostrarAlcaEditor=selFimEditor>selIniEditor;
@@ -9131,13 +9319,17 @@ telaPerfilAutora = async nick => {
         const agora=Date.now();
         const duplo=ultimoToqueFolha&&agora-ultimoToqueFolha.quando<350
           &&Math.hypot(e.clientX-ultimoToqueFolha.x,e.clientY-ultimoToqueFolha.y)<32;
-        const palavra=duplo?selecionarPalavraEditor(g.ancora):null;
+        /* toque simples vale o ponto do pointerup: a ancora do
+           pointerdown guardava o rolamento natural do dedo e o
+           cursor caia um pouquinho ao lado de onde soltou */
+        const ancoraSolta=offsetDoToque(e);
+        const palavra=duplo?selecionarPalavraEditor(ancoraSolta):null;
         if(palavra){
           /* toque duplo: seleciona a palavra, alcas nas pontas */
           selIniEditor=palavra.ini; selFimEditor=palavra.fim;
           mostrarAlcaEditor=true; ultimoToqueFolha=null;
         }else{
-          selIniEditor=selFimEditor=g.ancora;
+          selIniEditor=selFimEditor=ancoraSolta;
           mostrarAlcaEditor=true;
           ultimoToqueFolha={quando:agora,x:e.clientX,y:e.clientY};
         }
@@ -9888,7 +10080,8 @@ telaPerfilAutora = async nick => {
     xNoSegmentoEditor:xNoSegmentoEditor,desenharFolhaEditor:desenharFolhaEditor,
     estadoFmtEditor:estadoFmtEditor,atualizarBotoesFmtEditor:atualizarBotoesFmtEditor,
     encerrarComposicaoEditor:encerrarComposicaoEditor,
-    mapearPalavraEditor:mapearPalavraEditor,
+    mapearPalavraEditor:mapearPalavraEditor,fronteirasGlifosEditor:fronteirasGlifosEditor,
+    retanguloGlifosEditor:retanguloGlifosEditor,noSegmentoEditor:noSegmentoEditor,
     sincronizarOculto:sincronizarOculto,
     estadoEditorTeste:function(){ return {limpo:limpoAtual,
       selIni:selIniEditor,selFim:selFimEditor,compondo:compondoEditor,
@@ -10416,10 +10609,18 @@ telaPerfilAutora = async nick => {
     return {left:cx-w/2,right:cx+w/2,top:cy-h/2,bottom:cy+h/2,w:w,h:h,img:img};
   }
   function segmentosLinha(y,geo,retangulos){
+    /* constantes do corte ESCALADAS pela geometria (k=fonte/15):
+       na paginacao k=1 e nada muda; no editor a geo vem escalada
+       (k<1 no celular) e margem 10/minimo 42 fixos viravam
+       ~11/~46 logicos -- segmento estreito ao lado da imagem que
+       existe na paginacao era descartado no editor, as palavras
+       desciam/refluiam, o fim da pagina passava do fundo e era
+       filtrado: palavra que some do desenho nunca recebe cursor */
+    var k=(geo.fonte||15)/15;
     var segs=[{esq:geo.esq,dir:geo.dir}];
     (retangulos||[]).forEach(function(r){
-      if(y<r.bottom+6&&y+geo.linha>r.top-6){
-        var corteEsq=r.left-10, corteDir=r.right+10, novos=[];
+      if(y<r.bottom+6*k&&y+geo.linha>r.top-6*k){
+        var corteEsq=r.left-10*k, corteDir=r.right+10*k, novos=[];
         segs.forEach(function(s){
           if(corteEsq>s.esq) novos.push({esq:s.esq,dir:Math.min(s.dir,corteEsq)});
           if(corteDir<s.dir) novos.push({esq:Math.max(s.esq,corteDir),dir:s.dir});
@@ -10427,7 +10628,7 @@ telaPerfilAutora = async nick => {
         segs=novos;
       }
     });
-    return segs.filter(function(s){ return s.dir-s.esq>=42; });
+    return segs.filter(function(s){ return s.dir-s.esq>=42*k; });
   }
   /* palavra gigante (URL, letra segurada sem espaco) partida em
      pedacos que cabem na coluna cheia, ligados pelo marcador
