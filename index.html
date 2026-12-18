@@ -9,7 +9,7 @@
 <meta name="theme-color" content="#17102b">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.googleusercontent.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://www.gstatic.com https://arcus-a8967.firebaseapp.com https://apis.google.com; frame-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; child-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; object-src 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com">
-<script>window.ARCUS_VERSAO = "2026-12-18 16:42";</script>
+<script>window.ARCUS_VERSAO = "2026-12-18 16:55";</script>
 <script>
 /* ===== lote1 XSS: validacao/escape de tudo que vem do Firestore/usuario ===== */
 function escTextoArcus(v){ return String(v==null?"":v).replace(/[&<>"']/g,function(c){
@@ -17338,76 +17338,50 @@ telaPerfilAutora = async nick => {
 </script>
 
 <script>
-/* ===== limite diario do plano gratis + indicacao (2026-12-15) ===== */
-/*LIMITE-PURO-INICIO*/
+/* ===== limite diario conto gratis: refeito do zero 2026-12-18 =====
+   Desenho novo, simples: conto ABRE direto, sem registro previo
+   travando a leitura. Contagem em documento proprio
+   limiteContos/{uid} {dia,contos:[ids]} + cache local novo
+   (arcus_limite2_). Gravacao e segundo plano: se falhar, leitura
+   nao trava e a contagem local continua valendo no aparelho.
+   3 contos/dia conta gratis, +1 com indicacao de conta nova no
+   dia, renova meia-noite de Manaus. Mecanismo velho (abertos,
+   registro previo em usuarios.limiteDiario, relogio do servidor,
+   trava na regra do capitulo) foi apagado. */
 window.__arcusLimitePuro=(function(){
   function diaLocal(agora){
-    /* dia em America/Manaus (UTC-4), igual a regra do servidor.
-       Offset aparelho x servidor (medido na nuvem) corrige
-       relogio adiantado/atrasado: mudar a data nao libera conto */
-    var offset=0;
-    try{ offset=Number(localStorage.getItem("arcus_offset_relogio"))||0; }catch(e){}
-    /* offset maior que 12h e carimbo velho, nao relogio torto:
-       aplicar jogava o dia do limite pra ontem e a regra negava
-       registrar qualquer conto gratis */
-    if(Math.abs(offset)>12*3600000) offset=0;
-    var t=(agora?new Date(agora).getTime():Date.now()+offset)-4*3600000;
+    var t=(agora?new Date(agora).getTime():Date.now())-4*3600000;
     var d=new Date(t);
     return d.getUTCFullYear()+"-"+String(d.getUTCMonth()+1).padStart(2,"0")+"-"+String(d.getUTCDate()).padStart(2,"0");
   }
   function normalizar(estado,dia){
     estado=estado||{};
-    if(estado.dia!==dia) return {dia:dia,contos:[],abertos:[]};
-    function unicos(lista){
-      var vistos={},saida=[];
-      (Array.isArray(lista)?lista:[]).forEach(function(id){
-        id=String(id); if(!vistos[id]){ vistos[id]=1; saida.push(id); }
-      });
-      return saida;
-    }
-    /* forma da regra: uniao contos+abertos <= 4 e id <= 200;
-       legado com lista maior gravava negado pra sempre */
-    var contos=unicos(estado.contos).filter(function(id){
-      return id.length<=200; }).slice(0,4);
-    var uniao={}; contos.forEach(function(id){ uniao[id]=1; });
-    var abertos=unicos(estado.abertos).filter(function(id){
-      if(id.length>200) return false;
-      if(uniao[id]) return true;
-      if(Object.keys(uniao).length>=4) return false;
-      uniao[id]=1; return true; });
-    return {dia:dia,contos:contos,abertos:abertos};
+    if(estado.dia!==dia) return {dia:dia,contos:[]};
+    var vistos={},contos=[];
+    /* legado tinha contos+abertos: os dois contavam no limite */
+    (Array.isArray(estado.contos)?estado.contos:[])
+      .concat(Array.isArray(estado.abertos)?estado.abertos:[])
+      .forEach(function(id){ id=String(id);
+        if(id.length<=200&&!vistos[id]&&contos.length<4){
+          vistos[id]=1; contos.push(id); } });
+    return {dia:dia,contos:contos};
   }
   function mesclar(a,b,dia){
     var ea=normalizar(a,dia),eb=normalizar(b,dia);
-    return normalizar({dia:dia,
-      contos:ea.contos.concat(eb.contos),
-      abertos:ea.abertos.concat(eb.abertos)},dia);
-  }
-  function distintos(estado){
-    var s={};
-    (estado.contos||[]).concat(estado.abertos||[]).forEach(function(id){
-      s[String(id)]=1; });
-    return Object.keys(s).length;
+    return normalizar({dia:dia,contos:ea.contos.concat(eb.contos)},dia);
   }
   function limite(bonusHoje){ return bonusHoje?4:3; }
   function podeLer(o){
     if(!o||o.ehAdmin||o.plano==="premium") return true;
-    if(!o.livro||o.livro.area!=="gratis") return true; /* 1o capitulo de obra paga: sem limite */
-    if(o.livro.autorUid&&o.uid&&o.livro.autorUid===o.uid) return true; /* obra propria */
+    if(!o.livro||o.livro.area!=="gratis") return true;
+    if(o.livro.autorUid&&o.uid&&o.livro.autorUid===o.uid) return true;
     var estado=normalizar(o.estado,o.dia);
-    if(estado.contos.indexOf(String(o.livro.id))>=0
-      || estado.abertos.indexOf(String(o.livro.id))>=0) return true;
-    return distintos(estado)<limite(o.bonusHoje);
+    if(estado.contos.indexOf(String(o.livro.id))>=0) return true;
+    return estado.contos.length<limite(o.bonusHoje);
   }
-  function concluir(estado,id,dia){
-    var e=normalizar(estado,dia);
-    if(e.contos.indexOf(String(id))>=0) return {estado:e,contou:false};
-    e.contos.push(String(id));
-    return {estado:e,contou:true};
-  }
-  return {diaLocal:diaLocal,normalizar:normalizar,mesclar:mesclar,limite:limite,podeLer:podeLer,concluir:concluir,distintos:distintos};
+  return {diaLocal:diaLocal,normalizar:normalizar,mesclar:mesclar,
+    limite:limite,podeLer:podeLer};
 })();
-/*LIMITE-PURO-FIM*/
 </script>
 
 <script>
@@ -17417,48 +17391,33 @@ window.__arcusLimitePuro=(function(){
   function uidAtual(){ try{ return (typeof usuarioAtual!=="undefined"&&usuarioAtual&&usuarioAtual.uid)||""; }catch(e){ return ""; } }
   function lerJ(k,d){ try{ var v=JSON.parse(localStorage.getItem(k)||"null"); return v==null?d:v; }catch(e){ return d; } }
   function gravarJ(k,v){ try{ localStorage.setItem(k,JSON.stringify(v)); }catch(e){} }
-  function escHtml(s){ return String(s==null?"":s).replace(/[&<>"']/g,function(c){
+  function escHtml(s){ return String(s==null?"":s).replace(/[&<>\"']/g,function(c){
     return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]; }); }
+  function ehPremium(){ return (typeof plano!=="undefined"&&plano==="premium")
+    ||(typeof ehAdmin!=="undefined"&&ehAdmin); }
 
-  /* ---------- estado do limite (conta, nao so aparelho) ---------- */
-  var cache=null; /* {uid,dia,estado,bonusHoje,convitesHoje,totalConvites} */
-  var carregando=null;
+  var cache=null, carregando=null;
   function cacheLocal(uid,dia){
-    var c=lerJ("arcus_limite_"+uid,null);
-    if(!c) return {estado:{dia:dia,contos:[],abertos:[]},bonusHoje:false,convitesHoje:0,totalConvites:0};
+    var c=lerJ("arcus_limite2_"+uid,null)||{};
     return {estado:P.normalizar(c,dia),bonusHoje:c.bonusDia===dia,
       convitesHoje:c.bonusDia===dia?1:0,totalConvites:c.totalConvites||0};
   }
   function salvarCacheLocal(){
     if(!cache||!cache.uid) return;
-    gravarJ("arcus_limite_"+cache.uid,{dia:cache.estado.dia,contos:cache.estado.contos,
-      abertos:cache.estado.abertos||[],
-      bonusDia:cache.bonusHoje?cache.dia:"",totalConvites:cache.totalConvites||0});
+    gravarJ("arcus_limite2_"+cache.uid,{dia:cache.estado.dia,
+      contos:cache.estado.contos,bonusDia:cache.bonusHoje?cache.dia:"",
+      totalConvites:cache.totalConvites||0});
   }
   function avisarBonusSeNovo(){
     if(!cache||!cache.bonusHoje||!cache.uid) return;
     var chave="arcus_bonus_aviso_"+cache.uid+"_"+cache.dia;
-    try{
-      if(localStorage.getItem(chave)) return;
-      localStorage.setItem(chave,"1");
-    }catch(e){}
+    try{ if(localStorage.getItem(chave)) return;
+      localStorage.setItem(chave,"1"); }catch(e){}
     if(typeof toast==="function") toast("Indicação confirmada! +1 conto desbloqueado hoje");
   }
   async function carregarLimite(forcar){
     var uid=uidAtual(),dia=P.diaLocal();
     if(!uid){ cache=null; return null; }
-    /* Premium/admin nao tem limite: nenhuma leitura por causa dele */
-    if((typeof plano!=="undefined"&&plano==="premium")
-      ||(typeof ehAdmin!=="undefined"&&ehAdmin)){
-      if(!cache||cache.uid!==uid||cache.dia!==dia){
-        var localPremium=cacheLocal(uid,dia);
-        cache={uid:uid,dia:dia,estado:localPremium.estado,
-          bonusHoje:localPremium.bonusHoje,
-          convitesHoje:localPremium.convitesHoje,
-          totalConvites:localPremium.totalConvites,quando:Date.now()};
-      }
-      return cache;
-    }
     if(cache&&cache.uid===uid&&cache.dia===dia&&!forcar
       &&Date.now()-(cache.quando||0)<10*60*1000) return cache;
     if(carregando&&!forcar) return carregando;
@@ -17466,157 +17425,61 @@ window.__arcusLimitePuro=(function(){
     cache={uid:uid,dia:dia,estado:local.estado,bonusHoje:local.bonusHoje,
       convitesHoje:local.convitesHoje,totalConvites:local.totalConvites,
       quando:Date.now()};
+    if(ehPremium()) return cache;
     carregando=(async function(){
       try{
         if(typeof db!=="undefined"&&db){
-          var resultados=await Promise.all([
+          var r=await Promise.all([
+            db.collection("limiteContos").doc(uid).get().catch(function(){return null;}),
             db.collection("usuarios").doc(uid).get().catch(function(){return null;}),
             db.collection("indicacoes").where("deUid","==",uid).limit(50).get().catch(function(){return null;}),
             db.collection("indicacoesBonus").doc(uid+"_"+dia).get().catch(function(){return null;})
           ]);
-          var docUs=resultados[0],snapInd=resultados[1],docBonus=resultados[2];
-          /* mede relogio do servidor (carimbo gravado e relido):
-             offset fica no aparelho e corrige o dia do limite.
-             Carimbo com mais de 1h nao mede nada: grava um novo e
-             rele. (Antes a chave era por dia calculado com o
-             offset velho, entao o carimbo de ontem nunca renovava
-             e o dia do limite ficava preso em ontem.) */
-          var relogioRenovou=false;
-          try{
-            var relMs=docUs&&docUs.exists
-              &&(docUs.data()||{}).limiteRelogioEm
-              &&(docUs.data()||{}).limiteRelogioEm.toMillis
-              ?(docUs.data()||{}).limiteRelogioEm.toMillis():0;
-            if(!relMs||Math.abs(Date.now()-relMs)>3600000){
-              await db.collection("usuarios").doc(uid).set(
-                {limiteRelogioEm:firebase.firestore.FieldValue.serverTimestamp()},
-                {merge:true});
-              var docRel=await db.collection("usuarios").doc(uid).get()
-                .catch(function(){return null;});
-              if(docRel&&docRel.exists){
-                docUs=docRel;
-                var relNovo=(docRel.data()||{}).limiteRelogioEm;
-                relogioRenovou=!!(relNovo&&relNovo.toMillis
-                  &&relNovo.toMillis()!==relMs);
-              }
-            }
-          }catch(eRel){}
-          if(docUs&&docUs.exists){
-            var dados=docUs.data()||{};
-            var servMs=dados.limiteRelogioEm&&dados.limiteRelogioEm.toMillis
-              ?dados.limiteRelogioEm.toMillis():0;
-            if(servMs){
-              /* carimbo velho (renovar falhou) NAO mede relogio:
-                 offset dele jogava o dia pra ontem/amanha e a regra
-                 negava registrar com 0 de 3 na tela. So confia em
-                 carimbo renovado agora ou a menos de 1h do aparelho;
-                 senao apaga o offset guardado e vale o relogio local */
-              var carimboConfiavel=relogioRenovou
-                ||Math.abs(servMs-Date.now())<=3600000;
-              try{
-                if(carimboConfiavel
-                   &&Math.abs(servMs-Date.now())<=12*3600000)
-                  localStorage.setItem("arcus_offset_relogio",
-                    String(servMs-Date.now()));
-                else localStorage.removeItem("arcus_offset_relogio");
-              }catch(eOff){}
-              var diaServ=P.diaLocal();
-              if(diaServ!==dia){ dia=diaServ; cache.dia=dia;
-                cache.estado=P.normalizar(cache.estado,dia); }
-            }
-            /* nuvem primeiro: e ela que a regra confere (lista so
-               cresce). Local primeiro enchia a uniao de 4 com
-               tentativas negadas gravadas no cache e derrubava o
-               id da nuvem no teto -- registrar negado pra sempre,
-               com 0 de 3 na tela, mesmo com a regra certa. */
-            cache.estado=P.mesclar(dados.limiteDiario,cache.estado,dia);
-            cache.nuvemLimite=dados.limiteDiario||null;
-            cache.confirmadoNuvem=true;
-          }
-          if(snapInd){
+          /* nuvem primeiro, local depois; legado usuarios.limiteDiario
+             entra so como leitura de migracao, nunca mais gravado */
+          if(r[0]&&r[0].exists)
+            cache.estado=P.mesclar(r[0].data(),cache.estado,dia);
+          if(r[1]&&r[1].exists)
+            cache.estado=P.mesclar((r[1].data()||{}).limiteDiario,cache.estado,dia);
+          if(r[2]){
             var hoje=0,total=0,novoBonus="";
-            snapInd.forEach(function(d){ total++;
+            r[2].forEach(function(d){ total++;
               var x=d.data()||{};
               var ms=x.quando&&x.quando.toMillis?x.quando.toMillis():0;
               if(ms?P.diaLocal(ms)===dia:x.dia===dia){ hoje++; novoBonus=d.id; } });
             cache.totalConvites=total;
             cache.convitesHoje=Math.min(1,hoje);
             cache.bonusHoje=hoje>0;
-            /* bonus comprovado no banco (a regra do capitulo le
-               indicacoesBonus): cria se a indicacao e legada */
-            if(cache.bonusHoje&&novoBonus&&!(docBonus&&docBonus.exists)){
-              try{ await db.collection("indicacoesBonus")
-                .doc(uid+"_"+dia)
+            if(cache.bonusHoje&&novoBonus&&!(r[3]&&r[3].exists)){
+              try{ await db.collection("indicacoesBonus").doc(uid+"_"+dia)
                 .set({deUid:uid,dia:dia,novoUid:novoBonus}); }catch(eB){}
             }
           }
-          if(docBonus&&docBonus.exists){
-            cache.bonusHoje=true; cache.convitesHoje=1;
-          }
+          if(r[3]&&r[3].exists){ cache.bonusHoje=true; cache.convitesHoje=1; }
         }
       }catch(e){}
-      salvarCacheLocal();
-      atualizarSecaoLimite();
-      avisarBonusSeNovo();
+      salvarCacheLocal(); atualizarSecaoLimite(); avisarBonusSeNovo();
       carregando=null;
       return cache;
     })();
     return carregando;
   }
-  /* payload do limite SEMPRE superconjunto do que esta na nuvem:
-     a regra exige lista so crescer no mesmo dia; cache local
-     envenenado (tentativas negadas em contos) enchia o teto de 4
-     no normalizar e derrubava id da nuvem em abertos -- payload
-     encolhia e registrar era negado pra sempre, 0 de 3 na tela.
-     Ordem de preenchimento: nuvem (contos+abertos), abertos
-     locais (registro novo), contos locais por ultimo (veneno
-     local cai primeiro, id da nuvem nunca cai). */
-  function payloadLimiteSeguro(nuvem,estadoLocal,diaHoje){
-    var fill=[];
-    function push(id){ id=String(id);
-      if(id.length<=200&&fill.indexOf(id)<0&&fill.length<4) fill.push(id); }
-    var nContos=(nuvem&&nuvem.dia===diaHoje&&Array.isArray(nuvem.contos))?nuvem.contos:[];
-    var nAbertos=(nuvem&&nuvem.dia===diaHoje&&Array.isArray(nuvem.abertos))?nuvem.abertos:[];
-    nContos.forEach(push); nAbertos.forEach(push);
-    (estadoLocal.abertos||[]).forEach(push);
-    (estadoLocal.contos||[]).forEach(push);
-    var emContos={},emAbertos={};
-    nContos.concat(estadoLocal.contos||[]).forEach(function(id){ emContos[String(id)]=1; });
-    nAbertos.concat(estadoLocal.abertos||[]).forEach(function(id){ emAbertos[String(id)]=1; });
-    return {dia:diaHoje,
-      contos:fill.filter(function(id){ return emContos[id]; }),
-      abertos:fill.filter(function(id){ return emAbertos[id]; })};
-  }
-  function salvarContadorNuvem(){
-    /* forma exata da regra: {dia,contos,abertos}, dia de Manaus
-       de HOJE na hora de gravar (cache de ontem/meia-noite ou dia
-       corrigido pelo relogio do servidor nao grava dia velho,
-       que a regra nega) e ids string sem repetir */
-    if(cache&&cache.estado){
-      var diaHoje=P.diaLocal();
-      cache.estado=P.normalizar(cache.estado,diaHoje);
-      cache.dia=diaHoje;
-    }
-    salvarCacheLocal();
+  /* conta o conto e grava em segundo plano. NUNCA trava a leitura:
+     se a nuvem negar/cair, vale a contagem local do aparelho. */
+  function registrarConto(id){
+    if(!cache||!cache.uid) return;
+    var dia=P.diaLocal();
+    cache.estado=P.normalizar(cache.estado,dia); cache.dia=dia;
+    if(cache.estado.contos.indexOf(String(id))<0
+      &&cache.estado.contos.length<4)
+      cache.estado.contos.push(String(id));
+    salvarCacheLocal(); atualizarSecaoLimite();
     try{
-      if(typeof db!=="undefined"&&db&&cache&&cache.uid){
-        var ref=db.collection("usuarios").doc(cache.uid);
-        /* rele a nuvem antes de gravar: garante superconjunto do
-           estado ATUAL do banco, nao so do ultimo carregamento;
-           se a releitura falhar, vale o nuvemLimite conhecido */
-        return ref.get({source:"server"}).catch(function(){ return null; })
-          .then(function(doc){
-            var nuvem=(doc&&doc.exists)?(doc.data()||{}).limiteDiario
-              :cache.nuvemLimite;
-            var payload=payloadLimiteSeguro(nuvem,cache.estado,cache.dia);
-            cache.estado=payload;
-            salvarCacheLocal();
-            return ref.set({limiteDiario:payload},{merge:true})
-              .then(function(){ cache.nuvemLimite=payload; });
-          });
-      }
-    }catch(e){ return Promise.reject(e); }
-    return Promise.resolve();
+      if(typeof db!=="undefined"&&db)
+        db.collection("limiteContos").doc(cache.uid)
+          .set({dia:dia,contos:cache.estado.contos},{merge:true})
+          .catch(function(){});
+    }catch(e){}
   }
   function linkConvite(){
     return location.origin+location.pathname+"#convite="+uidAtual();
@@ -17636,7 +17499,7 @@ window.__arcusLimitePuro=(function(){
     var caixa=document.getElementById("caixa-convite-limite");
     if(caixa) caixa.style.display="block";
     var campo=document.getElementById("link-convite-limite");
-    if(campo){ campo.value=linkConvite(); }
+    if(campo) campo.value=linkConvite();
   };
   window.copiarLinkConvite=function(idCampo){
     var campo=document.getElementById(idCampo);
@@ -17650,9 +17513,9 @@ window.__arcusLimitePuro=(function(){
       try{ copiou=document.execCommand("copy"); }catch(e){}
       if(copiou) ok(); else falhou();
     }
-    if(navigator.clipboard&&navigator.clipboard.writeText){
+    if(navigator.clipboard&&navigator.clipboard.writeText)
       navigator.clipboard.writeText(texto).then(ok).catch(reserva);
-    }else reserva();
+    else reserva();
   };
   function mostrarBalaoLimite(){
     fecharModalLimite();
@@ -17682,148 +17545,36 @@ window.__arcusLimitePuro=(function(){
     document.body.appendChild(fundo);
   }
 
-  /* ---------- bloqueio ao tentar ler o conto alem do limite ---------- */
+  /* ---------- abrir conto: confere contagem, conta, abre ---------- */
   if(typeof telaLeitor==="function"){
     var leitorAntesLimite=telaLeitor;
     telaLeitor=async function(id){
       var aberturaLeitor=(window.__aberturaLeitorArcus=(window.__aberturaLeitorArcus||0)+1);
       try{
         var livro=(typeof LIVROS!=="undefined"?LIVROS:[]).find(function(x){return x.id===id;});
-        var premium=(typeof plano!=="undefined"&&plano==="premium")
-          ||(typeof ehAdmin!=="undefined"&&ehAdmin);
-        if(livro&&livro.area==="gratis"&&!premium&&uidAtual()
+        if(livro&&livro.area==="gratis"&&!ehPremium()&&uidAtual()
            &&!(livro.autorUid&&livro.autorUid===uidAtual())){
           var estado=await Promise.race([
             carregarLimite(false),
-            new Promise(function(r){ setTimeout(function(){ r(cache); },8000); })
+            new Promise(function(r){ setTimeout(function(){ r(cache); },2500); })
           ]);
-          var jaContado=estado&&estado.nuvemLimite
-            &&estado.nuvemLimite.dia===P.diaLocal()
-            &&Array.isArray(estado.nuvemLimite.contos)
-            &&estado.nuvemLimite.contos.map(String)
-              .indexOf(String(livro.id))>=0;
-          /* fail-closed: conto NOVO so abre com limite confirmado
-             na nuvem (cache local lento nao libera o 4o); reler
-             conto ja contado continua liberado offline */
-          if(!jaContado&&(!estado||!estado.confirmadoNuvem)){
-            if(typeof toast==="function")
-              toast("Não consegui confirmar seu limite diário — confira a internet e tenta de novo");
-            return;
-          }
           if(estado&&!P.podeLer({livro:livro,plano:plano,ehAdmin:ehAdmin,
-              uid:uidAtual(),estado:estado.estado,bonusHoje:estado.bonusHoje,dia:P.diaLocal()})){
+              uid:uidAtual(),estado:estado.estado,bonusHoje:estado.bonusHoje,
+              dia:P.diaLocal()})){
             mostrarBalaoLimite();
             return;
           }
-          /* registra a abertura na nuvem antes de ler: e isso que
-             a regra do capitulo confere (limite no banco, nao so
-             na tela). Contar como lido continua so na ultima
-             pagina apos 20s. */
-          /* abertos so no cache local (gravacao anterior falhou)
-             tambem registra na nuvem: a regra confere o banco, e
-             sem o registro ela nega o capitulo ("indisponivel") */
-          if(estado&&estado.estado.contos.indexOf(String(livro.id))<0){
-            var jaAbertoLocal=estado.estado.abertos.indexOf(String(livro.id))>=0;
-            if(!jaAbertoLocal) estado.estado.abertos.push(String(livro.id));
-            try{ await salvarContadorNuvem(); }
-            catch(eReg){
-              /* estado local pode estar velho (dia/lista da nuvem
-                 mudou): recarrega forcado e tenta uma vez de novo
-                 antes de barrar a leitura */
-              var registrou=false;
-              try{
-                var fresco=await carregarLimite(true);
-                if(fresco&&fresco.confirmadoNuvem
-                   &&P.podeLer({livro:livro,plano:plano,ehAdmin:ehAdmin,
-                     uid:uidAtual(),estado:fresco.estado,
-                     bonusHoje:fresco.bonusHoje,dia:P.diaLocal()})){
-                  if(fresco.estado.abertos.indexOf(String(livro.id))<0
-                     &&fresco.estado.contos.indexOf(String(livro.id))<0)
-                    fresco.estado.abertos.push(String(livro.id));
-                  await salvarContadorNuvem();
-                  registrou=true;
-                }
-              }catch(eReg2){}
-              if(!registrou){
-                if(!jaAbertoLocal) estado.estado.abertos=estado.estado.abertos
-                  .filter(function(x){ return x!==String(livro.id); });
-                /* persiste a remocao: salvarContadorNuvem gravou o
-                   id no cache local antes da escrita; sem isto cada
-                   tentativa negada envenenava o cache pra sempre */
-                /* tira do cache mesmo se ja estava local: se o id
-                   esta na nuvem, o mesclar nuvem-primeiro traz de
-                   volta; se so estava local, era veneno */
-                if(cache&&cache.estado) cache.estado.abertos=
-                  (cache.estado.abertos||[]).filter(function(x){
-                    return x!==String(livro.id); });
-                salvarCacheLocal();
-                if(typeof toast==="function")
-                  toast("Não consegui registrar esse conto no seu limite diário — confira a internet e tenta de novo");
-                return;
-              }
-            }
-          }
+          registrarConto(livro.id);
         }
-      }catch(e){
-        if(livro&&livro.area==="gratis"&&!premium&&uidAtual()
-           &&!(livro.autorUid&&livro.autorUid===uidAtual())){
-          if(typeof toast==="function")
-            toast("Não consegui confirmar seu limite diário — confira a internet e tenta de novo");
-          return;
-        }
-      }
-      if(aberturaLeitor!==window.__aberturaLeitorArcus) return; /* livro lento nao desenha sobre o novo */
+      }catch(e){ /* erro de contagem nunca trava a leitura */ }
+      if(aberturaLeitor!==window.__aberturaLeitorArcus) return;
       return leitorAntesLimite(id);
-    };
-  }
-
-  /* ---------- conta so ao chegar na ultima pagina do ultimo capitulo ---------- */
-  if(typeof desenharPagina==="function"){
-    var desenharAntesLimite=desenharPagina;
-    desenharPagina=function(){
-      var r=desenharAntesLimite();
-      try{
-        var l=(typeof livroAtual!=="undefined")?livroAtual:null;
-        var premium=(typeof plano!=="undefined"&&plano==="premium")
-          ||(typeof ehAdmin!=="undefined"&&ehAdmin);
-        if(l&&l.area==="gratis"&&!premium&&uidAtual()
-           &&!(l.autorUid&&l.autorUid===uidAtual())){
-          var totalCap=l.total||l.capitulos||1;
-          if(typeof capituloAtual!=="undefined"&&capituloAtual>=totalCap
-             &&typeof paginasDoCapitulo==="function"){
-            var pags=paginasDoCapitulo(l,capituloAtual);
-            if(typeof paginaAtual!=="undefined"&&paginaAtual>=pags.length-1){
-              /* ultima pagina so conta apos 20s nela (mesma trava
-                 da pagina contada), nao ao desenhar */
-              var livroLimite=l, capLimite=capituloAtual, pagLimite=paginaAtual;
-              clearTimeout(window.__timerLimiteUltima);
-              window.__timerLimiteUltima=setTimeout(function(){
-                if(livroAtual!==livroLimite||capituloAtual!==capLimite
-                   ||paginaAtual!==pagLimite
-                   ||!document.getElementById("pagina-livro")) return;
-              carregarLimite(false).then(function(estado){
-                if(!estado) return;
-                var res=P.concluir(estado.estado,l.id,P.diaLocal());
-                if(res.contou){
-                  estado.estado=res.estado;
-                  salvarContadorNuvem();
-                  atualizarSecaoLimite();
-                }
-              }).catch(function(){});
-              },20000);
-            }
-          }
-        }
-      }catch(e){}
-      return r;
     };
   }
 
   /* ---------- secao Limite diario nas Configuracoes ---------- */
   function htmlSecaoLimite(){
-    var premium=(typeof plano!=="undefined"&&plano==="premium")
-      ||(typeof ehAdmin!=="undefined"&&ehAdmin);
-    if(premium) return "";
+    if(ehPremium()) return "";
     var dia=P.diaLocal();
     var c=(cache&&cache.uid===uidAtual()&&cache.dia===dia)?cache:null;
     var lidos=c?c.estado.contos.length:0;
@@ -17831,8 +17582,7 @@ window.__arcusLimitePuro=(function(){
     var convites=c?c.convitesHoje:0;
     return '<div class="item" id="secao-limite-diario" style="flex-direction:column;align-items:stretch;gap:10px">'
       +'<div><h4>Limite diário</h4><p id="limite-diario-valor">'
-      +(premium?"Premium: leitura sem limite."
-        :"Contos grátis hoje: <b>"+lidos+" de "+total+"</b> · renova todo dia.")
+      +"Contos grátis hoje: <b>"+lidos+" de "+total+"</b> · renova todo dia."
       +'</p></div>'
       +'<p style="margin:0;font-size:14px">Convites confirmados hoje: '
       +'<b id="convites-confirmados" style="color:'+(convites>=1?"#4ade80":"#f87171")+'">'+convites+'/1</b>'
@@ -17869,7 +17619,7 @@ window.__arcusLimitePuro=(function(){
     };
   }
 
-  /* ---------- indicacao: link, captura e confirmacao no cadastro ---------- */
+  /* ---------- indicacao: link, captura e confirmacao ---------- */
   try{
     var mConvite=location.hash.match(/^#convite=(.+)$/);
     if(mConvite){
@@ -17882,11 +17632,7 @@ window.__arcusLimitePuro=(function(){
     quem=String(quem||"").trim();
     if(!quem) return "";
     try{
-      if(quem.charAt(0)!=="@"&&quem.indexOf(".")<0&&quem.length>=20){
-        /* uid do link: usuarios alheio nao e legivel; quem confere
-           que o indicador existe e a regra de indicacoes */
-        return quem;
-      }
+      if(quem.charAt(0)!=="@"&&quem.indexOf(".")<0&&quem.length>=20) return quem;
       var nick=quem.replace(/^@/,"");
       var d=await db.collection("perfis").doc(nick).get();
       if(d.exists) return (d.data()||{}).uid||"";
@@ -17898,24 +17644,19 @@ window.__arcusLimitePuro=(function(){
       var pendente=localStorage.getItem("arcus_convite_pendente");
       if(!pendente||!novoUid||typeof db==="undefined"||!db) return;
       var deUid=await resolverIndicador(pendente);
-      if(deUid===null) return; /* erro de rede nao queima a indicacao */
+      if(deUid===null) return;
       if(!deUid||deUid===novoUid){ localStorage.removeItem("arcus_convite_pendente"); return; }
-      /* conta com mais de 1 dia nao confirma mais (regra): limpa */
       try{ var duNovo=await db.collection("usuarios").doc(novoUid).get();
         var criadoNovo=duNovo.exists?(duNovo.data()||{}).criadoEm:null;
         var msNovo=criadoNovo&&criadoNovo.toMillis?criadoNovo.toMillis():0;
         if(msNovo&&Date.now()-msNovo>86400000){
           localStorage.removeItem("arcus_convite_pendente"); return; }
       }catch(eNovo){}
-      /* dia e o de Manaus do SERVIDOR (regra): relogio do aparelho
-         adiantado/atrasado nao descarta a confirmacao -- tenta o
-         dia calculado e os vizinhos, a regra aceita so o certo */
-      var offsetMs=0;
-      try{ offsetMs=Number(localStorage.getItem("arcus_offset_relogio"))||0; }catch(eO){}
-      if(Math.abs(offsetMs)>7*86400000) offsetMs=0;
+      /* dia de Manaus do servidor manda na regra: tenta hoje e
+         vizinhos, a regra aceita so o certo */
       var diaCerto="", ultimoErro=null;
       for(var delta of [0,-86400000,86400000]){
-        var diaTent=P.diaLocal(Date.now()+offsetMs+delta);
+        var diaTent=P.diaLocal(Date.now()+delta);
         try{
           await db.collection("indicacoes").doc(novoUid).set({
             deUid:deUid,dia:diaTent,
@@ -17926,14 +17667,11 @@ window.__arcusLimitePuro=(function(){
           if(!eT||eT.code!=="permission-denied") throw eT; }
       }
       if(!diaCerto) throw ultimoErro||new Error("indicacao-negada");
-      try{ await db.collection("indicacoesBonus")
-        .doc(deUid+"_"+diaCerto)
+      try{ await db.collection("indicacoesBonus").doc(deUid+"_"+diaCerto)
         .set({deUid:deUid,dia:diaCerto,novoUid:novoUid}); }catch(eB){}
       localStorage.removeItem("arcus_convite_pendente");
       if(typeof toast==="function") toast("Você entrou pelo convite de um amigo. Boa leitura!");
     }catch(e){
-      /* ja existe (mesma pessoa nunca conta 2x) ou regra ainda nao publicada:
-         mantem pendente so se foi falha de rede/regra, nao se ja confirmou */
       try{
         var ref=await db.collection("indicacoes").doc(novoUid).get();
         if(ref.exists) localStorage.removeItem("arcus_convite_pendente");
@@ -17962,15 +17700,13 @@ window.__arcusLimitePuro=(function(){
           var criado=d.exists?(d.data()||{}).criadoEm:null;
           var ms=criado&&criado.toMillis?criado.toMillis():0;
           if(ms&&Date.now()-ms<10*60*1000) await confirmarIndicacao(uid);
-          else localStorage.removeItem("arcus_convite_pendente"); /* conta existente nao conta */
+          else localStorage.removeItem("arcus_convite_pendente");
         }
       }catch(e){}
       return r;
     };
   }
 
-  /* carrega ao entrar; bonus novo confere so na volta ao app
-     (visivel, conta gratis) -- parado/oculto nao le nada */
   setTimeout(function(){ carregarLimite(false).catch(function(){}); },1500);
   document.addEventListener("visibilitychange",function(){
     if(document.hidden) return;
@@ -17982,7 +17718,7 @@ window.__arcusLimitePuro=(function(){
 
   window.__arcusLimiteTeste={carregarLimite:carregarLimite,
     mostrarBalaoLimite:mostrarBalaoLimite,linkConvite:linkConvite,
-    confirmarIndicacao:confirmarIndicacao};
+    confirmarIndicacao:confirmarIndicacao,registrarConto:registrarConto};
 })();
 </script>
 
@@ -18121,7 +17857,7 @@ window.__arcusLimitePuro=(function(){
     var uid=uidAtual();
     var P=window.__arcusLimitePuro;
     var dia=P?P.diaLocal():"";
-    var c=lerJ("arcus_limite_"+uid,null)||{};
+    var c=lerJ("arcus_limite2_"+uid,null)||{};
     var doDia=c.dia===dia;
     var lidos=doDia&&Array.isArray(c.contos)?c.contos.length:0;
     var bonus=doDia&&c.bonusDia===dia;
