@@ -9,7 +9,7 @@
 <meta name="theme-color" content="#17102b">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.googleusercontent.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://www.gstatic.com https://arcus-a8967.firebaseapp.com https://apis.google.com; frame-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; child-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; object-src 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com">
-<script>window.ARCUS_VERSAO = "2026-12-18 12:08";</script>
+<script>window.ARCUS_VERSAO = "2026-12-18 13:20";</script>
 <script>
 /* ===== lote1 XSS: validacao/escape de tudo que vem do Firestore/usuario ===== */
 function escTextoArcus(v){ return String(v==null?"":v).replace(/[&<>"']/g,function(c){
@@ -1935,18 +1935,80 @@ function telaEstante(){
     </div>
     <h2>Gerenciamento de livros lidos</h2>
     <div class="lista">
-      ${livros.length ? livros.map(l=>`
+      ${livros.length ? livros.map(l=>{
+        const total=(window.arcusTotalPaginasObra?arcusTotalPaginasObra(l):0)||Number(l.paginas)||Number(l.paginasTotal)||0;
+        const lidas=Number(l.lidas)||0;
+        const pos=(typeof progresso!=="undefined"&&progresso&&Array.isArray(progresso[l.id]))?progresso[l.id]:null;
+        const caps=Array.isArray(l.paginasCaps)?l.paginasCaps:[];
+        /* posicao global (0-based) quando as paginas por capitulo sao conhecidas */
+        const posGlobal=(pos&&caps.length>=Number(pos[0]))
+          ? caps.slice(0,Math.max(0,Number(pos[0])-1)).reduce((a,b)=>a+(Number(b)||0),0)+(Number(pos[1])||0)
+          : null;
+        /* legado inflado (folhear contava): lidas nao encolhe, mas
+           tambem nao vira "terminado" com o Continuar no meio do livro */
+        const terminado=total>0&&lidas>=total&&(posGlobal===null?(!pos||total<=1):posGlobal>=total-1);
+        const pct=total>0?Math.min(100,Math.round(lidas/total*100)):0;
+        return `
         <div class="item">
           <div style="flex:1">
             <h4>${escTextoArcus(l.titulo)}</h4>
-            <p>${(window.arcusTotalPaginasObra?arcusTotalPaginasObra(l):l.paginas) ? `${l.lidas||0} de ${arcusTotalPaginasObra(l)} páginas lidas ${(l.lidas||0)>=arcusTotalPaginasObra(l) ? "· terminado" : ""}` : `${l.lidas||0} páginas lidas`}${(typeof progresso!=="undefined"&&progresso&&Array.isArray(progresso[l.id])&&!((window.arcusTotalPaginasObra?arcusTotalPaginasObra(l):l.paginas)&&(l.lidas||0)>=(window.arcusTotalPaginasObra?arcusTotalPaginasObra(l):l.paginas))) ? `<br><span class="muted" style="font-size:12.5px">Continuar no Capítulo ${progresso[l.id][0]} · Página ${(Number(progresso[l.id][1])||0)+1}</span>` : ""}</p>
-            <div class="progresso"><i style="width:${(window.arcusTotalPaginasObra&&arcusTotalPaginasObra(l))?Math.min(100,Math.round((l.lidas||0)/arcusTotalPaginasObra(l)*100)):0}%"></i></div>
+            <p>${total ? `${lidas} de ${total} ${lidas===1 ? "página lida" : "páginas lidas"}${terminado ? " · terminado" : ""}` : `${lidas} ${lidas===1 ? "página lida" : "páginas lidas"}`}${(pos&&!terminado) ? `<br><span class="muted" style="font-size:12.5px">Continuar no Capítulo ${pos[0]} · Página ${(Number(pos[1])||0)+1}</span>` : ""}</p>
+            <div class="progresso"><i style="width:${pct}%"></i></div>
           </div>
           <button class="btn sec" onclick="telaLivro(${Number(l.id)||0})">Continuar</button>
-        </div>`).join("")
+        </div>`;}).join("")
       : `<p class="muted">Nada por aqui ainda.</p>`}
     </div>
   `);
+  completarTotaisEstante(livros);
+}
+/* Obra antiga sem paginasCaps/paginasTotal: total M da Estante nao
+   pode sumir (barra zerada). Busca so o numero de paginas de cada
+   capitulo (get um a um, como a regra libera), guarda no livro e
+   no cache do aparelho e repinta a Estante se ela ainda esta aberta.
+   Uma tentativa por obra/versao, sem loop de repintura. */
+const __totaisEstanteTentados=new Set();
+async function completarTotaisEstante(livros){
+  try{
+    if(typeof db==="undefined"||!db||typeof obraRef!=="function") return;
+    const faltando=(livros||[]).filter(l=>{
+      const total=(window.arcusTotalPaginasObra?arcusTotalPaginasObra(l):0)||Number(l.paginas)||0;
+      const chave=l.id+":"+(l.atualizadoEm||0);
+      if(total>0||__totaisEstanteTentados.has(chave)) return false;
+      __totaisEstanteTentados.add(chave);
+      return true;
+    });
+    if(!faltando.length) return;
+    let mudou=false;
+    for(const l of faltando){
+      try{
+        const snap=await obraRef(l.id).get();
+        const x=(snap&&snap.exists&&snap.data())||{};
+        let caps=Array.isArray(x.paginasCaps)?x.paginasCaps.map(v=>Number(v)||0):[];
+        const totalCaps=Number(x.capitulos)||Number(l.total)||caps.length||0;
+        if(!(caps.length>=totalCaps&&totalCaps>0&&caps.slice(0,totalCaps).every(v=>v>0))
+           &&!(Number(x.paginasTotal)>0)){
+          caps=[];
+          for(let n=1;n<=totalCaps;n++){
+            const c=await obraRef(l.id).collection("capitulos").doc(String(n)).get();
+            caps.push(Number(c&&c.exists&&c.data()&&c.data().paginas)||0);
+          }
+        }
+        const soma=caps.reduce((a,b)=>a+b,0);
+        const total=(caps.length>=totalCaps&&totalCaps>0&&caps.slice(0,totalCaps).every(v=>v>0))
+          ? soma : (Number(x.paginasTotal)||soma);
+        if(total>0){
+          if(caps.length) l.paginasCaps=caps;
+          l.paginasTotal=total; l.paginas=total; mudou=true;
+          try{ localStorage.setItem("arcus_paginas_caps_v2_"+l.id,
+            JSON.stringify({em:Date.now(),atualizadoEm:l.atualizadoEm||x.atualizadoEm||0,caps:l.paginasCaps||[]})); }catch(e){}
+        }
+      }catch(e){}
+    }
+    if(mudou&&typeof app!=="undefined"&&app
+       &&app.innerHTML.includes("Gerenciamento de livros lidos"))
+      telaEstante();
+  }catch(e){}
 }
 function tirarDaEstante(id){
   estanteIds = estanteIds.filter(x=>x!==id);
@@ -3656,7 +3718,7 @@ async function carregarObrasReal(){
     }catch(e){}
     pub.docs.forEach(d=>{ const x=d.data(), id=Number(d.id); if(!id) return;
       LIVROS.push({id, nuvem:true, atualizadoEm:x.atualizadoEm||0, autorUid:x.catalogo?"":x.autorUid, catalogo:!!x.catalogo, titulo:limpo(x.titulo), autora:x.catalogo?(function(){try{return JSON.parse(localStorage.getItem("arcus_oficial_nick")||'"arcus"')||"arcus";}catch(e){return "arcus";}})():limpo(x.autora), capa:/^(data:image\/|https:)[^'"<>\s]+$/.test(x.capa||"")?x.capa:"", genero:limpo(x.genero), area:x.area==="gratis"?"gratis":"paga",
-        sinopse:esc(x.sinopse), lombada:x.lombada||"", total:Number(x.capitulos)||1, paginasCaps:Array.isArray(x.paginasCaps)?x.paginasCaps:null, paginas:Array.isArray(x.paginasCaps)?x.paginasCaps.reduce((a,b)=>a+(Number(b)||0),0):(Number(x.paginasTotal)||0), nota:0, likes:0, completo:!!x.completo,
+        sinopse:esc(x.sinopse), lombada:x.lombada||"", total:Number(x.capitulos)||1, paginasCaps:Array.isArray(x.paginasCaps)?x.paginasCaps:null, paginas:(Array.isArray(x.paginasCaps)?x.paginasCaps.reduce((a,b)=>a+(Number(b)||0),0):0)||(Number(x.paginasTotal)||0),paginasTotal:Number(x.paginasTotal)||0, nota:0, likes:0, completo:!!x.completo,
         cor:/^[#\w\s(),.%-]+$/.test(x.cor||"")?x.cor:COR, data:new Date(Number(x.criadoEm)||Date.now()).toISOString(), lidas:salvo[id]||0, textos:{}}); });
     /* voltar do editor/salvar: a lista do Estudio pintou com OBRAS
        velho enquanto este carregamento corria e a obra sumia ate
@@ -3679,7 +3741,7 @@ carregarPerfil = async u => {
     let salvoC = {}; try{ salvoC = JSON.parse(localStorage.getItem("arcus_"+u.uid)).lidas || {}; }catch(e){}
     cacheCat.forEach(x=>{ const id=Number(x.id); if(!id || LIVROS.some(l=>l.id===id)) return;
       LIVROS.push({id, nuvem:true, atualizadoEm:x.atualizadoEm||0, autorUid:x.catalogo?"":x.autorUid, catalogo:!!x.catalogo, titulo:limpo(x.titulo), autora:x.catalogo?(function(){try{return JSON.parse(localStorage.getItem("arcus_oficial_nick")||'"arcus"')||"arcus";}catch(e){return "arcus";}})():limpo(x.autora), capa:/^(data:image\/|https:)[^'"<>\s]+$/.test(x.capa||"")?x.capa:"", genero:limpo(x.genero), area:x.area==="gratis"?"gratis":"paga",
-        sinopse:esc(x.sinopse), lombada:x.lombada||"", total:Number(x.capitulos)||1, paginasCaps:Array.isArray(x.paginasCaps)?x.paginasCaps:null, paginas:Array.isArray(x.paginasCaps)?x.paginasCaps.reduce((a,b)=>a+(Number(b)||0),0):(Number(x.paginasTotal)||0), nota:0, likes:0, completo:!!x.completo,
+        sinopse:esc(x.sinopse), lombada:x.lombada||"", total:Number(x.capitulos)||1, paginasCaps:Array.isArray(x.paginasCaps)?x.paginasCaps:null, paginas:(Array.isArray(x.paginasCaps)?x.paginasCaps.reduce((a,b)=>a+(Number(b)||0),0):0)||(Number(x.paginasTotal)||0),paginasTotal:Number(x.paginasTotal)||0, nota:0, likes:0, completo:!!x.completo,
         cor:/^[#\w\s(),.%-]+$/.test(x.cor||"")?x.cor:COR, data:new Date(Number(x.criadoEm)||Date.now()).toISOString(), lidas:salvoC[id]||0, textos:{}}); });
     if(cacheCat.length && dentroDoApp && window.__aposCarregarDados) __aposCarregarDados();
   }catch(e){}
@@ -4336,7 +4398,10 @@ function carregarPaginasContadas(){
   if(!usuarioAtual) return;
   const chave="arcus_paginas_contadas_"+usuarioAtual.uid+"_"+mesAtual();
   if(chaveContadasCarregada===chave) return;
-  chaveContadasCarregada=chave; paginasContadas.clear();
+  /* primeira carga preserva o que ja esta na memoria (trava
+     temporaria do folhear rapido); so limpa ao trocar de conta/mes */
+  if(chaveContadasCarregada) paginasContadas.clear();
+  chaveContadasCarregada=chave;
   try{
     (JSON.parse(localStorage.getItem(chave)||"[]")||[])
       .forEach(k=>paginasContadas.add(k));
@@ -4431,7 +4496,11 @@ function carregarProgressoContado(){
   if(!usuarioAtual) return;
   const chave="arcus_progresso_contado_"+usuarioAtual.uid;
   if(chaveProgressoCarregada===chave) return;
-  chaveProgressoCarregada=chave; progressoContado.clear();
+  /* primeira carga preserva a trava temporaria do folhear rapido
+     posta antes dela (apagar aqui contava a pagina 1 sem 20s);
+     so limpa ao trocar de conta */
+  if(chaveProgressoCarregada) progressoContado.clear();
+  chaveProgressoCarregada=chave;
   try{
     (JSON.parse(localStorage.getItem(chave)||"[]")||[])
       .forEach(k=>progressoContado.add(k));
@@ -8349,6 +8418,8 @@ telaPerfilAutora = async nick => {
            A virada e ASSINCRONA: so libera a trava depois que ela
            termina, senao o progresso conta no finally prematuro
            (folhear rapido inflava "paginas lidas" da estante) */
+        try{ carregarProgressoContado(); }catch(e){}
+        try{ carregarPaginasContadas(); }catch(e){}
         const conjuntos = [];
         try{ conjuntos.push(progressoContado); }catch(e){}
         try{ conjuntos.push(paginasStats); }catch(e){}
@@ -14784,13 +14855,14 @@ telaPerfilAutora = async nick => {
     /* tela cheia de verdade: so a pagina, cobrindo a tela */
     "#leitor-tela.cheia{position:fixed !important;inset:0 !important;width:100vw !important;height:100dvh !important;z-index:95 !important;padding:0 !important;margin:0 !important;overflow:hidden !important;background:linear-gradient(105deg,#efe3c8 0%,#fffdf5 12%,#fffdf5 88%,#f3e8cf 100%) !important;min-height:100dvh}",
     "#leitor-tela.cheia .arcus-folha-caixa{width:100vw !important;height:100dvh !important;margin:0 !important}",
-    /* TELA CHEIA EXPANDIDA: a pagina ocupa a tela toda ponta a ponta,
-       sem botao/espaco fora dela (so setinha discreta + numero da
-       pagina). O texto escala proporcional (expandirFolhaCheia) pra
-       preencher a altura sem vao branco embaixo. MESMO texto e MESMA
-       paginacao do minimizado: so a apresentacao muda. Coluna usa a
-       largura toda (teto 560px em tela larga pra linha nao esticar). */
-    "#leitor-tela.cheia .pagina-livro{width:100vw !important;height:100dvh !important;min-height:100dvh !important;max-height:100dvh !important;border-radius:0 !important;transform:none !important;position:relative !important;left:auto !important;top:auto !important;padding:calc(56px + env(safe-area-inset-top)) max(24px,calc((100vw - 560px)/2)) 28px !important;box-shadow:none !important}",
+    /* TELA CHEIA = ZOOM DA FOLHA: a MESMA folha 360x560 do
+       minimizado, ampliada proporcional (expandirFolhaCheia) pra
+       ocupar a tela. Mesmas palavras, mesmas linhas, mesma
+       paginacao: nada repagina. O fundo de papel cobre a tela
+       toda e a folha fica centrada abaixo da faixa do botao
+       voltar, sem ele cobrir o titulo. */
+    "#leitor-tela.cheia .pagina-livro{width:360px !important;height:560px !important;min-height:560px !important;max-height:560px !important;padding:30px 28px 44px !important;border-radius:6px 16px 16px 6px !important;position:absolute !important;left:50% !important;top:calc(50% + 28px) !important;transform:translate(-50%,-50%) scale(var(--arcus-escala-cheia,1)) !important;transform-origin:center center !important;box-shadow:0 24px 60px rgba(36,21,71,.35) !important}",
+    "#leitor-tela.cheia:has(.pagina-livro.escura){background:linear-gradient(105deg,#17102b 0%,#241547 50%,#17102b 100%) !important}",
     "#leitor-tela.cheia .linha,#leitor-tela.cheia .controles-pagina,#leitor-tela.cheia .card,#leitor-tela.cheia .btn-proximo-capitulo,#leitor-tela.cheia .paywall{display:none !important}",
     "#leitor-tela.cheia .btn-minimizar{position:fixed;top:calc(8px + env(safe-area-inset-top));left:10px;z-index:96;display:flex !important;align-items:center;justify-content:center;width:38px;height:38px;margin:0;padding:0;border-radius:50%;background:rgba(36,21,71,.55);color:#fff;border:1px solid rgba(255,255,255,.35);font-size:20px;font-weight:800;backdrop-filter:blur(4px)}",
     /* barra de baixo: so nas abas principais, nunca com teclado */
@@ -14966,17 +15038,24 @@ telaPerfilAutora = async nick => {
        corta excesso). Apagado o refluxo da tela cheia, que mudava
        a quebra e cortava pagina em tela estreita. */
     var W=window.innerWidth||360, H=window.innerHeight||560;
-    var escala=Math.min(W/360,H/560);
+    /* maior zoom proporcional que cabe sem cortar palavra:
+       largura manda no celular em pe; altura reserva 64px pra
+       faixa do botao voltar nao cobrir o titulo da pagina */
+    var escala=Math.min(W/360,(H-64)/560);
+    if(!(escala>0)) escala=1;
+    folha.style.setProperty("--arcus-escala-cheia",String(escala));
     folha.style.setProperty("width","360px","important");
     folha.style.setProperty("height","560px","important");
     folha.style.setProperty("min-height","560px","important");
     folha.style.setProperty("max-height","560px","important");
     folha.style.setProperty("padding","30px 28px 44px","important");
     folha.style.setProperty("border-radius","6px 16px 16px 6px","important");
-    folha.style.position="absolute";
-    folha.style.left="50%"; folha.style.top="50%";
-    folha.style.transformOrigin="center center";
-    folha.style.transform="translate(-50%,-50%) scale("+escala+")";
+    folha.style.setProperty("position","absolute","important");
+    folha.style.setProperty("left","50%","important");
+    folha.style.setProperty("top","calc(50% + 28px)","important");
+    folha.style.setProperty("transform-origin","center center","important");
+    folha.style.setProperty("transform",
+      "translate(-50%,-50%) scale("+escala+")","important");
     var caixa=folha.parentNode;
     if(caixa&&caixa.classList&&caixa.classList.contains("arcus-folha-caixa")){
       caixa.style.width="100vw"; caixa.style.height="100dvh";
@@ -15750,9 +15829,15 @@ telaPerfilAutora = async nick => {
           JSON.stringify({em:Date.now(),atualizadoEm:l.atualizadoEm||0,caps:caps})); }catch(e){}
         return l.paginas;
       }
-      if(!l.nuvem&&Array.isArray(l.paginasCaps)&&l.paginasCaps.length){
-        l.paginas=l.paginasCaps.reduce(function(a,b){return a+(Number(b)||0);},0);
-        return l.paginas;
+      var somaCaps=Array.isArray(l.paginasCaps)
+        ?l.paginasCaps.reduce(function(a,b){return a+(Number(b)||0);},0):0;
+      var capsCompletos=totalCaps>0&&Array.isArray(l.paginasCaps)
+        &&l.paginasCaps.length>=totalCaps
+        &&l.paginasCaps.slice(0,totalCaps).every(function(v){return Number(v)>0;});
+      if(capsCompletos){ l.paginas=somaCaps; return l.paginas; }
+      if(Number(l.paginasTotal)>0){ l.paginas=Number(l.paginasTotal); return l.paginas; }
+      if(somaCaps>0&&!totalCaps){
+        l.paginas=somaCaps; return l.paginas;
       }
       var cacheBruto=JSON.parse(localStorage.getItem("arcus_paginas_caps_v2_"+l.id)||"null");
       var cache=Array.isArray(cacheBruto)?cacheBruto:(cacheBruto&&cacheBruto.caps);
@@ -15768,10 +15853,10 @@ telaPerfilAutora = async nick => {
         return l.paginas;
       }
     }catch(e){}
-    /* total desconhecido: NAO baixa o livro inteiro so pra contar.
-       Obra nova ja nasce com paginasCaps; catalogo antigo sem ele
-       ganha o total ao ser relancado/importado de novo. */
-    return Number(l.paginas)||0;
+    /* total desconhecido aqui: a Estante completa buscando as
+       paginas de cada capitulo (completarTotaisEstante), sem
+       baixar o texto do livro inteiro. */
+    return Number(l.paginas)||Number(l.paginasTotal)||0;
   };
 
   /* ---------- 6: tela cheia so a pagina + setinha ---------- */
@@ -15936,7 +16021,7 @@ telaPerfilAutora = async nick => {
             capa:/^(data:image\/|https:)[^'"<>\s]+$/.test(x.capa||"")?x.capa:"",
             genero:x.genero||"",area:x.area==="gratis"?"gratis":"paga",
             sinopse:escTextoArcus(x.sinopse||""),lombada:x.lombada||"",
-            total:Number(x.capitulos)||1,paginasCaps:Array.isArray(x.paginasCaps)?x.paginasCaps:null, paginas:Array.isArray(x.paginasCaps)?x.paginasCaps.reduce((a,b)=>a+(Number(b)||0),0):(Number(x.paginasTotal)||0),
+            total:Number(x.capitulos)||1,paginasCaps:Array.isArray(x.paginasCaps)?x.paginasCaps:null, paginas:(Array.isArray(x.paginasCaps)?x.paginasCaps.reduce((a,b)=>a+(Number(b)||0),0):0)||(Number(x.paginasTotal)||0),paginasTotal:Number(x.paginasTotal)||0,
             nota:0,likes:0,completo:!!x.completo,
             cor:"linear-gradient(160deg,#7c3aed,#db2777 60%,#f59e0b)",
             data:new Date(Number(x.criadoEm)||Date.now()).toISOString(),
@@ -16194,7 +16279,7 @@ telaPerfilAutora = async nick => {
         LIVROS.push({id:id,nuvem:true,autorUid:x.catalogo?"":x.autorUid,
           titulo:x.titulo||"",autora:x.autora||"",capa:x.capa||"",lombada:x.lombada||"",
           genero:x.genero||"",area:x.area==="gratis"?"gratis":"paga",sinopse:escTextoArcus(x.sinopse||""),
-          total:Number(x.capitulos)||1,paginasCaps:Array.isArray(x.paginasCaps)?x.paginasCaps:null, paginas:Array.isArray(x.paginasCaps)?x.paginasCaps.reduce((a,b)=>a+(Number(b)||0),0):(Number(x.paginasTotal)||0),
+          total:Number(x.capitulos)||1,paginasCaps:Array.isArray(x.paginasCaps)?x.paginasCaps:null, paginas:(Array.isArray(x.paginasCaps)?x.paginasCaps.reduce((a,b)=>a+(Number(b)||0),0):0)||(Number(x.paginasTotal)||0),paginasTotal:Number(x.paginasTotal)||0,
           nota:0,likes:0,completo:!!x.completo,lidas:0,textos:{},
           cor:"linear-gradient(160deg,#7c3aed,#db2777 60%,#f59e0b)",
           data:new Date(Number(x.criadoEm)||Date.now()).toISOString()});
@@ -18678,8 +18763,16 @@ function arcusFonteUnica(fontes, livros, removidos, catalogoPronto){
     return s+(visivel(id)?lidas[id]:0); },0);
   var lidos = 0;
   (livros||[]).forEach(function(l){
-    var total = arcusTotalPaginasCaps(l.paginasCaps) || Number(l.paginas)||0;
-    if(estante.has(String(l.id)) && total>0 && (lidas[String(l.id)]||0) >= total) lidos++;
+    var total = arcusTotalPaginasCaps(l.paginasCaps) || Number(l.paginas)||Number(l.paginasTotal)||0;
+    if(!(estante.has(String(l.id)) && total>0 && (lidas[String(l.id)]||0) >= total)) return;
+    /* legado inflado nao vira livro lido com o Continuar no meio */
+    var pos=posicoes[String(l.id)], caps=Array.isArray(l.paginasCaps)?l.paginasCaps:[];
+    if(pos&&caps.length>=Number(pos[0])){
+      var posGlobal=caps.slice(0,Math.max(0,Number(pos[0])-1))
+        .reduce(function(a,b){return a+(Number(b)||0);},0)+(Number(pos[1])||0);
+      if(posGlobal<total-1) return;
+    }else if(pos&&total>1) return;
+    lidos++;
   });
   return {estante:ids, estanteVisivel:idsVisiveis, lidas:lidas,
     posicoes:posicoes, paginas:paginas, lidos:lidos};
