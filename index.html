@@ -7,9 +7,9 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#17102b">
-<meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.googleusercontent.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://www.gstatic.com; frame-src https://arcus-a8967.firebaseapp.com https://accounts.google.com; object-src 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com">
-<script>window.ARCUS_VERSAO = "2026-12-18 08:16";</script>
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.googleusercontent.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://www.gstatic.com https://arcus-a8967.firebaseapp.com https://apis.google.com; frame-src https://arcus-a8967.firebaseapp.com https://accounts.google.com; child-src https://arcus-a8967.firebaseapp.com https://accounts.google.com; object-src 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com">
+<script>window.ARCUS_VERSAO = "2026-12-18 08:30";</script>
 <script>
 /* ===== lote1 XSS: validacao/escape de tudo que vem do Firestore/usuario ===== */
 function escTextoArcus(v){ return String(v==null?"":v).replace(/[&<>"']/g,function(c){
@@ -375,7 +375,7 @@ function erroAuth(e){
     "auth/popup-blocked":"O navegador bloqueou a janela do Google. Permita pop-ups pra este site e tenta de novo.",
     "auth/unauthorized-domain":"Este endereço não está autorizado pro login com Google. Avise a moderação.",
     "auth/network-request-failed":"Sem conexão com o servidor de login. Confere a internet e tenta de novo.",
-    "auth/internal-error":"O login com Google falhou por dentro. Fecha e reabre o app e tenta de novo; se repetir, avise a moderação.",
+    "auth/internal-error":"O login com Google falhou neste navegador. Tenta entrar com e-mail e senha, ou avise a moderação se repetir.",
     "auth/operation-not-allowed":"Login com Google desativado no servidor. Avise a moderação.",
     "auth/too-many-requests":"Muitas tentativas seguidas. Espera um pouco e tenta de novo."
   };
@@ -520,13 +520,16 @@ async function entrarGoogle(destino){
     try{ cred = await auth.signInWithPopup(provedor); }
     catch(e){
       if(e&&(e.code==="auth/popup-blocked"||e.code==="auth/operation-not-supported-in-this-environment"
-        ||e.code==="auth/cancelled-popup-request")){
+        ||e.code==="auth/cancelled-popup-request"
+        ||(e.code==="auth/internal-error"&&!sessionStorage.getItem("arcus_google_redirect_tentou")))){
+        try{ sessionStorage.setItem("arcus_google_redirect_tentou","1"); }catch(err){}
         try{ sessionStorage.setItem("arcus_google_destino",destino||"gratis"); }catch(err){}
         await auth.signInWithRedirect(provedor);
         return;
       }
       throw e;
     }
+    try{ sessionStorage.removeItem("arcus_google_redirect_tentou"); }catch(e){}
     const ref = db.collection("usuarios").doc(cred.user.uid);
     if(window.__arcusPrepararConta) __arcusPrepararConta(cred.user.uid);
     if(!(await ref.get()).exists){
