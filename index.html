@@ -9,7 +9,7 @@
 <meta name="theme-color" content="#17102b">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.googleusercontent.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://www.gstatic.com https://arcus-a8967.firebaseapp.com https://apis.google.com; frame-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; child-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; object-src 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com">
-<script>window.ARCUS_VERSAO = "2026-12-18 14:21";</script>
+<script>window.ARCUS_VERSAO = "2026-12-18 14:55";</script>
 <script>
 /* ===== lote1 XSS: validacao/escape de tudo que vem do Firestore/usuario ===== */
 function escTextoArcus(v){ return String(v==null?"":v).replace(/[&<>"']/g,function(c){
@@ -17365,8 +17365,17 @@ window.__arcusLimitePuro=(function(){
       });
       return saida;
     }
-    return {dia:dia,contos:unicos(estado.contos),
-      abertos:unicos(estado.abertos)};
+    /* forma da regra: uniao contos+abertos <= 4 e id <= 200;
+       legado com lista maior gravava negado pra sempre */
+    var contos=unicos(estado.contos).filter(function(id){
+      return id.length<=200; }).slice(0,4);
+    var uniao={}; contos.forEach(function(id){ uniao[id]=1; });
+    var abertos=unicos(estado.abertos).filter(function(id){
+      if(id.length>200) return false;
+      if(uniao[id]) return true;
+      if(Object.keys(uniao).length>=4) return false;
+      uniao[id]=1; return true; });
+    return {dia:dia,contos:contos,abertos:abertos};
   }
   function mesclar(a,b,dia){
     var ea=normalizar(a,dia),eb=normalizar(b,dia);
