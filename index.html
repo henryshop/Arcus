@@ -9,7 +9,7 @@
 <meta name="theme-color" content="#17102b">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.googleusercontent.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://www.gstatic.com https://arcus-a8967.firebaseapp.com https://apis.google.com; frame-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; child-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; object-src 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com">
-<script>window.ARCUS_VERSAO = "2026-12-18 10:59";</script>
+<script>window.ARCUS_VERSAO = "2026-12-18 12:08";</script>
 <script>
 /* ===== lote1 XSS: validacao/escape de tudo que vem do Firestore/usuario ===== */
 function escTextoArcus(v){ return String(v==null?"":v).replace(/[&<>"']/g,function(c){
@@ -1275,7 +1275,7 @@ function telaLivro(id){
       </button>
       <button class="acao-social" onclick="telaComentarios(${Number(l.id)||0})">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a8 8 0 0 1-8 8H4l2.3-2.9A8 8 0 1 1 21 12z"/></svg>
-        <span id="qtd-comentarios">0</span>
+        <span id="qtd-comentarios" style="display:inline-block;min-width:14px;color:inherit">0</span>
       </button>
       <span class="acao-social">
         <svg viewBox="0 0 24 24" fill="#fbbf24"><path d="M12 2.5l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4l-5.9 3.1 1.2-6.5L2.5 9.4l6.6-.9z"/></svg>
@@ -1743,10 +1743,15 @@ function desenharPagina(){
     </div>` : ""}
   `);
   const pagina = document.getElementById("pagina-livro");
-  /* pagina exibida conta (com a trava de 20s de contarPaginaLida),
-     inclusive a ultima fechada sem tentar virar */
+  /* pagina exibida conta SO depois de 20s nela (trava de
+     contarPaginaLida), inclusive a ultima fechada sem tentar
+     virar; folhear rapido nao conta pagamento */
   if(typeof contarPaginaLida==="function"){
     const ctxConta={livro:livroAtual,cap:capituloAtual,pag:paginaAtual};
+    const chaveExibida=ctxConta.livro.id+"-"+ctxConta.cap+"-"+ctxConta.pag;
+    if(!window.__arcusPaginaExibida
+       ||window.__arcusPaginaExibida.chave!==chaveExibida)
+      window.__arcusPaginaExibida={chave:chaveExibida,desde:Date.now()};
     setTimeout(()=>{ if(livroAtual===ctxConta.livro
       &&capituloAtual===ctxConta.cap&&paginaAtual===ctxConta.pag)
       contarPaginaLida(); },0);
@@ -1934,7 +1939,7 @@ function telaEstante(){
         <div class="item">
           <div style="flex:1">
             <h4>${escTextoArcus(l.titulo)}</h4>
-            <p>${(window.arcusTotalPaginasObra?arcusTotalPaginasObra(l):l.paginas) ? `${l.lidas||0} de ${arcusTotalPaginasObra(l)} páginas lidas ${(l.lidas||0)>=arcusTotalPaginasObra(l) ? "· terminado" : ""}` : `${l.lidas||0} páginas lidas`}</p>
+            <p>${(window.arcusTotalPaginasObra?arcusTotalPaginasObra(l):l.paginas) ? `${l.lidas||0} de ${arcusTotalPaginasObra(l)} páginas lidas ${(l.lidas||0)>=arcusTotalPaginasObra(l) ? "· terminado" : ""}` : `${l.lidas||0} páginas lidas`}${(typeof progresso!=="undefined"&&progresso&&Array.isArray(progresso[l.id])&&!((window.arcusTotalPaginasObra?arcusTotalPaginasObra(l):l.paginas)&&(l.lidas||0)>=(window.arcusTotalPaginasObra?arcusTotalPaginasObra(l):l.paginas))) ? `<br><span class="muted" style="font-size:12.5px">Continuar no Capítulo ${progresso[l.id][0]} · Página ${(Number(progresso[l.id][1])||0)+1}</span>` : ""}</p>
             <div class="progresso"><i style="width:${(window.arcusTotalPaginasObra&&arcusTotalPaginasObra(l))?Math.min(100,Math.round((l.lidas||0)/arcusTotalPaginasObra(l)*100)):0}%"></i></div>
           </div>
           <button class="btn sec" onclick="telaLivro(${Number(l.id)||0})">Continuar</button>
@@ -3798,7 +3803,7 @@ telaObra = async id => {
       <label class="btn sec" style="flex:1;text-align:center;cursor:pointer">Foto da capa<input type="file" accept="image/*" style="display:none" onchange="enviarArteObra(this,'capa')"></label>
       <label class="btn sec" style="flex:1;text-align:center;cursor:pointer">Foto da lombada<input type="file" accept="image/*" style="display:none" onchange="enviarArteObra(this,'lombada')"></label>
     </div>
-    <h2>Capítulos</h2><div class="lista">${caps.map(n=>`<button class="item" style="width:100%;text-align:left" onclick="telaEditorCapitulo('${idSeguro(id)}',${n})"><div style="flex:1"><h4>${n>o.capitulos?"+ Novo capítulo "+n:((typeof nomesCaps!=="undefined"&&nomesCaps[n])?esc(nomesCaps[n])+" · ":"")+"Capítulo "+n+" · "+(paginasCaps[n]||1)+((paginasCaps[n]||1)===1?" página":" páginas")}</h4></div></button>`).join("")}</div>
+    <h2>Capítulos</h2><div class="lista">${caps.map(n=>`<button class="item" style="width:100%;text-align:left" onclick="telaEditorCapitulo('${idSeguro(id)}',${n})"><div style="flex:1;min-width:0"><h4>${n>o.capitulos?"+ Novo capítulo "+n:((typeof nomesCaps!=="undefined"&&nomesCaps[n])?esc(nomesCaps[n])+" · ":"")+"Capítulo "+n+" · "+(paginasCaps[n]||1)+((paginasCaps[n]||1)===1?" página":" páginas")}</h4></div><span class="btn sec" style="flex:0 0 auto;padding:8px 14px;pointer-events:none">Abrir</span></button>`).join("")}</div>
     ${o.real==="analise"||o.real==="bloqueado" ? "" : o.status!=="publicado" ? `<button class="btn" style="width:100%;margin-top:18px" onclick="publicarRascunho('${idSeguro(id)}')">Publicar este livro</button>`
       : `<div class="campo" style="margin-top:18px"><label>Link da obra</label><input id="link-obra" readonly value="${location.origin+location.pathname}#obra=${idSeguro(id)}"></div>
          <button class="btn" style="width:100%" onclick="copiarLinkObra()">Copiar link</button>`}
@@ -4367,6 +4372,22 @@ function contarPaginaLida(){
   }catch(e){}
   const chave = l.id+"-"+capituloAtual+"-"+paginaAtual+hashPagina;
   if(paginasContadas.has(chave)) return;
+  /* permanencia de verdade nesta pagina: 20s desde que ela foi
+     exibida (nao so 20s desde a ultima contagem de outra pagina) */
+  const exibida = window.__arcusPaginaExibida;
+  const chaveExibida = l.id+"-"+capituloAtual+"-"+paginaAtual;
+  if(!exibida || exibida.chave!==chaveExibida) return;
+  const ficouPagina = Date.now()-exibida.desde;
+  if(ficouPagina < 20000){
+    const ctxEspera={livro:l,cap:capituloAtual,pag:paginaAtual};
+    clearTimeout(window.__timerContaPagina);
+    window.__timerContaPagina=setTimeout(()=>{
+      if(livroAtual===ctxEspera.livro&&capituloAtual===ctxEspera.cap
+         &&paginaAtual===ctxEspera.pag
+         &&document.getElementById("pagina-livro")) contarPaginaLida();
+    },20000-ficouPagina+50);
+    return;
+  }
   const agora = Date.now();
   if(agora - ultimaContagem < 20000){
     /* pagina exibida dentro da trava conta ao fim dela, se a
@@ -4432,7 +4453,12 @@ virarPagina = async dir => {
     if(!propria && !progressoContado.has(chave)){ progressoContado.add(chave);
       try{ localStorage.setItem("arcus_progresso_contado_"+usuarioAtual.uid,
         JSON.stringify([...progressoContado].slice(-5000))); }catch(e){}
-      livroAtual.lidas = Math.min(livroAtual.paginas||9999, (livroAtual.lidas||0)+1); setTimeout(salvarLocal,0); }
+      const noCatalogo=(typeof LIVROS!=="undefined"?LIVROS:[])
+        .find(l=>String(l.id)===String(livroAtual.id));
+      const baseLidas=Math.max(livroAtual.lidas||0,(noCatalogo&&noCatalogo.lidas)||0);
+      livroAtual.lidas = Math.min(livroAtual.paginas||9999, baseLidas+1);
+      if(noCatalogo&&noCatalogo!==livroAtual) noCatalogo.lidas=livroAtual.lidas;
+      setTimeout(salvarLocal,0); }
     livroAtual=livroAtualBak; capituloAtual=capBak; paginaAtual=pagBak;
   }
 };
@@ -4532,7 +4558,7 @@ function rankingMesHtml(p,titulo){
       const gerado=p.gerados[p.mes+"_"+x.autorUid];
       const estado=gerado?(gerado.pago?"Pago":"Pagamento gerado · aguardando dia "+diaPagamento(p.mes)):"A pagar · "+moeda(valor);
       return '<div class="item"><div style="flex:1;min-width:0;overflow-wrap:anywhere"><h4>'+(i+1)+'º '+esc(conta.nome||x.autora||"Autora")+' <span class="muted">@'+esc(conta.usuario||x.autora||"")+'</span></h4>'
-      +'<p>'+x.paginas.toLocaleString("pt-BR")+' páginas lidas · chave Pix: '+esc(conta.pix||"não cadastrada")+(conta.whatsapp?' · WhatsApp: '+esc(conta.whatsapp):'')+'</p>'
+      +'<p>'+x.paginas.toLocaleString("pt-BR")+' páginas lidas · chave Pix: '+esc(conta.pix||"não cadastrada")+(conta.pixNomeCompleto?' · nome: '+esc(conta.pixNomeCompleto):'')+(conta.pixBanco?' · banco: '+esc(conta.pixBanco):'')+(conta.whatsapp?' · WhatsApp: '+esc(conta.whatsapp):'')+'</p>'
       +'<span class="tag">'+estado+(gerado?" · "+moeda(Number(gerado.valor||0)):"")+'</span></div></div>'; }).join("")
     + (p.bolo>0 && p.totalPag>0 && p.mes<mesAtual()
       ? '<button class="btn" style="width:100%;margin-top:12px" onclick="fecharMesPagamentos(\''+idSeguro(p.mes)+'\')">Fechar '+nomeMes(p.mes)+' e gerar pagamentos</button>'
@@ -4569,7 +4595,7 @@ async function carregarPagamentos(forcar){
           : '<label class="btn sec" style="padding:9px 14px;cursor:pointer">Pagar e anexar comprovante<input type="file" accept="image/*" style="display:none" onchange="pagarComComprovante(this,\''+idSeguro(x.id)+'\')"></label>'
             +'<button class="btn sec" style="padding:9px 14px" onclick="darBaixaPagamento(\''+idSeguro(x.id)+'\')">Dar baixa sem comprovante</button>';
         return '<div class="item"><div style="flex:1;min-width:0;overflow-wrap:anywhere"><h4>'+esc(conta.nome||x.autora||"Autora")+' <span class="muted">@'+esc(conta.usuario||x.autora||"")+'</span></h4>'
-          +'<p>'+nomeMes(x.mes)+' · '+Number(x.paginas||0).toLocaleString("pt-BR")+' páginas · chave Pix: '+esc(x.pix||conta.pix||"não cadastrada")+(x.pix&&conta.pix&&conta.pix!==x.pix?' (Pix mudou desde o fechamento: '+esc(conta.pix)+')':'')
+          +'<p>'+nomeMes(x.mes)+' · '+Number(x.paginas||0).toLocaleString("pt-BR")+' páginas · chave Pix: '+esc(x.pix||conta.pix||"não cadastrada")+(x.pix&&conta.pix&&conta.pix!==x.pix?' (Pix mudou desde o fechamento: '+esc(conta.pix)+')':'')+(conta.pixNomeCompleto?' · nome: '+esc(conta.pixNomeCompleto):'')+(conta.pixBanco?' · banco: '+esc(conta.pixBanco):'')+(conta.whatsapp?' · WhatsApp: '+esc(conta.whatsapp):'')
           +(Array.isArray(x.historicoBaixas)&&x.historicoBaixas.length
             ?' · '+x.historicoBaixas.length+' baixa(s) anterior(es) no histórico':'')+'</p>'
           +'<span class="tag">'+(x.pago?("Pago"+(x.pagoEm?" em "+new Date(x.pagoEm).toLocaleDateString("pt-BR"):"")):("Aguardando pagamento · dia "+diaPagamento(x.mes)))+' · '+moeda(Number(x.valor||0))+'</span>'
@@ -4781,7 +4807,7 @@ async function darBaixaPagamento(id){
   try{ await baixarPagamento(id,""); }
   catch(e){ toast("Não consegui dar a baixa. Confira as regras (pagamentos)"); }
 }
-async function carregarMeusPagamentos(){
+async function carregarMeusPagamentos(editandoRecebimento){
   const el=document.getElementById("meus-pagamentos"); if(!el||!db||!usuarioAtual) return;
   try{
     const [q,u]=await Promise.all([
@@ -4789,6 +4815,12 @@ async function carregarMeusPagamentos(){
       db.collection("usuarios").doc(usuarioAtual.uid).get()]);
     const dados=u.data()||{};
     const lista=q.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>String(b.mes).localeCompare(String(a.mes)));
+    const pagos=lista.filter(x=>x.pago);
+    const totalRecebido=pagos.reduce((s,x)=>s+Number(x.valor||0),0);
+    const totalPaginasPagas=pagos.reduce((s,x)=>s+Number(x.paginas||0),0);
+    const temDadosSalvos=!!(dados.pix||dados.pixBanco||dados.pixNomeCompleto||dados.whatsapp);
+    const travado=temDadosSalvos&&!editandoRecebimento;
+    const attrTravado=travado?' disabled':'';
     el.innerHTML = (lista.length ? lista.map(x=>{
         if(x.comprovante) window._comprovantes[x.id]=x.comprovante;
         return '<div class="item"><div style="flex:1;min-width:0"><h4>'+nomeMes(x.mes)+'</h4>'
@@ -4797,14 +4829,31 @@ async function carregarMeusPagamentos(){
           +(x.comprovante?'<div style="margin-top:10px"><button class="btn sec" style="padding:9px 14px" onclick="verComprovante(\''+idSeguro(x.id)+'\')">Ver comprovante</button></div>':"")
           +'</div></div>'; }).join("")
       : '<p class="muted" style="font-size:14px;line-height:1.55">Nenhum pagamento ainda. Quando suas obras forem lidas por assinantes, os pagamentos aparecem aqui. Você recebe 60% das assinaturas, divididos pelas páginas lidas, com pagamento a partir do dia 5 do mês seguinte.</p>')
-      + '<div class="card" style="margin-top:12px"><div class="campo"><label>Sua chave Pix (pra receber)</label><input id="meu-pix" value="'+esc(dados.pix||"")+'" placeholder="CPF, e-mail, telefone ou chave aleatória"></div>'
-      + '<div class="campo"><label>Seu WhatsApp</label><input id="meu-whats" value="'+esc(dados.whatsapp||"")+'" placeholder="(92) 99999-9999"></div>'
-      + '<button class="btn" style="width:100%" onclick="salvarPix()">Salvar dados de recebimento</button></div>';
+      + '<div class="card" style="margin-top:12px">'
+      + (travado?'<p class="muted" style="margin:0 0 12px;font-weight:700">Dados salvos</p>':'')
+      + '<div class="campo"><label>Sua chave Pix (pra receber)</label><input id="meu-pix" value="'+esc(dados.pix||"")+'" placeholder="CPF, e-mail, telefone ou chave aleatória"'+attrTravado+'></div>'
+      + '<div class="campo"><label>Banco</label><input id="meu-banco" value="'+esc(dados.pixBanco||"")+'" placeholder="Ex.: Nubank" maxlength="80"'+attrTravado+'></div>'
+      + '<div class="campo"><label>Nome completo</label><input id="meu-nome-completo" value="'+esc(dados.pixNomeCompleto||"")+'" placeholder="Nome de quem recebe o Pix" maxlength="120"'+attrTravado+'></div>'
+      + '<div class="campo"><label>Seu WhatsApp</label><input id="meu-whats" value="'+esc(dados.whatsapp||"")+'" placeholder="(92) 99999-9999"'+attrTravado+'></div>'
+      + (travado
+          ? '<button class="btn sec" style="width:100%" onclick="carregarMeusPagamentos(true)">Editar</button>'
+          : '<button class="btn" style="width:100%" onclick="salvarPix()">Salvar dados de recebimento</button>')
+      + '</div>'
+      + '<div class="card" style="margin-top:12px"><h3 style="margin:0 0 8px">Histórico de recebimentos</h3>'
+      + '<p class="muted" style="margin:0;line-height:1.6">'+pagos.length.toLocaleString("pt-BR")+' pagamento(s) recebido(s)<br>'
+      + 'Total recebido: <b>'+moeda(totalRecebido)+'</b><br>'
+      + 'Total de páginas relacionadas: <b>'+totalPaginasPagas.toLocaleString("pt-BR")+'</b></p></div>';
   }catch(e){ el.innerHTML='<p class="muted">Não consegui carregar seus pagamentos.</p>'; }
 }
 async function salvarPix(){
   const pix=document.getElementById("meu-pix").value.trim();
+  const banco=document.getElementById("meu-banco").value.trim();
+  const nomeCompleto=document.getElementById("meu-nome-completo").value.trim();
   const whats=document.getElementById("meu-whats").value.trim();
+  if(!pix||!banco||!nomeCompleto||!whats){
+    toast("Preenche chave Pix, banco, nome completo e WhatsApp"); return; }
+  if(nomeCompleto.split(/\s+/).filter(Boolean).length<2){
+    toast("Coloca seu nome completo, com nome e sobrenome"); return; }
   if(pix){
     const digitos=pix.replace(/\D/g,"");
     const digitoOk=(d,pesos)=>{ let soma=0;
@@ -4829,11 +4878,13 @@ async function salvarPix(){
   if(whats){ const wd=whats.replace(/\D/g,"").replace(/^55(?=\d{10,11}$)/,"");
     if(!/^[1-9]\d9\d{8}$/.test(wd)){
       toast("WhatsApp inválido: usa DDD + número com 9 dígitos, ex.: (92) 99999-9999"); return; } }
-  if(!confirm("Confere os dados de recebimento:\nPix: "+(pix||"(vazio)")
-      +"\nWhatsApp: "+(whats||"(vazio)")+"\nSalvar assim?")) return;
+  if(!confirm("Confere os dados de recebimento:\nPix: "+pix
+      +"\nBanco: "+banco+"\nNome completo: "+nomeCompleto
+      +"\nWhatsApp: "+whats+"\nSalvar assim?")) return;
   try{ await db.collection("usuarios").doc(usuarioAtual.uid).set(
-    {pix, whatsapp:whats},{merge:true});
-    toast("Dados de recebimento salvos"); }catch(e){ toast("Não consegui salvar"); }
+    {pix, pixBanco:banco, pixNomeCompleto:nomeCompleto, whatsapp:whats},{merge:true});
+    toast("Dados de recebimento salvos");
+    await carregarMeusPagamentos(); }catch(e){ toast("Não consegui salvar"); }
 }
 const estudioBase2 = telaEstudio;
 telaEstudio = () => { estudioBase2(); };
@@ -4952,7 +5003,7 @@ telaObra = async id => {
       <label class="btn sec" style="flex:1;text-align:center;cursor:pointer">Foto da capa<input type="file" accept="image/*" style="display:none" onchange="enviarArteObra(this,'capa')"></label>
       <label class="btn sec" style="flex:1;text-align:center;cursor:pointer">Foto da lombada<input type="file" accept="image/*" style="display:none" onchange="enviarArteObra(this,'lombada')"></label>
     </div>
-    <h2>Capítulos</h2><div class="lista">${caps.map(n=>`<button class="item" style="width:100%;text-align:left" onclick="telaEditorCapitulo('${idSeguro(id)}',${n})"><div style="flex:1"><h4>${n>o.capitulos?"+ Novo capítulo "+n:((typeof nomesCaps!=="undefined"&&nomesCaps[n])?esc(nomesCaps[n])+" · ":"")+"Capítulo "+n+" · "+(paginasCaps[n]||1)+((paginasCaps[n]||1)===1?" página":" páginas")}</h4></div></button>`).join("")}</div>
+    <h2>Capítulos</h2><div class="lista">${caps.map(n=>`<button class="item" style="width:100%;text-align:left" onclick="telaEditorCapitulo('${idSeguro(id)}',${n})"><div style="flex:1;min-width:0"><h4>${n>o.capitulos?"+ Novo capítulo "+n:((typeof nomesCaps!=="undefined"&&nomesCaps[n])?esc(nomesCaps[n])+" · ":"")+"Capítulo "+n+" · "+(paginasCaps[n]||1)+((paginasCaps[n]||1)===1?" página":" páginas")}</h4></div><span class="btn sec" style="flex:0 0 auto;padding:8px 14px;pointer-events:none">Abrir</span></button>`).join("")}</div>
     ${o.real==="analise"||o.real==="bloqueado" ? "" : o.status!=="publicado" ? `<button class="btn" style="width:100%;margin-top:18px" onclick="publicarRascunho('${idSeguro(id)}')">Publicar este livro</button>`
       : `<div class="campo" style="margin-top:18px"><label>Link da obra</label><input id="link-obra" readonly value="${location.origin+location.pathname}#obra=${idSeguro(id)}"></div>
          <button class="btn" style="width:100%" onclick="copiarLinkObra()">Copiar link</button>
@@ -5180,6 +5231,8 @@ async function publicarPerfilPublico(){
         &&localStorage.getItem("arcus_perfil_publicado_"+uidPublicar)
         ===assinaturaDe()) return "sem-mudanca";
   }catch(e){}
+  const nickOriginal=nick;
+  let colidiu=false;
   for(let tentativa=0;tentativa<4;tentativa++){
     try{
       if(!usuarioAtual || usuarioAtual.uid!==uidPublicar) return false;
@@ -5194,11 +5247,18 @@ async function publicarPerfilPublico(){
         const dono=snap.exists?(snap.data()||{}).uid:"";
         if(dono && dono!==uidPublicar) throw new Error("usuario-em-uso");
         tx.set(ref,dados,{merge:true});
-        if(nick!==idSeguro(meuUsuario))
-          tx.set(db.collection("usuarios").doc(uidPublicar),
-            {usuario:nick},{merge:true});
+        if(colidiu){
+          /* so troca usuarios se ele ainda aponta pro @ que colidiu:
+             publicar velho terminando depois de uma troca nova
+             nao reverte o @ novo nem finge colisao */
+          const refU=db.collection("usuarios").doc(uidPublicar);
+          const snapU=await tx.get(refU);
+          const atualU=snapU.exists?(snapU.data()||{}).usuario:"";
+          if(!atualU || atualU===nickOriginal)
+            tx.set(refU,{usuario:nick},{merge:true});
+        }
       });
-      if(nick!==meuUsuario){
+      if(colidiu && meuUsuario===nickOriginal){
         meuUsuario=nick;
         toast("Esse @ já estava em uso — seu usuário ficou @"+nick+". Dá pra trocar em Editar perfil");
       }
@@ -5209,6 +5269,7 @@ async function publicarPerfilPublico(){
       invalidarFonteUnica("perfis"); return true;
     }catch(e){
       if(e && e.message==="usuario-em-uso" && tentativa<3){
+        colidiu=true;
         /* gera candidato novo e tenta de novo, sem retry cego
            no @ que ja e de outra conta */
         const base=nick.replace(/[0-9]+$/,"").slice(0,20)||"leitor";
@@ -6217,19 +6278,28 @@ telaComentarios = async id => {
 /* 6: dados da escritora (visualizacoes, leitores, paginas com trava de 5s) */
 const paginasStats = new Set(); let ultimaPaginaStats = 0;
 const virarBase9 = virarPagina;
-virarPagina = dir => { virarBase9(dir); };
+virarPagina = dir => virarBase9(dir);
 const desenharStatsBase = desenharPagina;
+let timerPaginaStats = null;
 desenharPagina = () => {
   desenharStatsBase();
+  clearTimeout(timerPaginaStats);
   if(livroAtual && livroAtual.nuvem && db && usuarioAtual
      && livroAtual.autorUid !== usuarioAtual.uid
      && document.getElementById("pagina-livro")){
-    const chave = livroAtual.id+"-"+capituloAtual+"-"+paginaAtual;
-    const agora = Date.now();
-    if(!paginasStats.has(chave) && agora-ultimaPaginaStats>=20000){
-      paginasStats.add(chave); ultimaPaginaStats = agora;
-      registrarPaginaStats(String(livroAtual.id));
-    }
+    const ctxStats={livro:livroAtual,cap:capituloAtual,pag:paginaAtual};
+    const chave = ctxStats.livro.id+"-"+ctxStats.cap+"-"+ctxStats.pag;
+    if(paginasStats.has(chave)) return;
+    /* dados da escritora: so conta apos 20s NESTA pagina;
+       folhear rapido nao infla paginas lidas da obra */
+    timerPaginaStats=setTimeout(()=>{
+      if(livroAtual!==ctxStats.livro||capituloAtual!==ctxStats.cap
+         ||paginaAtual!==ctxStats.pag
+         ||!document.getElementById("pagina-livro")) return;
+      if(paginasStats.has(chave)) return;
+      paginasStats.add(chave); ultimaPaginaStats = Date.now();
+      registrarPaginaStats(String(ctxStats.livro.id));
+    },20000);
   }
 };
 /* leitores em subcolecao (estatisticas/{id}/leitores/{uid}): a lista
@@ -6820,8 +6890,8 @@ telaLeitor = async id => {
   return telaLeitorAntes4(id);
 };
 const virarPaginaAntes4 = virarPagina;
-virarPagina = dir => {
-  virarPaginaAntes4(dir);
+virarPagina = async dir => {
+  await virarPaginaAntes4(dir);
   if(telaAtual && telaAtual.tipo === "leitor"){
     telaAtual.capitulo = capituloAtual; telaAtual.pagina = paginaAtual; salvarTela();
   }
@@ -8213,38 +8283,91 @@ telaPerfilAutora = async nick => {
   telaEstante = () => { carregarMapaLocal(); telaEstantePag(); };
 
   /* ---------- tempo minimo por pagina: virar rapido nao conta ---------- */
-  let chavePaginaAtual = "", paginaDesde = 0;
+  let chavePaginaAtual = "", paginaDesde = 0, timerPaginaContada = null;
+  function contarPaginaAposPermanencia(livro, cap, pag){
+    /* ficou 20s na pagina: conta UMA vez (mesma chave do virar),
+       mesmo fechando sem virar; posicao avanca pra proxima pagina
+       sem nunca voltar o marcador de quem ja estava adiante */
+    try{
+      const uidPag=(typeof usuarioAtual!=="undefined"&&usuarioAtual)?usuarioAtual.uid:"";
+      if(!uidPag || livro.autorUid===uidPag) return;
+      carregarProgressoContado();
+      const chave = livro.id+"-"+cap+"-"+pag;
+      if(progressoContado.has(chave)) return;
+      progressoContado.add(chave);
+      try{ localStorage.setItem("arcus_progresso_contado_"+uidPag,
+        JSON.stringify([...progressoContado].slice(-5000))); }catch(e){}
+      /* catalogo pode ter sido remontado durante a leitura: conta
+         no objeto atual tambem, senao a pagina some da estante */
+      const noCatalogo=(typeof LIVROS!=="undefined"?LIVROS:[])
+        .find(l=>String(l.id)===String(livro.id));
+      const baseLidas=Math.max(livro.lidas||0,(noCatalogo&&noCatalogo.lidas)||0);
+      livro.lidas = Math.min(livro.paginas||9999, baseLidas+1);
+      if(noCatalogo&&noCatalogo!==livro) noCatalogo.lidas=livro.lidas;
+      let prox=[cap,pag];
+      try{
+        const totalPagCap=paginasDoCapitulo(livro,cap).length;
+        if(pag+1<totalPagCap) prox=[cap,pag+1];
+        else if(cap<(livro.total||livro.capitulos||1)) prox=[cap+1,0];
+      }catch(e){}
+      const atual=progresso[livro.id];
+      if(!atual || prox[0]>atual[0]
+         ||(prox[0]===atual[0]&&prox[1]>=atual[1])){
+        progresso[livro.id]=[prox[0],prox[1],Date.now()];
+        progresso._ultimo=livro.id;
+      }
+      sincronizar();
+      try{ salvarLocal(); }catch(e){}
+    }catch(e){}
+  }
   const desenharPaginaPag = desenharPagina;
   desenharPagina = () => {
     desenharPaginaPag();
-    if(livroAtual){
+    clearTimeout(timerPaginaContada);
+    if(livroAtual && document.getElementById("pagina-livro")){
       const chave = livroAtual.id + "-" + capituloAtual + "-" + paginaAtual;
       if(chave !== chavePaginaAtual){ chavePaginaAtual = chave; paginaDesde = Date.now(); }
+      const ctxDwell={livro:livroAtual,cap:capituloAtual,pag:paginaAtual};
+      const restante = TEMPO_MIN_PAGINA-(Date.now()-paginaDesde);
+      timerPaginaContada=setTimeout(()=>{
+        if(livroAtual===ctxDwell.livro&&capituloAtual===ctxDwell.cap
+           &&paginaAtual===ctxDwell.pag
+           &&document.getElementById("pagina-livro"))
+          contarPaginaAposPermanencia(ctxDwell.livro,ctxDwell.cap,ctxDwell.pag);
+      }, Math.max(0,restante));
     }
   };
   const virarPaginaPag = virarPagina;
-  virarPagina = dir => {
+  virarPagina = async dir => {
     if(dir > 0 && livroAtual){
-      const chave = livroAtual.id + "-" + capituloAtual + "-" + paginaAtual;
+      const livroOrigem = livroAtual, capOrigem = capituloAtual, pagOrigem = paginaAtual;
+      const chave = livroOrigem.id + "-" + capOrigem + "-" + pagOrigem;
       const ficou = chave === chavePaginaAtual ? Date.now() - paginaDesde : TEMPO_MIN_PAGINA;
       if(ficou < TEMPO_MIN_PAGINA){
         /* nao conta esta pagina (perfil, dados da escritora e pagamento);
-           libera depois pra contar se ela for lida de verdade mais tarde */
+           libera depois pra contar se ela for lida de verdade mais tarde.
+           A virada e ASSINCRONA: so libera a trava depois que ela
+           termina, senao o progresso conta no finally prematuro
+           (folhear rapido inflava "paginas lidas" da estante) */
         const conjuntos = [];
         try{ conjuntos.push(progressoContado); }catch(e){}
         try{ conjuntos.push(paginasStats); }catch(e){}
         try{ conjuntos.push(paginasContadas); }catch(e){}
         conjuntos.forEach(c=>c.add(chave));
-        try{ virarPaginaPag(dir); }
+        try{ await virarPaginaPag(dir); }
         finally{ conjuntos.forEach(c=>c.delete(chave)); }
         return;
       }
-      virarPaginaPag(dir);
-      /* estado unico: posicao avanca SO junto com a pagina contada;
+      await virarPaginaPag(dir);
+      /* estado unico: posicao avanca SO junto com a pagina contada
+         e so se a virada aconteceu de verdade (download falhou =
+         pagina nao avancou = posicao nao avanca);
          obra propria nao grava progresso nem "continuar lendo" */
       try{
         const uidPag=(typeof usuarioAtual!=="undefined"&&usuarioAtual)?usuarioAtual.uid:"";
-        if(!(uidPag&&livroAtual.autorUid===uidPag)){
+        const virou = livroAtual===livroOrigem
+          &&(capituloAtual!==capOrigem||paginaAtual!==pagOrigem);
+        if(virou && !(uidPag&&livroAtual.autorUid===uidPag)){
           progresso[livroAtual.id]=[capituloAtual,paginaAtual,Date.now()];
           progresso._ultimo=livroAtual.id;
         }
@@ -8253,7 +8376,7 @@ telaPerfilAutora = async nick => {
       try{ salvarLocal(); }catch(e){}
       return;
     }
-    virarPaginaPag(dir);
+    await virarPaginaPag(dir);
   };
 })();
 </script>
@@ -10103,8 +10226,8 @@ telaPerfilAutora = async nick => {
     enviarProgressoNuvem14(false);
   };
   const virarPagina14=virarPagina;
-  virarPagina=dir=>{
-    virarPagina14(dir);
+  virarPagina=async dir=>{
+    await virarPagina14(dir);
     guardarProgressoLocal14();
     enviarProgressoNuvem14(false);
   };
@@ -13925,6 +14048,10 @@ telaPerfilAutora = async nick => {
     carregarObras().catch(()=>{});
   };
   telaEditorCapitulo=async function(id,n){
+    /* balaozinho igual ao do salvar: clicar e a tela ficar parada
+       sem aviso parecia congelado enquanto o capitulo carrega */
+    const fecharBalaoAbrir=balaoCarregando("Abrindo página…");
+    try{
     if(window.__arcusRegistrarNav13) window.__arcusRegistrarNav13("telaEditorCapitulo",[id,n]);
     /* token da abertura: abrir outro capitulo rapido invalida esta
        abertura; a leitura lenta do anterior nunca desenha/autosalva
@@ -13975,6 +14102,7 @@ telaPerfilAutora = async nick => {
     paginaEditorAtual=0;
     document.getElementById("topo").style.display="none";
     desenharEditorPaginado();
+    }finally{ fecharBalaoAbrir(); }
   };
   /* leitura com opacidade salva */
   const paginasAntes=paginasDoCapitulo;
@@ -14016,17 +14144,27 @@ telaPerfilAutora = async nick => {
      acompanham a conta sozinhos se a pessoa trocar qualquer um). */
   const cacheComentarios={};
   const autorUidPorObra={};
+  const fixadoPorObra={};
   let comentariosPrefetch=null;
   async function resolverAutorUidObra(id){
     const livro=(typeof LIVROS!=="undefined"?LIVROS:[]).find(x=>x.id===id);
-    if(livro&&livro.autorUid){ autorUidPorObra[id]=livro.autorUid; return livro.autorUid; }
-    if(autorUidPorObra[id]) return autorUidPorObra[id];
+    if(livro&&livro.autorUid) autorUidPorObra[id]=livro.autorUid;
+    if(livro&&typeof livro.comentarioFixadoId==="string")
+      fixadoPorObra[id]=livro.comentarioFixadoId;
+    if(autorUidPorObra[id]&&id in fixadoPorObra) return autorUidPorObra[id];
     try{
       const d=await db.collection("obras").doc(String(id)).get();
-      const uid=d.exists?((d.data()||{}).autorUid||""):"";
+      const dados=d.exists?(d.data()||{}):{};
+      const uid=dados.autorUid||autorUidPorObra[id]||"";
       if(uid) autorUidPorObra[id]=uid;
+      fixadoPorObra[id]=typeof dados.comentarioFixadoId==="string"
+        ?dados.comentarioFixadoId:"";
+      if(livro) livro.comentarioFixadoId=fixadoPorObra[id];
       return uid;
-    }catch(e){ return ""; }
+    }catch(e){
+      if(!(id in fixadoPorObra)) fixadoPorObra[id]="";
+      return autorUidPorObra[id]||"";
+    }
   }
   function souCriadoraDaObra(livroId){
     return !!(usuarioAtual&&autorUidPorObra[livroId]
@@ -14092,6 +14230,9 @@ telaPerfilAutora = async nick => {
     const nick=c.nomeAtual||c.nome||"";
     const botoes=[];
     if(podeResponder) botoes.push('<button class="btn sec" style="width:100%;text-align:left;margin-bottom:6px" onclick="responderComentarioArcus('+Number(livroId)+',\''+idSeguro(c.id)+'\')">Responder comentário</button>');
+    const fixado=!ehResposta&&fixadoPorObra[livroId]===c.id;
+    if(!ehResposta&&souCriadoraDaObra(livroId))
+      botoes.push('<button class="btn sec" style="width:100%;text-align:left;margin-bottom:6px" onclick="fixarComentarioArcus('+Number(livroId)+',\''+idSeguro(c.id)+'\','+(fixado?'false':'true')+')">'+(fixado?'Desafixar comentário':'Fixar comentário')+'</button>');
     if(proprio) botoes.push('<button class="btn sec" style="width:100%;text-align:left;margin-bottom:6px" onclick="editarComentarioArcus('+Number(livroId)+',\''+idSeguro(c.id)+'\')">Editar</button>');
     if(podeExcluir) botoes.push('<button class="btn sec" style="width:100%;text-align:left;color:#fca5a5" onclick="excluirComentarioArcus('+Number(livroId)+',\''+idSeguro(c.id)+'\')">Excluir</button>');
     const menu=botoes.length
@@ -14101,6 +14242,9 @@ telaPerfilAutora = async nick => {
         +botoes.join("")
         +'</div></div>'
       : "";
+    const seloFixado=fixado
+      ? ' <span style="font-size:11px;font-weight:800;color:#fde68a;border:1px solid rgba(251,191,36,.55);border-radius:999px;padding:2px 8px;vertical-align:2px">📌 Fixado</span>'
+      : "";
     const seloAutora=(autorUidPorObra[livroId]&&c.uid===autorUidPorObra[livroId])
       ? ' <span style="font-size:11px;font-weight:800;color:#c4b5fd;border:1px solid rgba(167,139,250,.55);border-radius:999px;padding:2px 8px;vertical-align:2px">Autor(a)</span>'
       : "";
@@ -14108,7 +14252,7 @@ telaPerfilAutora = async nick => {
       +(ehResposta?' style="margin-left:34px;border-left:2px solid rgba(167,139,250,.45);padding-left:12px"':"")+'>'
       +'<span style="cursor:pointer" onclick="telaPerfilAutora(\''+idSeguro(nick)+'\')">'
       +avatarDe(fotoComentario(c),38,nick)+'</span>'
-      +'<div style="flex:1;min-width:0"><b style="cursor:pointer" onclick="telaPerfilAutora(\''+idSeguro(nick)+'\')">@'+esc(nick)+'</b>'+seloAutora
+      +'<div style="flex:1;min-width:0"><b style="cursor:pointer" onclick="telaPerfilAutora(\''+idSeguro(nick)+'\')">@'+esc(nick)+'</b>'+seloAutora+seloFixado
       +'<p class="texto-comentario">'+esc(c.texto)+'</p>'
       +(mostrarTempo&&Number(c.quando)>0
         ? '<p style="font-size:12px;opacity:.72;margin-top:2px">'
@@ -14126,6 +14270,8 @@ telaPerfilAutora = async nick => {
       rs.sort((a,b)=>(a.quando||0)-(b.quando||0)));
     return lista
       .filter(c=>!c.respostaA||!porId[c.respostaA])
+      .sort((a,b)=>((fixadoPorObra[livroId]===b.id)-(fixadoPorObra[livroId]===a.id))
+        ||((b.quando||0)-(a.quando||0)))
       .map(c=>htmlComentario(c,livroId)
         +(respostasPorPai[c.id]||[]).map(r=>htmlComentario(r,livroId)).join(""))
       .join("");
@@ -14241,6 +14387,22 @@ telaPerfilAutora = async nick => {
       toast("Resposta publicada");
     });
   };
+  window.fixarComentarioArcus=async function(livroId,comId,fixar){
+    document.querySelectorAll(".menu-comentario").forEach(m=>m.style.display="none");
+    const c=cacheComentarios[comId];
+    if(!c||c.respostaA||!souCriadoraDaObra(livroId)) return;
+    const fechar=balaoCarregando(fixar?"Fixando comentário...":"Desafixando comentário...");
+    try{
+      await db.collection("obras").doc(String(livroId))
+        .update({comentarioFixadoId:fixar?comId:""});
+    }catch(e){ fechar(); toast("Não consegui "+(fixar?"fixar":"desafixar")+" o comentário"); return; }
+    fixadoPorObra[livroId]=fixar?comId:"";
+    const livro=(typeof LIVROS!=="undefined"?LIVROS:[]).find(x=>x.id===livroId);
+    if(livro) livro.comentarioFixadoId=fixadoPorObra[livroId];
+    fechar();
+    await recarregarComentarios(livroId);
+    toast(fixar?"Comentário fixado no topo":"Comentário desafixado");
+  };
   window.editarComentarioArcus=function(livroId,comId){
     const caixa=document.getElementById("comentario-"+comId);
     const c=cacheComentarios[comId];
@@ -14278,6 +14440,11 @@ telaPerfilAutora = async nick => {
     try{
       await social(livroId).collection("comentarios").doc(comId).delete();
       invalidarFonteUnica("comentarios:"+livroId);
+      if(fixadoPorObra[livroId]===comId&&souCriadoraDaObra(livroId)){
+        try{ await db.collection("obras").doc(String(livroId))
+          .update({comentarioFixadoId:""}); }catch(e2){}
+        fixadoPorObra[livroId]="";
+      }
     }catch(e){ fechar(); toast("Não consegui excluir"); return; }
     fechar();
     await recarregarComentarios(livroId);
@@ -14295,6 +14462,8 @@ telaPerfilAutora = async nick => {
       const q=document.getElementById("qtd-comentarios");
       if(q) q.textContent=lista.length;
       el.innerHTML=htmlComentarios(lista,id);
+      /* marca lista pintada: contador dela e a verdade da tela */
+      el.dataset.comentariosCarregados=String(id);
     }catch(e){}
   };
   telaComentarios=async function(id){
@@ -14519,7 +14688,8 @@ telaPerfilAutora = async nick => {
         const q=document.getElementById("qtd-comentarios");
         if(q) q.textContent=lista.length;
         const el=document.getElementById("comentarios-reais");
-        if(el) el.innerHTML=htmlComentarios(lista,id);
+        if(el){ el.innerHTML=htmlComentarios(lista,id);
+          el.dataset.comentariosCarregados=String(id); }
       }else if(document.getElementById("comentarios-reais")){
         await carregarComentariosLivro(id);
       }
@@ -16523,7 +16693,16 @@ telaPerfilAutora = async nick => {
     var lk=document.getElementById("likes-obra");
     if(lk) lk.textContent=/likes/.test(lk.textContent)?"♥ "+d.likes+" likes":"♥ "+d.likes;
     var q=document.getElementById("qtd-comentarios");
-    if(q) q.textContent=d.comentarios;
+    if(q){
+      /* lista ja pintada manda no contador: numero velho do cache
+         (0 gravado numa abertura lenta) nunca apaga comentario que
+         esta na tela -- era o contador 0 com comentario visivel,
+         que so "acordava" pra 2 ao comentar de novo */
+      var naTela=document.querySelectorAll("#comentarios-reais .comentario").length;
+      var conhecido=d.comentarios!=null&&isFinite(Number(d.comentarios));
+      if(conhecido||naTela>0)
+        q.textContent=Math.max(conhecido?Number(d.comentarios):0,naTela);
+    }
     var v=document.getElementById("views-obra");
     if(v) v.textContent=fmtK(d.views);
     votosObraAtual=d.votos||[];
@@ -16538,7 +16717,11 @@ telaPerfilAutora = async nick => {
       var cacheBruto=lerJ("arcus_obra_nums_"+id,null);
       var cache=(cacheBruto&&cacheBruto.__uid===uidAtual()
         &&Date.now()-(Number(cacheBruto.__em)||0)<3600000)?cacheBruto:null;
-      var dados=cache||{likes:0,comentarios:0,views:0,curtiu:false,minhaNota:0,votos:[]};
+      /* comentarios desconhecido = null, nunca 0 inventado: 0 falso
+         gravado no cache fazia a proxima abertura nascer zerada */
+      var dados=cache||{likes:0,comentarios:null,views:0,curtiu:false,minhaNota:0,votos:[]};
+      if(dados.comentarios!==null&&!isFinite(Number(dados.comentarios)))
+        dados.comentarios=null;
       try{
         if(typeof db!=="undefined"&&db&&navigator.onLine!==false){
           var uid=uidAtual();
@@ -16556,7 +16739,8 @@ telaPerfilAutora = async nick => {
           if(!res) busca.then(function(resTarde){
             /* numero fresco tardio repinta se ainda e a mesma obra */
             if((typeof livroAberto!=="undefined"?livroAberto:null)!==id) return;
-            var d2={likes:dados.likes||0,comentarios:dados.comentarios||0,
+            var d2={likes:dados.likes||0,
+              comentarios:dados.comentarios==null?null:Number(dados.comentarios),
               views:dados.views||0,curtiu:!!dados.curtiu,
               minhaNota:dados.minhaNota||0,votos:dados.votos||[]};
             if(resTarde[0].status==="fulfilled")
@@ -16592,7 +16776,9 @@ telaPerfilAutora = async nick => {
             }
             dados={
               likes:res[2].status==="fulfilled"?likes:(dados.likes||0),
-              comentarios:res[3].status==="fulfilled"?res[3].value.size:(dados.comentarios||0),
+              /* leitura falhou: desconhecido (null), nao zero falso
+                 nem cache velho repersistido com carimbo novo */
+              comentarios:res[3].status==="fulfilled"?res[3].value.size:null,
               views:views,curtiu:curtiu,minhaNota:minhaNota,votos:votos
             };
             dados.__uid=uid; dados.__em=Date.now();
@@ -16620,6 +16806,19 @@ telaPerfilAutora = async nick => {
       }catch(e){}
       await Promise.race([corrigirComentarios(id),
         new Promise(function(r){ setTimeout(r,300); })]);
+      /* lista pintada e a verdade: sincroniza contador e cache com
+         ela antes da pintura final, senao numero velho (cache 0 de
+         abertura lenta) repintava por cima do comentario na tela */
+      try{
+        var elCom=document.getElementById("comentarios-reais");
+        var qCom=document.getElementById("qtd-comentarios");
+        if(elCom&&qCom&&elCom.dataset.comentariosCarregados===String(id)
+           &&isFinite(Number(qCom.textContent))){
+          dados.comentarios=Number(qCom.textContent);
+          dados.__uid=uidAtual(); dados.__em=Date.now();
+          localStorage.setItem("arcus_obra_nums_"+id,JSON.stringify(dados));
+        }
+      }catch(e){}
       pintarNumerosObra(dados);
       if(teste&&teste.esconderLoadingFinal) teste.esconderLoadingFinal();
       return r;
