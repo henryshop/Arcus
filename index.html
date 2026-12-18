@@ -9,7 +9,7 @@
 <meta name="theme-color" content="#17102b">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.googleusercontent.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://www.gstatic.com https://arcus-a8967.firebaseapp.com https://apis.google.com; frame-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; child-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; object-src 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com">
-<script>window.ARCUS_VERSAO = "2026-12-18 13:39";</script>
+<script>window.ARCUS_VERSAO = "2026-12-18 13:52";</script>
 <script>
 /* ===== lote1 XSS: validacao/escape de tudo que vem do Firestore/usuario ===== */
 function escTextoArcus(v){ return String(v==null?"":v).replace(/[&<>"']/g,function(c){
@@ -2006,13 +2006,28 @@ async function completarTotaisEstante(livros){
           }
         }
         const soma=caps.reduce((a,b)=>a+b,0);
-        const total=(caps.length>=totalCaps&&totalCaps>0&&caps.slice(0,totalCaps).every(v=>v>0))
-          ? soma : (Number(x.paginasTotal)||soma);
+        const capsCompletos=caps.length>=totalCaps&&totalCaps>0
+          &&caps.slice(0,totalCaps).every(v=>v>0);
+        /* soma parcial (capitulo negado p/ gratis em obra Premium,
+           conto fora do limite do dia) NAO e o total do livro:
+           mostrar so o capitulo 1 como total mente na Estante.
+           Sem caps completos vale o paginasTotal da obra. */
+        const total=capsCompletos ? soma : (Number(x.paginasTotal)||0);
         if(total>0){
-          if(caps.length) l.paginasCaps=caps;
-          l.paginasTotal=total; l.paginas=total; mudou=true;
+          /* catalogo pode ter remontado LIVROS durante a busca:
+             o total vai pro objeto ATUAL tambem, nao so pro velho
+             (era o "1 pagina lida" sem total/barra na revisita) */
+          const atuais=[l];
+          try{ const atual=(typeof LIVROS!=="undefined"?LIVROS:[])
+            .find(y=>String(y.id)===String(l.id));
+            if(atual&&atual!==l) atuais.push(atual); }catch(eAtual){}
+          atuais.forEach(y=>{
+            if(capsCompletos) y.paginasCaps=caps.slice(0,totalCaps);
+            y.paginasTotal=total; y.paginas=total;
+          });
+          mudou=true;
           try{ localStorage.setItem("arcus_paginas_caps_v2_"+l.id,
-            JSON.stringify({em:Date.now(),atualizadoEm:l.atualizadoEm||x.atualizadoEm||0,caps:l.paginasCaps||[]})); }catch(e){}
+            JSON.stringify({em:Date.now(),atualizadoEm:l.atualizadoEm||x.atualizadoEm||0,caps:capsCompletos?caps.slice(0,totalCaps):[]})); }catch(e){}
         }else{
           /* nao conseguiu agora (capitulo negado/sem rede): libera
              pra tentar de novo na proxima visita a Estante */
@@ -3709,6 +3724,13 @@ async function carregarObrasReal(){
       atualizadoEm:Number(x.atualizadoEm)||0, moderacaoEm:Number(x.moderacaoEm)||0,
       moderacaoMotivo:x.moderacaoMotivo||"", paginasCaps:Array.isArray(x.paginasCaps)?x.paginasCaps.map(v=>Number(v)||0):[], paginasTotal:Number(x.paginasTotal)||0, sinopse:x.sinopse||"", capa:x.capa||(function(){try{return localStorage.getItem("arcus_capa_"+d.id)||""}catch(e){return ""}})(), lombada:x.lombada||(function(){try{return localStorage.getItem("arcus_lombada_"+d.id)||""}catch(e){return ""}})(), cor:COR, leituras:0, ganhos:"R$ 0"}; }).filter(o=>!o.catalogo));
     let salvo = {}; try{ salvo = JSON.parse(localStorage.getItem("arcus_"+uid)).lidas || {}; }catch(e){}
+    /* remontar o catalogo nao pode apagar o que ja foi baixado/
+       descoberto: texto do capitulo aberto, total da Estante e
+       lidas vivem no objeto antigo e passam pro novo (sem isso
+       Ler abria "Capitulo indisponivel" e a Estante perdia o total
+       quando a recarga chegava no meio da abertura) */
+    const antigosPorId={};
+    LIVROS.forEach(l=>{ if(l&&l.nuvem) antigosPorId[String(l.id)]=l; });
     for(let i=LIVROS.length-1;i>=0;i--) if(LIVROS[i].nuvem) LIVROS.splice(i,1);
     try{ /* cache enxuto: so campos usados, sem lombada nem extras;
             e so reescreve se algo mudou */
@@ -3734,9 +3756,22 @@ async function carregarObrasReal(){
         localStorage.setItem("arcus_catalogo_em",String(Date.now()));
     }catch(e){}
     pub.docs.forEach(d=>{ const x=d.data(), id=Number(d.id); if(!id) return;
+      const antigo=antigosPorId[String(id)]||null;
       LIVROS.push({id, nuvem:true, atualizadoEm:x.atualizadoEm||0, autorUid:x.catalogo?"":x.autorUid, catalogo:!!x.catalogo, titulo:limpo(x.titulo), autora:x.catalogo?(function(){try{return JSON.parse(localStorage.getItem("arcus_oficial_nick")||'"arcus"')||"arcus";}catch(e){return "arcus";}})():limpo(x.autora), capa:/^(data:image\/|https:)[^'"<>\s]+$/.test(x.capa||"")?x.capa:"", genero:limpo(x.genero), area:x.area==="gratis"?"gratis":"paga",
         sinopse:esc(x.sinopse), lombada:x.lombada||"", total:Number(x.capitulos)||1, paginasCaps:Array.isArray(x.paginasCaps)?x.paginasCaps:null, paginas:(Array.isArray(x.paginasCaps)?x.paginasCaps.reduce((a,b)=>a+(Number(b)||0),0):0)||(Number(x.paginasTotal)||0),paginasTotal:Number(x.paginasTotal)||0, nota:0, likes:0, completo:!!x.completo,
-        cor:/^[#\w\s(),.%-]+$/.test(x.cor||"")?x.cor:COR, data:new Date(Number(x.criadoEm)||Date.now()).toISOString(), lidas:salvo[id]||0, textos:{}}); });
+        cor:/^[#\w\s(),.%-]+$/.test(x.cor||"")?x.cor:COR, data:new Date(Number(x.criadoEm)||Date.now()).toISOString(),
+        lidas:Math.max(salvo[id]||0,(antigo&&antigo.lidas)||0),
+        textos:(antigo&&antigo.textos)||{}}); 
+      const novo=LIVROS[LIVROS.length-1];
+      if(antigo){
+        const capsNovo=Array.isArray(novo.paginasCaps)?novo.paginasCaps:[];
+        const capsAntigo=Array.isArray(antigo.paginasCaps)?antigo.paginasCaps:[];
+        const completo=a=>a.length>=(novo.total||1)&&a.slice(0,novo.total||1).every(v=>Number(v)>0);
+        if(!completo(capsNovo)&&completo(capsAntigo)) novo.paginasCaps=capsAntigo.slice();
+        if(!(Number(novo.paginasTotal)>0)&&Number(antigo.paginasTotal)>0){
+          novo.paginasTotal=Number(antigo.paginasTotal); novo.paginas=novo.paginasTotal;
+        }
+      } });
     /* voltar do editor/salvar: a lista do Estudio pintou com OBRAS
        velho enquanto este carregamento corria e a obra sumia ate
        tocar em Minhas obras de novo. Carregou = repinta a lista
@@ -3819,6 +3854,14 @@ telaLeitor = async id => {
     if(podeTudo&&g&&g[0]>1) caps.push(Math.min(g[0],l.total||1));
     await Promise.all(caps.map(n=>l.textos[n]?Promise.resolve()
       :capRef(id,n).get().then(c=>{ if(c.exists) l.textos[n]=c.data().texto; }).catch(()=>{})));
+    /* catalogo remontou durante o download: o leitor abre o objeto
+       ATUAL de LIVROS, entao o texto baixado passa pra ele */
+    const atualLeitor=LIVROS.find(x=>x.id===id);
+    if(atualLeitor&&atualLeitor!==l){
+      atualLeitor.textos=atualLeitor.textos||{};
+      caps.forEach(n=>{ if(l.textos[n]&&!atualLeitor.textos[n])
+        atualLeitor.textos[n]=l.textos[n]; });
+    }
   }
   if(aberturaBaixa && aberturaBaixa!==window.__aberturaLeitorArcus) return;
   leitorBase(id);
@@ -15863,7 +15906,7 @@ telaPerfilAutora = async nick => {
            ||(l.atualizadoEm&&cacheBruto.atualizadoEm!==l.atualizadoEm)
            ||(totalCaps>0&&Array.isArray(cache)&&cache.length!==totalCaps)
            ||(Array.isArray(cache)&&!cache.every(function(v){
-                return Number.isInteger(v)&&v>=0&&v<=1000;}))));
+                return Number.isInteger(v)&&v>0&&v<=1000;}))));
       if(!cacheVelho&&Array.isArray(cache)&&cache.length){
         l.paginasCaps=cache.slice();
         l.paginas=cache.reduce(function(a,b){return a+(Number(b)||0);},0);
@@ -17600,9 +17643,12 @@ window.__arcusLimitePuro=(function(){
              a regra do capitulo confere (limite no banco, nao so
              na tela). Contar como lido continua so na ultima
              pagina apos 20s. */
-          if(estado&&estado.estado.abertos.indexOf(String(livro.id))<0
-             &&estado.estado.contos.indexOf(String(livro.id))<0){
-            estado.estado.abertos.push(String(livro.id));
+          /* abertos so no cache local (gravacao anterior falhou)
+             tambem registra na nuvem: a regra confere o banco, e
+             sem o registro ela nega o capitulo ("indisponivel") */
+          if(estado&&estado.estado.contos.indexOf(String(livro.id))<0){
+            var jaAbertoLocal=estado.estado.abertos.indexOf(String(livro.id))>=0;
+            if(!jaAbertoLocal) estado.estado.abertos.push(String(livro.id));
             try{ await salvarContadorNuvem(); }
             catch(eReg){
               /* estado local pode estar velho (dia/lista da nuvem
@@ -17623,7 +17669,7 @@ window.__arcusLimitePuro=(function(){
                 }
               }catch(eReg2){}
               if(!registrou){
-                estado.estado.abertos=estado.estado.abertos
+                if(!jaAbertoLocal) estado.estado.abertos=estado.estado.abertos
                   .filter(function(x){ return x!==String(livro.id); });
                 if(typeof toast==="function")
                   toast("Não consegui registrar esse conto no seu limite diário — confira a internet e tenta de novo");
@@ -18865,7 +18911,14 @@ function arcusFonteUnica(fontes, livros, removidos, catalogoPronto){
     (typeof LIVROS!=="undefined"?LIVROS:[]).forEach(function(l){
       var n=c.lidas[String(l.id)]||0;
       if(n!==(Number(l.lidas)||0)) l.lidas=n;
-      var total=arcusTotalPaginasCaps(l.paginasCaps);
+      /* soma parcial de paginasCaps nao e total: so caps
+         completos (todos os capitulos >0) ou paginasTotal */
+      var capsL=Array.isArray(l.paginasCaps)?l.paginasCaps:[];
+      var totalCapsL=Number(l.total||l.capitulos)||0;
+      var total=(totalCapsL>0&&capsL.length>=totalCapsL
+        &&capsL.slice(0,totalCapsL).every(function(v){return Number(v)>0;}))
+        ? arcusTotalPaginasCaps(capsL.slice(0,totalCapsL))
+        : (Number(l.paginasTotal)||0);
       if(total>0) l.paginas=total;
     });
     window.__paginasLidasCacheN=c.paginas;
