@@ -8,8 +8,8 @@
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#17102b">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.googleusercontent.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://www.gstatic.com; object-src 'none'; base-uri 'self'; form-action 'self'">
-<script>window.ARCUS_VERSAO = "2026-12-17 19:27";</script>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.googleusercontent.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://www.gstatic.com; frame-src https://arcus-a8967.firebaseapp.com https://accounts.google.com; object-src 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com">
+<script>window.ARCUS_VERSAO = "2026-12-18 08:16";</script>
 <script>
 /* ===== lote1 XSS: validacao/escape de tudo que vem do Firestore/usuario ===== */
 function escTextoArcus(v){ return String(v==null?"":v).replace(/[&<>"']/g,function(c){
@@ -371,7 +371,13 @@ function erroAuth(e){
     "auth/wrong-password":"E-mail ou senha incorretos.",
     "auth/user-not-found":"E-mail ou senha incorretos.",
     "auth/invalid-credential":"E-mail ou senha incorretos.",
-    "auth/popup-closed-by-user":"Login com Google cancelado."
+    "auth/popup-closed-by-user":"Login com Google cancelado.",
+    "auth/popup-blocked":"O navegador bloqueou a janela do Google. Permita pop-ups pra este site e tenta de novo.",
+    "auth/unauthorized-domain":"Este endereço não está autorizado pro login com Google. Avise a moderação.",
+    "auth/network-request-failed":"Sem conexão com o servidor de login. Confere a internet e tenta de novo.",
+    "auth/internal-error":"O login com Google falhou por dentro. Fecha e reabre o app e tenta de novo; se repetir, avise a moderação.",
+    "auth/operation-not-allowed":"Login com Google desativado no servidor. Avise a moderação.",
+    "auth/too-many-requests":"Muitas tentativas seguidas. Espera um pouco e tenta de novo."
   };
   toast(m[e.code] || "Não consegui agora — confere a conexão e tenta de novo");
 }
