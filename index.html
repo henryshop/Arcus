@@ -9,7 +9,7 @@
 <meta name="theme-color" content="#17102b">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.googleusercontent.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://www.gstatic.com https://arcus-a8967.firebaseapp.com https://apis.google.com; frame-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; child-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; object-src 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com">
-<script>window.ARCUS_VERSAO = "2026-12-18 10:52";</script>
+<script>window.ARCUS_VERSAO = "2026-12-18 10:59";</script>
 <script>
 /* ===== lote1 XSS: validacao/escape de tudo que vem do Firestore/usuario ===== */
 function escTextoArcus(v){ return String(v==null?"":v).replace(/[&<>"']/g,function(c){
@@ -10710,6 +10710,70 @@ telaPerfilAutora = async nick => {
      digitacao perto do ponto do toggle nasce formatada mesmo
      se o cursor pousou fora do par. */
   let fmtPendenteEditor=null;
+  /* Desfazer: SO a ultima acao de texto (decisao do Henrique --
+     nada de pilha virando bagunca). Snapshot unico do capitulo
+     antes da acao; desfazer restaura e desabilita ate a proxima
+     acao. Digitar/apagar continuo agrupa numa acao so: segurar
+     apagar uma palavra volta so ela, palavra digitada idem
+     (grupo novo depois de espaco/quebra ou pausa). Colar, Enter,
+     recortar e formatar sao acoes proprias. Mexer em imagem,
+     titulo ou pagina limpa o slot: desfazer nunca desfaz outra
+     coisa junto com o texto. */
+  let desfazerEditor=null; /* {obra,cap,paginas,pagina,selIni,selFim} */
+  let grupoDesfazerEditor=null; /* {tipo,quando,fimPalavra,compondo} */
+  function atualizarBotaoDesfazerEditor(){
+    const b=document.getElementById("btn-desfazer-editor");
+    if(!b) return;
+    const ativo=!!(desfazerEditor&&desfazerEditor.obra===obraEditorAtual
+      &&desfazerEditor.cap===capituloEditorAtual);
+    b.disabled=!ativo;
+    b.style.opacity=ativo?"1":".45";
+    b.setAttribute("aria-disabled",ativo?"false":"true");
+  }
+  function limparDesfazerEditor(){
+    desfazerEditor=null; grupoDesfazerEditor=null;
+    atualizarBotaoDesfazerEditor();
+  }
+  function capturarDesfazerEditor(){
+    sincronizar();
+    desfazerEditor={obra:obraEditorAtual,cap:capituloEditorAtual,
+      paginas:paginasEditor.slice(),pagina:paginaEditorAtual,
+      selIni:selIniEditor,selFim:selFimEditor};
+    atualizarBotaoDesfazerEditor();
+  }
+  /* digitar/apagar: captura so no comeco do grupo continuo */
+  function capturarDesfazerAgrupadoEditor(tipo,inserido,compondo){
+    const agora=Date.now(), g=grupoDesfazerEditor;
+    const fimPalavra=/[\s]$/.test(inserido||"");
+    let mesmo=false;
+    if(g&&agora-g.quando<1500){
+      if(g.compondo) mesmo=true; /* palavra do Gboard = uma acao */
+      else if(g.tipo===tipo&&!(tipo==="inserir"&&g.fimPalavra
+        &&inserido&&!/^\s/.test(inserido))) mesmo=true;
+    }
+    if(!mesmo) capturarDesfazerEditor();
+    grupoDesfazerEditor={tipo:tipo,quando:agora,
+      fimPalavra:tipo==="inserir"&&fimPalavra,compondo:!!compondo};
+  }
+  window.desfazerEditorArcus=function(){
+    if(!desfazerEditor||modoEditarImagem
+      ||desfazerEditor.obra!==obraEditorAtual
+      ||desfazerEditor.cap!==capituloEditorAtual) return;
+    encerrarComposicaoEditor(true);
+    cancelarRefluxoPendente();
+    const snap=desfazerEditor;
+    desfazerEditor=null; grupoDesfazerEditor=null;
+    fmtPendenteEditor=null; selecaoTudoEditor=null;
+    mostrarAlcaEditor=false;
+    paginasEditor=snap.paginas.slice();
+    paginaEditorAtual=Math.max(0,Math.min(snap.pagina,paginasEditor.length-1));
+    carregarPaginaAtual();
+    selIniEditor=Math.max(0,Math.min(snap.selIni,limpoAtual.length));
+    selFimEditor=Math.max(selIniEditor,Math.min(snap.selFim,limpoAtual.length));
+    sincronizarOculto(true); desenharFolhaEditor(); atualizarContador();
+    atualizarBotaoDesfazerEditor(); salvarRascunho();
+    toast("Última ação desfeita");
+  };
   let modoEditarImagem=false, sincronizandoOculto=false;
   /* versao do modelo x versao que o textarea oculto conhece:
      evento de textarea velho (pos-refluxo) e descartado em vez de
@@ -11567,6 +11631,7 @@ telaPerfilAutora = async nick => {
       &&selecaoTudoEditor.ini===sel.ini&&selecaoTudoEditor.fim===sel.fim);
   }
   function substituirTudoEditor(inserido){
+    capturarDesfazerEditor(); grupoDesfazerEditor=null;
     sincronizar();
     const imgs=[];
     paginasEditor.forEach((pg,i)=>parseImgs(pg).imagens.forEach(img=>{ img.pagina=0; imgs.push(img); }));
@@ -11624,6 +11689,7 @@ telaPerfilAutora = async nick => {
     if(acao==="recortar"){
       if(!copiou){ toast("Não consegui copiar — nada foi apagado"); desenharFolhaEditor(); return; }
       if(atual.tudo){
+        capturarDesfazerEditor(); grupoDesfazerEditor=null;
         sincronizar();
         const imgs=[];
         paginasEditor.forEach((pg,i)=>parseImgs(pg).imagens.forEach(img=>{ img.pagina=0; imgs.push(img); }));
@@ -11956,7 +12022,7 @@ telaPerfilAutora = async nick => {
         el.style.width=Math.max(3,x2-x1).toFixed(1)+"px";
       }
     });
-    atualizarControlesImg(); atualizarContador(); atualizarBotoesFmtEditor();
+    atualizarControlesImg(); atualizarContador(); atualizarBotoesFmtEditor(); atualizarBotaoDesfazerEditor();
     sincronizarOculto(!!opcoes.manterFoco);
     if(taEditor&&document.activeElement===taEditor) ajustarCursorAcimaTeclado();
   }
@@ -12021,10 +12087,11 @@ telaPerfilAutora = async nick => {
       fimNovo:fimNovo,removido:removido,inserido:inserido};
   }
   /* edicao programatica no modelo (Enter, colar, formatar) */
-  function aplicarEdicaoModelo(ini,fim,inserido,selApos){
+  function aplicarEdicaoModelo(ini,fim,inserido,selApos,semCapturarDesfazer){
     /* Enter/colar durante a composicao: commita sem refluxo (o
        refluxo da edicao logo abaixo repagina uma vez so) */
     encerrarComposicaoEditor(true);
+    if(!semCapturarDesfazer){ capturarDesfazerEditor(); grupoDesfazerEditor=null; }
     mostrarAlcaEditor=false;
     /* colar logo depois do toggle B/I/U nasce formatado mesmo se
        o cursor pousou fora do par vazio; Enter mantem a promessa
@@ -12726,6 +12793,7 @@ telaPerfilAutora = async nick => {
      selecionar uma de cada vez, texto travado e teclado fechado.
      Salvar/Confirmar volta pro normal. */
   function sairModoEditarImagem(){
+    limparDesfazerEditor();
     modoEditarImagem=false; imagemSelId=null; imagemSel=-1;
     sincronizar(); refluirPaginas(); carregarPaginaAtual();
     desenharFolhaEditor(); salvarRascunho();
@@ -12746,6 +12814,7 @@ telaPerfilAutora = async nick => {
     toast("Toque numa imagem pra editar");
   };
   desenharEditorPaginado=function(){
+    limparDesfazerEditor();
     const o=OBRAS.find(x=>x.id===obraEditorAtual);
     /* entrando no editor (folha ainda nao existe) nasce no topo, com
        voltar/toolbar visiveis; re-render ja dentro do editor (titulo,
@@ -12765,11 +12834,12 @@ telaPerfilAutora = async nick => {
       +'<button class="btn sec" style="width:100%;text-align:left;color:#fca5a5" onclick="apagarCapituloArcus()">Apagar capítulo</button>'
       +'</div></div></div>'
       +'<div class="card">'
-      +'<div class="ferramentas" style="display:grid;grid-template-columns:repeat(3,44px) 1fr;gap:8px;margin-bottom:14px;align-items:stretch">'
+      +'<div class="ferramentas" style="display:grid;grid-template-columns:repeat(3,44px) 1fr 1fr;gap:8px;margin-bottom:14px;align-items:stretch">'
       +'<button class="btn sec btn-ferramenta" style="height:44px;padding:0;display:flex;align-items:center;justify-content:center" data-fmt="negrito" aria-label="Negrito" aria-pressed="false" onclick="formatarPagina(\'negrito\')"><b>B</b></button>'
       +'<button class="btn sec btn-ferramenta" style="height:44px;padding:0;display:flex;align-items:center;justify-content:center" data-fmt="italico" aria-label="Itálico" aria-pressed="false" onclick="formatarPagina(\'italico\')"><i>I</i></button>'
       +'<button class="btn sec btn-ferramenta" style="height:44px;padding:0;display:flex;align-items:center;justify-content:center" data-fmt="sublinhado" aria-label="Sublinhado" aria-pressed="false" onclick="formatarPagina(\'sublinhado\')"><u>U</u></button>'
       +'<button class="btn sec btn-ferramenta" style="height:44px;padding:0;display:flex;align-items:center;justify-content:center" onclick="abrirTituloCapitulo()">Título</button>'
+      +'<button class="btn sec btn-ferramenta" id="btn-desfazer-editor" style="height:44px;padding:0;display:flex;align-items:center;justify-content:center;opacity:.45" disabled aria-disabled="true" aria-label="Desfazer última ação" onclick="desfazerEditorArcus()">Desfazer</button>'
       +'<label class="btn sec" style="position:relative;grid-column:1/-1;height:44px;padding:0;display:flex;align-items:center;justify-content:center;cursor:pointer">Inserir imagem<input type="file" accept="image/*" aria-label="Inserir imagem" style="position:absolute;opacity:0;width:1px;height:1px" onchange="inserirImagemPagina(this)"></label>'
       +'<button class="btn sec" id="btn-editar-imagem" style="grid-column:1/-1;height:44px;padding:0;display:flex;align-items:center;justify-content:center" onclick="alternarModoEditarImagem()">Editar imagem já inserida</button>'
       +'</div>'
@@ -12996,12 +13066,13 @@ telaPerfilAutora = async nick => {
         if(sel.ini===0&&sel.fim===0){
           e.preventDefault();
           encerrarComposicaoEditor(true);
+          capturarDesfazerEditor(); grupoDesfazerEditor=null;
           sincronizar(); paginaEditorAtual--; carregarPaginaAtual();
           /* apaga o ultimo caractere visivel da pagina anterior
              na MESMA tecla (antes so voltava e exigia outra) */
           let fimApagar=limpoAtual.length;
           while(fimApagar>0&&FMT_TODAS.indexOf(limpoAtual[fimApagar-1])>=0) fimApagar--;
-          if(fimApagar>0) aplicarEdicaoModelo(fimApagar-1,fimApagar,"");
+          if(fimApagar>0) aplicarEdicaoModelo(fimApagar-1,fimApagar,"",null,true);
           else { selIniEditor=selFimEditor=limpoAtual.length;
             desenharFolhaEditor({cursorIni:limpoAtual.length,manterFoco:true}); }
           atualizarContador();
@@ -13012,10 +13083,11 @@ telaPerfilAutora = async nick => {
         if(sel.ini>=limpoAtual.length&&sel.fim>=limpoAtual.length){
           e.preventDefault();
           encerrarComposicaoEditor(true);
+          capturarDesfazerEditor(); grupoDesfazerEditor=null;
           sincronizar(); paginaEditorAtual++; carregarPaginaAtual();
           let iniApagar=0;
           while(iniApagar<limpoAtual.length&&FMT_TODAS.indexOf(limpoAtual[iniApagar])>=0) iniApagar++;
-          if(iniApagar<limpoAtual.length) aplicarEdicaoModelo(iniApagar,iniApagar+1,"");
+          if(iniApagar<limpoAtual.length) aplicarEdicaoModelo(iniApagar,iniApagar+1,"",null,true);
           else { selIniEditor=selFimEditor=0;
             desenharFolhaEditor({cursorIni:0,manterFoco:true}); }
           atualizarContador();
@@ -13046,6 +13118,9 @@ telaPerfilAutora = async nick => {
          tudo (nunca o capitulo inteiro) */
       if((e.ctrlKey||e.metaKey)&&!e.altKey&&String(e.key||"").toLowerCase()==="a"){
         e.preventDefault(); acaoMenuSelecao("tudo");
+      }
+      if((e.ctrlKey||e.metaKey)&&!e.altKey&&String(e.key||"").toLowerCase()==="z"){
+        e.preventDefault(); if(!e.shiftKey) window.desfazerEditorArcus();
       }
     });
     ta.addEventListener("select",()=>{
@@ -13094,6 +13169,7 @@ telaPerfilAutora = async nick => {
     });
     controles.querySelector("#img-excluir").addEventListener("click",()=>{
       if(imagemSel<0) return;
+      limparDesfazerEditor();
       imagensAtual.splice(imagemSel,1); imagemSelId=null; imagemSel=-1;
       sincronizar(); refluirPaginas(); carregarPaginaAtual();
       if(!imagensAtual.length) modoEditarImagem=false;
@@ -13308,6 +13384,16 @@ telaPerfilAutora = async nick => {
       substituirTudoEditor(diff.inserido||"");
       return;
     }
+    /* desfazer: snapshot antes de aplicar, so se a edicao vai
+       entrar de verdade (base velha descartada nao arma o botao) */
+    if((diff.removido||diff.inserido)
+      &&(limpoAtual===antigo||(compondo
+        &&limpoAtual.slice(diff.ini,diff.ini+diff.removido.length)===diff.removido))){
+      if(diff.removido&&diff.inserido){
+        capturarDesfazerEditor(); grupoDesfazerEditor=null;
+      }else capturarDesfazerAgrupadoEditor(
+        diff.inserido?"inserir":"apagar",diff.inserido,compondo);
+    }
     /* diff aplicado NO MODELO no offset conhecido, nunca
        limpoAtual = textarea inteiro: se a base divergiu (so por
        marcador invisivel apagado), aplica se o trecho removido
@@ -13454,6 +13540,7 @@ telaPerfilAutora = async nick => {
          seguinte que ja estava formatado continua. Antes sempre
          abria um par novo: clicar de novo nunca desligava. */
       const inserido=estadoIni?par[1]+par[0]:par[0]+par[1];
+      capturarDesfazerEditor(); grupoDesfazerEditor=null;
       fmtPendenteEditor={tipo:tipo,ligar:!estadoIni,pos:sel.ini,
         obra:obraEditorAtual,cap:capituloEditorAtual,pagina:paginaEditorAtual,
         composicaoIni:null};
@@ -13469,6 +13556,7 @@ telaPerfilAutora = async nick => {
           +" — o que digitar sai formatado");
       return;
     }
+    capturarDesfazerEditor(); grupoDesfazerEditor=null;
     fmtPendenteEditor=null;
     const trecho=limpoAtual.substring(sel.ini,sel.fim);
     const estavaFormatado=trechoTodoFormatado(trecho,tipo,estadoIni);
@@ -13517,6 +13605,7 @@ telaPerfilAutora = async nick => {
         largura:70,x:50,y:45,
         pagina:paginaEditorAtual,opacidade:100,corte:null,
         proporcao:cv.width?cv.height/cv.width:0};
+      limparDesfazerEditor();
       imagensAtual.push(nova);
       sincronizar(); refluirPaginas(); carregarPaginaAtual();
       selecionarImagemPorId(nova.id);
@@ -14474,6 +14563,7 @@ telaPerfilAutora = async nick => {
     xNoSegmentoEditor:xNoSegmentoEditor,desenharFolhaEditor:desenharFolhaEditor,
     estadoFmtEditor:estadoFmtEditor,atualizarBotoesFmtEditor:atualizarBotoesFmtEditor,
     encerrarComposicaoEditor:encerrarComposicaoEditor,
+    estadoDesfazerEditor:function(){ return !!desfazerEditor; },
     mapearPalavraEditor:mapearPalavraEditor,fronteirasGlifosEditor:fronteirasGlifosEditor,
     retanguloGlifosEditor:retanguloGlifosEditor,noSegmentoEditor:noSegmentoEditor,
     sincronizarOculto:sincronizarOculto,formatarPagina:formatarPagina,
