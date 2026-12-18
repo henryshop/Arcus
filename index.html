@@ -9,7 +9,7 @@
 <meta name="theme-color" content="#17102b">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.googleusercontent.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://www.gstatic.com https://arcus-a8967.firebaseapp.com https://apis.google.com; frame-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; child-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; object-src 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com">
-<script>window.ARCUS_VERSAO = "2026-12-18 09:17";</script>
+<script>window.ARCUS_VERSAO = "2026-12-18 09:28";</script>
 <script>
 /* ===== lote1 XSS: validacao/escape de tudo que vem do Firestore/usuario ===== */
 function escTextoArcus(v){ return String(v==null?"":v).replace(/[&<>"']/g,function(c){
@@ -13092,6 +13092,13 @@ telaPerfilAutora = async nick => {
        capturar a selecao, senao o marcador entra num offset e a
        composicao continua em outro */
     encerrarComposicaoEditor();
+    /* refluxo pendente da digitacao anterior NAO pode disparar
+       depois do toggle: ele repagina com o cursor velho, a
+       limpeza apaga o par vazio recem-inserido e o cursor recua
+       pra antes do marcador -- o que digitar sai normal mesmo
+       com o toast "ligado". Cancelar aqui; a proxima digitacao
+       reagenda o refluxo ja com texto dentro do intervalo. */
+    cancelarRefluxoPendente();
     const sel=selecaoEditor(), par=FMT_MARCAS[tipo];
     if(!par) return;
     if(sel.ini!==sel.fim
@@ -18761,34 +18768,41 @@ function arcusPodePersistirContagem(leituraCompleta){
       return;
     }
     var vaiSeguir=!jaSegue;
-    /* botao pinta junto com contador/toast, sem esperar as
-       recontagens (elas so corrigem os numeros depois) */
-    function pintarBotaoSeguir(){
+    /* botao+contador pintam OTIMISTAS, antes das escritas: deixar
+       de seguir faz leituras legadas extras e o botao so trocava
+       segundos depois (seguir voltava na hora, deixar nao).
+       Erro na escrita reverte os dois no catch. */
+    function pintarBotaoSeguir(estado){
+      var seguindoAgora=estado==null?vaiSeguir:estado;
       if(btn&&btn.isConnected){
         btn.disabled=false;
         var naLista=!!btn.closest("[data-lista-seguir]");
-        btn.textContent=vaiSeguir?(naLista?"Deixar de seguir":"Seguindo ✓"):"Seguir";
-        btn.className="btn"+(vaiSeguir?" sec":"");
+        btn.textContent=seguindoAgora?(naLista?"Deixar de seguir":"Seguindo ✓"):"Seguir";
+        btn.className="btn"+(seguindoAgora?" sec":"");
         if(naLista) btn.setAttribute("onclick",
-          (vaiSeguir?"deixarDeSeguirLista":"seguirLista")+"('"+nick+"',this)");
+          (seguindoAgora?"deixarDeSeguirLista":"seguirLista")+"('"+nick+"',this)");
         else btn.setAttribute("onclick","alternarSeguir('"+nick+"')");
       }else if(!btn&&typeof telaPerfilAutora==="function"){
         var botoes=appEl?appEl.querySelectorAll("button"):[];
         botoes.forEach(function(b){
           var oc=b.getAttribute("onclick")||"";
           if(oc.indexOf("alternarSeguir('"+nick+"')")>=0){
-            b.textContent=vaiSeguir?"Seguindo ✓":"Seguir";
-            b.className="btn"+(vaiSeguir?" sec":"");
+            b.textContent=seguindoAgora?"Seguindo ✓":"Seguir";
+            b.className="btn"+(seguindoAgora?" sec":"");
           }
         });
       }
     }
-    if(btn){
-      btn.disabled=true;
-      btn.innerHTML='<span style="display:inline-block;width:14px;height:14px;border-radius:50%;'
-        +'border:2px solid rgba(255,255,255,.3);border-top-color:#fff;vertical-align:-2px;'
-        +'animation:arcus-girar .8s linear infinite"></span> Carregando...';
+    function pintarContadorSeguir(delta){
+      if(contagensTela&&contagensTela.nick===nick){
+        contagensTela.seguidores=Math.max(0,
+          (Number(contagensTela.seguidores)||0)+delta);
+        gravarJ("arcus_contagens_v2_"+nick,contagensTela);
+        pintarContagensTela();
+      }
     }
+    pintarBotaoSeguir();
+    pintarContadorSeguir(vaiSeguir?1:-1);
     try{
       if(typeof db!=="undefined"&&db){
         var FV=firebase.firestore.FieldValue;
@@ -18836,12 +18850,7 @@ function arcusPodePersistirContagem(leituraCompleta){
         return p.usuario!==nick&&(!uidDela||p.uid!==uidDela); });
       if(vaiSeguir) pessoas.push({uid:uidDela||"",usuario:nick,foto:"",nome:""});
       guardarContagemSegura(null,pessoas);
-      if(contagensTela&&contagensTela.nick===nick){
-        contagensTela.seguidores=Math.max(0,
-          (Number(contagensTela.seguidores)||0)+(vaiSeguir?1:-1));
-        gravarJ("arcus_contagens_v2_"+nick,contagensTela);
-        pintarContagensTela();
-      }
+      /* contador ja pintado otimista antes das escritas */
       pintarBotaoSeguir();
       if(typeof toast==="function")
         toast(vaiSeguir?"Agora você segue @"+nick:"Você deixou de seguir @"+nick);
@@ -18857,7 +18866,9 @@ function arcusPodePersistirContagem(leituraCompleta){
         pintarContagensTela();
       }
     }catch(e){
-      if(btn&&btn.isConnected){ btn.disabled=false; btn.textContent=jaSegue?"Seguindo ✓":"Seguir"; }
+      /* reverte a pintura otimista (botao + contador) */
+      pintarBotaoSeguir(jaSegue);
+      pintarContadorSeguir(vaiSeguir?-1:1);
       if(typeof toast==="function") toast("Não salvou no banco: "+(e.code||e.message||"erro"));
     }
     delete ocupados1105[nick];
