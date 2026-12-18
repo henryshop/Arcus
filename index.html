@@ -9,7 +9,7 @@
 <meta name="theme-color" content="#17102b">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.googleusercontent.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://www.gstatic.com https://arcus-a8967.firebaseapp.com https://apis.google.com; frame-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; child-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; object-src 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com">
-<script>window.ARCUS_VERSAO = "2026-12-18 09:40";</script>
+<script>window.ARCUS_VERSAO = "2026-12-18 10:01";</script>
 <script>
 /* ===== lote1 XSS: validacao/escape de tudo que vem do Firestore/usuario ===== */
 function escTextoArcus(v){ return String(v==null?"":v).replace(/[&<>"']/g,function(c){
@@ -10692,6 +10692,12 @@ telaPerfilAutora = async nick => {
   let limpoAtual="", segmentosRender=[], compondoEditor=false;
   /* selecao/cursor do modelo (offsets na pagina) + modo imagem */
   let selIniEditor=0, selFimEditor=0, valorOcultoEditor="";
+  /* toggle B/I/U no cursor: promessa pendente ate digitar. O par
+     vazio e invisivel: tocar no fim da linha/End cai DEPOIS do
+     fecho e a palavra saia normal com o botao aceso. A proxima
+     digitacao perto do ponto do toggle nasce formatada mesmo
+     se o cursor pousou fora do par. */
+  let fmtPendenteEditor=null;
   let modoEditarImagem=false, sincronizandoOculto=false;
   /* versao do modelo x versao que o textarea oculto conhece:
      evento de textarea velho (pos-refluxo) e descartado em vez de
@@ -11115,6 +11121,24 @@ telaPerfilAutora = async nick => {
     }catch(e){ return t.length*15*k*0.48; }
   }
   /* estado de formatacao do modelo ate a posicao (marcadores) */
+  function estadoFmtEm(texto,pos){
+    const antes=String(texto||"").slice(0,Math.max(0,pos));
+    return {
+      negrito:antes.lastIndexOf(FMT_MARCAS.negrito[0])>antes.lastIndexOf(FMT_MARCAS.negrito[1]),
+      italico:antes.lastIndexOf(FMT_MARCAS.italico[0])>antes.lastIndexOf(FMT_MARCAS.italico[1]),
+      sublinhado:antes.lastIndexOf(FMT_MARCAS.sublinhado[0])>antes.lastIndexOf(FMT_MARCAS.sublinhado[1])};
+  }
+  /* cursor pousando logo depois do fecho de um par VAZIO
+     (abre+fecha colados) volta pra dentro do par: visualmente e
+     o mesmo ponto, e e la que o toggle prometeu formatar */
+  function cursorDentroParVazio(pos){
+    let p=Math.max(0,Math.min(pos,limpoAtual.length));
+    for(const tipo of Object.keys(FMT_MARCAS)){
+      const par=FMT_MARCAS[tipo];
+      if(p>=2&&limpoAtual[p-2]===par[0]&&limpoAtual[p-1]===par[1]) p--;
+    }
+    return p;
+  }
   function estadoFmtEditor(pos){
     const antes=limpoAtual.slice(0,Math.max(0,pos));
     return {
@@ -11280,9 +11304,9 @@ telaPerfilAutora = async nick => {
   function offsetPorPontoEditor(x,y,k){
     const lay=layoutEditor(k), geo=lay.geo, segs=lay.segmentos;
     if(!segs.length) return 0;
-    if(y<segs[0].y-geo.linha/2) return 0; /* acima do texto: comeco da pagina */
+    if(y<segs[0].y-geo.linha/2) return cursorDentroParVazio(0); /* acima do texto: comeco da pagina */
     if(y>segs[segs.length-1].y+(segs[segs.length-1].altura||geo.linha)+geo.linha/2)
-      return limpoAtual.length;
+      return cursorDentroParVazio(limpoAtual.length);
     /* segmento pela distancia ao retangulo dos GLIFOS desenhados
        (x+y): antes o dx era ate [esq,dir] do segmento, e glifo
        que transbordava o dir (deriva canvas x DOM) caia fora do
@@ -11309,7 +11333,7 @@ telaPerfilAutora = async nick => {
         if(d<melhorDistF){ melhorDistF=d; melhorIdx=i; }
       });
       const posF=melhorIdx<mapa.length?mapa[melhorIdx].modelo:alvo.fim;
-      return Math.max(0,Math.min(posF,limpoAtual.length));
+      return cursorDentroParVazio(Math.max(0,Math.min(posF,limpoAtual.length)));
     }
     const estadoIni=estadoFmtEditor(alvo.ini);
     let melhorPos=alvo.ini, melhorDist=Infinity;
@@ -11319,7 +11343,7 @@ telaPerfilAutora = async nick => {
       const d=Math.abs(x-px);
       if(d<melhorDist){ melhorDist=d; melhorPos=ate; }
     }
-    return Math.max(0,Math.min(melhorPos,limpoAtual.length));
+    return cursorDentroParVazio(Math.max(0,Math.min(melhorPos,limpoAtual.length)));
   }
   /* palavra no offset (toque duplo / segurar): letras/numeros com
      acento; marcador de formatacao dentro da palavra acompanha */
@@ -11490,7 +11514,8 @@ telaPerfilAutora = async nick => {
   }
 
   /* lote1 selecao: botao tres pontinhos junto a selecao + menu
-     Copiar/Recortar/Selecionar tudo (capitulo inteiro) */
+     Copiar/Recortar/Selecionar tudo (so a pagina atual: e a
+     pagina que a pessoa esta vendo -- decisao do Henrique) */
   let menuSelecaoAberto=false, selecaoTudoEditor=null;
   function tudoSelecionadoEditor(){
     const sel=selecaoEditor();
@@ -11535,13 +11560,14 @@ telaPerfilAutora = async nick => {
     const sel=selecaoEditor();
     const contextoSel={obra:obraEditorAtual,cap:capituloEditorAtual};
     if(acao==="tudo"){
+      /* selecionar tudo = so a pagina atual, nunca o capitulo
+         inteiro: copiar/recortar/B-I-U/digitar agem na pagina */
       sincronizar();
       selIniEditor=0; selFimEditor=limpoAtual.length;
-      selecaoTudoEditor={obra:obraEditorAtual,cap:capituloEditorAtual,
-        pagina:paginaEditorAtual,ini:0,fim:limpoAtual.length};
+      selecaoTudoEditor=null;
       mostrarAlcaEditor=true;
       sincronizarOculto(true); desenharFolhaEditor();
-      toast("Capítulo inteiro selecionado");
+      toast("Página selecionada");
       return;
     }
     const atual=textoSelecionadoEditor();
@@ -11903,6 +11929,23 @@ telaPerfilAutora = async nick => {
        refluxo da edicao logo abaixo repagina uma vez so) */
     encerrarComposicaoEditor(true);
     mostrarAlcaEditor=false;
+    /* colar logo depois do toggle B/I/U nasce formatado mesmo se
+       o cursor pousou fora do par vazio; Enter mantem a promessa
+       pro texto seguinte */
+    if(fmtPendenteEditor&&fmtPendenteEditor.obra===obraEditorAtual
+      &&fmtPendenteEditor.cap===capituloEditorAtual
+      &&fmtPendenteEditor.pagina===paginaEditorAtual
+      &&Math.abs(ini-fmtPendenteEditor.pos)<=2){
+      if(/^\n+$/.test(inserido)) fmtPendenteEditor.pos=ini+inserido.length;
+      else{
+        const parP=FMT_MARCAS[fmtPendenteEditor.tipo];
+        if(parP&&semMarcadoresFmt(inserido)
+          &&estadoFmtEm(limpoAtual,ini)[fmtPendenteEditor.tipo]!==fmtPendenteEditor.ligar)
+          inserido=(fmtPendenteEditor.ligar?parP[0]:parP[1])+inserido
+            +(fmtPendenteEditor.ligar?parP[1]:parP[0]);
+        fmtPendenteEditor=null;
+      }
+    }else if(fmtPendenteEditor&&semMarcadoresFmt(inserido)) fmtPendenteEditor=null;
     const bruto=limpoAtual.slice(0,ini)+inserido+limpoAtual.slice(fim);
     const limpo=limparMarcadoresFmt(bruto,ini+inserido.length);
     const norm=normalizarEditorComCursor(limpo.texto,limpo.cursor);
@@ -12870,6 +12913,7 @@ telaPerfilAutora = async nick => {
     ta.addEventListener("paste",aoColar);
     ta.addEventListener("compositionstart",()=>{
       compondoEditor=true;
+      if(fmtPendenteEditor) fmtPendenteEditor.composicaoIni=ta.selectionStart;
       valorOcultoEditor=ta.value;
       versaoOcultoEditor=versaoModeloEditor;
     });
@@ -12883,6 +12927,13 @@ telaPerfilAutora = async nick => {
       }
       compondoEditor=false;
       digitarPagina(ta,{inputType:"insertCompositionText"});
+    });
+    ta.addEventListener("keydown",e=>{
+      /* Ctrl/Cmd+A = pagina atual, igual ao menu Selecionar
+         tudo (nunca o capitulo inteiro) */
+      if((e.ctrlKey||e.metaKey)&&!e.altKey&&String(e.key||"").toLowerCase()==="a"){
+        e.preventDefault(); acaoMenuSelecao("tudo");
+      }
     });
     ta.addEventListener("select",()=>{
       if(sincronizandoOculto||compondoEditor||modoEditarImagem) return;
@@ -13074,7 +13125,7 @@ telaPerfilAutora = async nick => {
   digitarPagina=function(campo,evento){
     if(modoEditarImagem) return;
     mostrarAlcaEditor=false; /* digitando a alca some */
-    const novo=campo.value;
+    let novo=campo.value;
     const compondo=compondoEditor||(evento&&evento.isComposing);
     /* trava de versao: evento de textarea velho pos-refluxo (o
        modelo ja repaginou e o campo foi ressincronizado) nao pode
@@ -13085,7 +13136,44 @@ telaPerfilAutora = async nick => {
       return;
     }
     const antigo=valorOcultoEditor;
-    const diff=aplicarDiffTexto(antigo,novo,evento&&evento.inputType);
+    let diff=aplicarDiffTexto(antigo,novo,evento&&evento.inputType);
+    /* formato pendente do toggle: digitou perto do ponto do
+       B/I/U mas fora do par vazio (toque no fim/End) -- envolve
+       o inserido nos marcadores antes de aplicar no modelo.
+       Composicao: espera o fim e envolve a palavra composta. */
+    if(fmtPendenteEditor&&!compondo
+      &&fmtPendenteEditor.obra===obraEditorAtual
+      &&fmtPendenteEditor.cap===capituloEditorAtual
+      &&fmtPendenteEditor.pagina===paginaEditorAtual){
+      const pend=fmtPendenteEditor, parP=FMT_MARCAS[pend.tipo];
+      const fimComp=evento&&evento.inputType==="insertCompositionText"
+        &&pend.composicaoIni!=null&&campo.selectionStart>pend.composicaoIni;
+      if(parP&&diff.inserido&&semMarcadoresFmt(diff.inserido)
+        &&Math.abs(diff.ini-pend.pos)<=2){
+        fmtPendenteEditor=null;
+        if(estadoFmtEm(antigo,diff.ini)[pend.tipo]!==pend.ligar){
+          novo=novo.slice(0,diff.ini)+(pend.ligar?parP[0]:parP[1])
+            +diff.inserido+(pend.ligar?parP[1]:parP[0])
+            +novo.slice(diff.fimNovo);
+          campo.value=novo;
+          const curP=diff.ini+1+diff.inserido.length;
+          try{ campo.setSelectionRange(curP,curP); }catch(e){}
+          diff=aplicarDiffTexto(antigo,novo,evento&&evento.inputType);
+        }
+      }else if(parP&&fimComp&&Math.abs(pend.composicaoIni-pend.pos)<=2){
+        fmtPendenteEditor=null;
+        if(estadoFmtEm(antigo,pend.composicaoIni)[pend.tipo]!==pend.ligar){
+          const fimC=campo.selectionStart;
+          novo=novo.slice(0,pend.composicaoIni)+(pend.ligar?parP[0]:parP[1])
+            +novo.slice(pend.composicaoIni,fimC)
+            +(pend.ligar?parP[1]:parP[0])+novo.slice(fimC);
+          campo.value=novo;
+          try{ campo.setSelectionRange(fimC+1,fimC+1); }catch(e){}
+          diff=aplicarDiffTexto(antigo,novo,evento&&evento.inputType);
+        }
+      }else if(diff.inserido&&semMarcadoresFmt(diff.inserido)
+        &&Math.abs(diff.ini-pend.pos)>2) fmtPendenteEditor=null;
+    }
     if(tudoSelecionadoEditor()&&!compondo){
       /* digitar/apagar/colar com o capitulo inteiro selecionado
          substitui o capitulo inteiro, nao so a pagina */
@@ -13140,7 +13228,7 @@ telaPerfilAutora = async nick => {
     salvarRascunho();
   };
   mudarPaginaNova=function(d){
-    selecaoTudoEditor=null;
+    selecaoTudoEditor=null; fmtPendenteEditor=null;
     encerrarComposicaoEditor();
     mostrarAlcaEditor=false;
     if(refluxoPendente&&cursorRefluxo) aplicarRefluxoTotal(cursorRefluxo[0],cursorRefluxo[1],false);
@@ -13230,6 +13318,9 @@ telaPerfilAutora = async nick => {
          seguinte que ja estava formatado continua. Antes sempre
          abria um par novo: clicar de novo nunca desligava. */
       const inserido=estadoIni?par[1]+par[0]:par[0]+par[1];
+      fmtPendenteEditor={tipo:tipo,ligar:!estadoIni,pos:sel.ini,
+        obra:obraEditorAtual,cap:capituloEditorAtual,pagina:paginaEditorAtual,
+        composicaoIni:null};
       limpoAtual=limpoAtual.slice(0,sel.ini)+inserido+limpoAtual.slice(sel.ini);
       versaoModeloEditor++;
       selIniEditor=selFimEditor=sel.ini+1;
@@ -13242,6 +13333,7 @@ telaPerfilAutora = async nick => {
           +" — o que digitar sai formatado");
       return;
     }
+    fmtPendenteEditor=null;
     const trecho=limpoAtual.substring(sel.ini,sel.fim);
     const estadoFim=estadoFmtEditor(sel.fim)[tipo];
     const novo=alternarFormatoTrecho(trecho,tipo,estadoIni,estadoFim);
@@ -14244,6 +14336,8 @@ telaPerfilAutora = async nick => {
     mapearPalavraEditor:mapearPalavraEditor,fronteirasGlifosEditor:fronteirasGlifosEditor,
     retanguloGlifosEditor:retanguloGlifosEditor,noSegmentoEditor:noSegmentoEditor,
     sincronizarOculto:sincronizarOculto,formatarPagina:formatarPagina,
+    tudoSelecionadoEditor:tudoSelecionadoEditor,limposPaginasEditor:limposPaginasEditor,
+    paginasEditor:function(){ return paginasEditor.length; },
     estadoEditorTeste:function(){ return {limpo:limpoAtual,
       selIni:selIniEditor,selFim:selFimEditor,compondo:compondoEditor,
       versaoModelo:versaoModeloEditor,versaoOculto:versaoOcultoEditor,
@@ -14778,12 +14872,17 @@ telaPerfilAutora = async nick => {
       "\uE012":["i",true],"\uE013":["i",false],
       "\uE014":["u",true],"\uE015":["u",false]};
     while(larguraPalavra(resto,fonte)>larguraMax){
+      /* pedacos EQUILIBRADOS: 91 letras em 45+45+1 virava linha
+         de 1 letra; alvo = largura total / n pedacos (mesmo n de
+         linhas da paginacao, so distribui melhor) */
+      var larguraResto=larguraPalavra(resto,fonte);
+      var alvo=larguraResto/Math.ceil(larguraResto/larguraMax);
       /* janela limitada: nao mede fatias de palavra de 100 mil letras */
       var lo=1, hi=Math.min(resto.length,
         Math.ceil(larguraMax/(fonte*0.22))+24);
       while(lo<hi){
         var meio=Math.ceil((lo+hi)/2);
-        if(larguraPalavra(resto.slice(0,meio),fonte)<=larguraMax) lo=meio;
+        if(larguraPalavra(resto.slice(0,meio),fonte)<=alvo) lo=meio;
         else hi=meio-1;
       }
       var corte=lo;
@@ -14809,6 +14908,11 @@ telaPerfilAutora = async nick => {
       try{ if(typeof Intl!=="undefined"&&Intl.Segmenter){
         var segm=new Intl.Segmenter(undefined,{granularity:"grapheme"});
         for(var parte of segm.segment(resto)){
+          /* so estende se o corte cai DENTRO do grafema: na
+             fronteira exata, estender somava 1 letra ao pedaco
+             (45 virava 46, passava da coluna e o editor quebrava
+             45+1 -- linha de 1 letra) */
+          if(parte.index>=corte) break;
           if(parte.index+parte.segment.length>corte){
             corte=parte.index+parte.segment.length; break; } }
       } }catch(e){}
