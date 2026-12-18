@@ -9,7 +9,7 @@
 <meta name="theme-color" content="#17102b">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.googleusercontent.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://www.gstatic.com https://arcus-a8967.firebaseapp.com https://apis.google.com; frame-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; child-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; object-src 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com">
-<script>window.ARCUS_VERSAO = "2026-12-18 09:07";</script>
+<script>window.ARCUS_VERSAO = "2026-12-18 09:17";</script>
 <script>
 /* ===== lote1 XSS: validacao/escape de tudo que vem do Firestore/usuario ===== */
 function escTextoArcus(v){ return String(v==null?"":v).replace(/[&<>"']/g,function(c){
@@ -1929,7 +1929,10 @@ function tirarDaEstante(id){
 
 /* ============ ESTÚDIO ============ */
 function cartaoObraEstudio(o, overlay){
-  const selo = o.status==="rascunho" ? "Rascunho" : (seloObra(o.area));
+  const selo = o.real==="analise" ? "Em análise"
+    : o.real==="negado" ? "Negada"
+    : o.real==="bloqueado" ? "Tirado do ar"
+    : o.status==="rascunho" ? "Rascunho" : (seloObra(o.area));
   return `<button class="livro" style="position:relative" onclick="${overlay||`linkObraAberto=false;telaObra('${idSeguro(o.id)}')`}">
     <div class="capa" style="background:${corSegura(o.cor)}">${o.capa?`<img src="${urlImgSegura(o.capa)}" alt="">`:`<b>${escTextoArcus(o.titulo)}</b>`}
       <span class="selo">${selo}</span>
@@ -3353,6 +3356,11 @@ function telaEntrar(){
     </div>`);
 }
 function telaLogin(){
+  /* reabrir logado: segura o carregando ate o 1o disparo do
+     onAuthStateChanged (ele marca sessaoRestaurada antes de
+     chamar aqui deslogado; timeout de 10s idem) — sem piscar
+     a tela de login e sem travar quem esta deslogado */
+  if(typeof auth!=="undefined"&&auth&&!sessaoRestaurada) return;
   document.getElementById("topo").style.display = "none";
   document.getElementById("nav").style.display = "none";
   mostrar(`
@@ -14293,7 +14301,7 @@ telaPerfilAutora = async nick => {
     }
     return e;
   }
-  function palavrasUnidade(texto,largura,fonte){
+  function palavrasUnidade(texto,largura,fonte,estadoIni){
     var tokens=String(texto||"").split(/\s+/).filter(Boolean).reduce(function(acc,pal){
       return acc.concat(partirPalavraGigante(pal,largura||304,fonte||15));
     },[]);
@@ -14302,8 +14310,12 @@ telaPerfilAutora = async nick => {
        dele (so no token do layout, o modelo nao muda). Sem isto a
        palavra do meio do intervalo era medida e desenhada normal
        (medicao/render nasciam com estado desligado a cada token). */
-    var estado={b:false,i:false,u:false};
-    return tokens.map(function(tok){
+    /* estado atravessa paragrafos: selecionar tudo / intervalo
+       aberto num paragrafo continua nos seguintes (reset aqui
+       deixava so o 1o paragrafo formatado) */
+    var estado=estadoIni?{b:!!estadoIni.b,i:!!estadoIni.i,u:!!estadoIni.u}
+      :{b:false,i:false,u:false};
+    var resultado=tokens.map(function(tok){
       var ini=estado;
       estado=estadoFmtToken(tok,estado);
       var abre=(ini.b?"\uE010":"")+(ini.i?"\uE012":"")+(ini.u?"\uE014":"");
@@ -14313,6 +14325,8 @@ telaPerfilAutora = async nick => {
       if(/\uE016$/.test(tok)) return abre+tok.slice(0,-1)+fecha+"\uE016";
       return abre+tok+fecha;
     });
+    resultado.estadoFim=estado;
+    return resultado;
   }
   /* regua = clone da folha real: mesmo textarea do editor (fonte, padding,
      largura e altura da folha), texto montado como vai pra folha
@@ -14445,8 +14459,10 @@ telaPerfilAutora = async nick => {
       if(atual.length) pags.push(atual);
       atual=[]; y=geoP.topo;
     }
+    var estadoFmtPag={b:false,i:false,u:false};
     unidadesQuebras(limpo).forEach(function(un){
-      var palavras=palavrasUnidade(un.texto,geoP.dir-geoP.esq,geoP.fonte);
+      var palavras=palavrasUnidade(un.texto,geoP.dir-geoP.esq,geoP.fonte,estadoFmtPag);
+      estadoFmtPag=palavras.estadoFim||estadoFmtPag;
       if(!palavras.length){
         /* unidade vazia (ponta): ocupa uma linha */
         if(y+geoP.linha>geoP.fundo+0.01&&atual.length) fecharPagina();
@@ -14775,8 +14791,10 @@ telaPerfilAutora = async nick => {
   function unidadesDoTexto(texto){
     var limpo=normalizarParagrafos(texto);
     if(!limpo) return [];
+    var estadoFmtUn={b:false,i:false,u:false};
     return unidadesQuebras(limpo).map(function(un){
-      var palavras=palavrasUnidade(un.texto,304,15);
+      var palavras=palavrasUnidade(un.texto,304,15,estadoFmtUn);
+      estadoFmtUn=palavras.estadoFim||estadoFmtUn;
       palavras.quebras=un.quebras||0;
       palavras.recuo=un.recuo||0;
       return palavras;
@@ -14875,8 +14893,10 @@ telaPerfilAutora = async nick => {
       if(i<arr.length-1&&!/\n$/.test(entrada)) entrada+="\n\n";
       return entrada;
     }).join("");
+    var estadoFmtLay={b:false,i:false,u:false};
     var unidades=unidadesQuebras(textoLayout).map(function(un){
-      var palavras=palavrasUnidade(un.texto,geo.dir-geo.esq,geo.fonte);
+      var palavras=palavrasUnidade(un.texto,geo.dir-geo.esq,geo.fonte,estadoFmtLay);
+      estadoFmtLay=palavras.estadoFim||estadoFmtLay;
       palavras.quebras=un.quebras||0;
       palavras.recuo=un.recuo||0;
       return palavras;
@@ -18741,6 +18761,28 @@ function arcusPodePersistirContagem(leituraCompleta){
       return;
     }
     var vaiSeguir=!jaSegue;
+    /* botao pinta junto com contador/toast, sem esperar as
+       recontagens (elas so corrigem os numeros depois) */
+    function pintarBotaoSeguir(){
+      if(btn&&btn.isConnected){
+        btn.disabled=false;
+        var naLista=!!btn.closest("[data-lista-seguir]");
+        btn.textContent=vaiSeguir?(naLista?"Deixar de seguir":"Seguindo ✓"):"Seguir";
+        btn.className="btn"+(vaiSeguir?" sec":"");
+        if(naLista) btn.setAttribute("onclick",
+          (vaiSeguir?"deixarDeSeguirLista":"seguirLista")+"('"+nick+"',this)");
+        else btn.setAttribute("onclick","alternarSeguir('"+nick+"')");
+      }else if(!btn&&typeof telaPerfilAutora==="function"){
+        var botoes=appEl?appEl.querySelectorAll("button"):[];
+        botoes.forEach(function(b){
+          var oc=b.getAttribute("onclick")||"";
+          if(oc.indexOf("alternarSeguir('"+nick+"')")>=0){
+            b.textContent=vaiSeguir?"Seguindo ✓":"Seguir";
+            b.className="btn"+(vaiSeguir?" sec":"");
+          }
+        });
+      }
+    }
     if(btn){
       btn.disabled=true;
       btn.innerHTML='<span style="display:inline-block;width:14px;height:14px;border-radius:50%;'
@@ -18800,6 +18842,7 @@ function arcusPodePersistirContagem(leituraCompleta){
         gravarJ("arcus_contagens_v2_"+nick,contagensTela);
         pintarContagensTela();
       }
+      pintarBotaoSeguir();
       if(typeof toast==="function")
         toast(vaiSeguir?"Agora você segue @"+nick:"Você deixou de seguir @"+nick);
       /* recontagem completa corrige; se falhar, cache otimista fica */
@@ -18812,25 +18855,6 @@ function arcusPodePersistirContagem(leituraCompleta){
         contagensTela.seguindo=cAlvo.seguindoPessoas.length;
         gravarJ("arcus_contagens_v2_"+nick,contagensTela);
         pintarContagensTela();
-      }
-      if(btn&&btn.isConnected){
-        btn.disabled=false;
-        var naLista=!!btn.closest("[data-lista-seguir]");
-        btn.textContent=vaiSeguir?(naLista?"Deixar de seguir":"Seguindo ✓"):"Seguir";
-        btn.className="btn"+(vaiSeguir?" sec":"");
-        if(naLista) btn.setAttribute("onclick",
-          (vaiSeguir?"deixarDeSeguirLista":"seguirLista")+"('"+nick+"',this)");
-        else btn.setAttribute("onclick","alternarSeguir('"+nick+"')");
-      }else if(!btn&&typeof telaPerfilAutora==="function"){
-        /* botao do perfil publico: redesenha com estado certo */
-        var botoes=appEl?appEl.querySelectorAll("button"):[];
-        botoes.forEach(function(b){
-          var oc=b.getAttribute("onclick")||"";
-          if(oc.indexOf("alternarSeguir('"+nick+"')")>=0){
-            b.textContent=vaiSeguir?"Seguindo ✓":"Seguir";
-            b.className="btn"+(vaiSeguir?" sec":"");
-          }
-        });
       }
     }catch(e){
       if(btn&&btn.isConnected){ btn.disabled=false; btn.textContent=jaSegue?"Seguindo ✓":"Seguir"; }
