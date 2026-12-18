@@ -9,7 +9,7 @@
 <meta name="theme-color" content="#17102b">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.googleusercontent.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://www.gstatic.com https://arcus-a8967.firebaseapp.com https://apis.google.com; frame-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; child-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; object-src 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com">
-<script>window.ARCUS_VERSAO = "2026-12-18 13:20";</script>
+<script>window.ARCUS_VERSAO = "2026-12-18 13:39";</script>
 <script>
 /* ===== lote1 XSS: validacao/escape de tudo que vem do Firestore/usuario ===== */
 function escTextoArcus(v){ return String(v==null?"":v).replace(/[&<>"']/g,function(c){
@@ -1990,8 +1990,19 @@ async function completarTotaisEstante(livros){
            &&!(Number(x.paginasTotal)>0)){
           caps=[];
           for(let n=1;n<=totalCaps;n++){
-            const c=await obraRef(l.id).collection("capitulos").doc(String(n)).get();
-            caps.push(Number(c&&c.exists&&c.data()&&c.data().paginas)||0);
+            try{
+              const c=await obraRef(l.id).collection("capitulos").doc(String(n)).get();
+              const cd=(c&&c.exists&&c.data())||{};
+              /* capitulo antigo pode nao ter o campo paginas: o
+                 total sai da paginacao do proprio texto, igual a
+                 leitura mostra (era isso que zerava Verao/Reino) */
+              let pags=Number(cd.paginas)||0;
+              if(!pags&&cd.texto&&typeof paginasDoCapitulo==="function"){
+                try{ pags=paginasDoCapitulo(
+                  {nuvem:true,textos:{[n]:String(cd.texto)}},n).length; }catch(eP){}
+              }
+              caps.push(pags);
+            }catch(eCap){ caps.push(0); }
           }
         }
         const soma=caps.reduce((a,b)=>a+b,0);
@@ -2002,8 +2013,14 @@ async function completarTotaisEstante(livros){
           l.paginasTotal=total; l.paginas=total; mudou=true;
           try{ localStorage.setItem("arcus_paginas_caps_v2_"+l.id,
             JSON.stringify({em:Date.now(),atualizadoEm:l.atualizadoEm||x.atualizadoEm||0,caps:l.paginasCaps||[]})); }catch(e){}
+        }else{
+          /* nao conseguiu agora (capitulo negado/sem rede): libera
+             pra tentar de novo na proxima visita a Estante */
+          __totaisEstanteTentados.delete(l.id+":"+(l.atualizadoEm||0));
         }
-      }catch(e){}
+      }catch(e){
+        __totaisEstanteTentados.delete(l.id+":"+(l.atualizadoEm||0));
+      }
     }
     if(mudou&&typeof app!=="undefined"&&app
        &&app.innerHTML.includes("Gerenciamento de livros lidos"))
@@ -17287,7 +17304,10 @@ window.__arcusLimitePuro=(function(){
        relogio adiantado/atrasado: mudar a data nao libera conto */
     var offset=0;
     try{ offset=Number(localStorage.getItem("arcus_offset_relogio"))||0; }catch(e){}
-    if(Math.abs(offset)>7*86400000) offset=0;
+    /* offset maior que 12h e carimbo velho, nao relogio torto:
+       aplicar jogava o dia do limite pra ontem e a regra negava
+       registrar qualquer conto gratis */
+    if(Math.abs(offset)>12*3600000) offset=0;
     var t=(agora?new Date(agora).getTime():Date.now()+offset)-4*3600000;
     var d=new Date(t);
     return d.getUTCFullYear()+"-"+String(d.getUTCMonth()+1).padStart(2,"0")+"-"+String(d.getUTCDate()).padStart(2,"0");
@@ -17397,30 +17417,43 @@ window.__arcusLimitePuro=(function(){
     carregando=(async function(){
       try{
         if(typeof db!=="undefined"&&db){
-          /* mede relogio do servidor (carimbo gravado e relido):
-             offset fica no aparelho e corrige o dia do limite */
-          try{
-            var chaveRel="arcus_relogio_"+uid+"_"+dia;
-            if(!localStorage.getItem(chaveRel)){
-              await db.collection("usuarios").doc(uid).set(
-                {limiteRelogioEm:firebase.firestore.FieldValue.serverTimestamp()},
-                {merge:true});
-              localStorage.setItem(chaveRel,"1");
-            }
-          }catch(eRel){}
           var resultados=await Promise.all([
             db.collection("usuarios").doc(uid).get().catch(function(){return null;}),
             db.collection("indicacoes").where("deUid","==",uid).limit(50).get().catch(function(){return null;}),
             db.collection("indicacoesBonus").doc(uid+"_"+dia).get().catch(function(){return null;})
           ]);
           var docUs=resultados[0],snapInd=resultados[1],docBonus=resultados[2];
+          /* mede relogio do servidor (carimbo gravado e relido):
+             offset fica no aparelho e corrige o dia do limite.
+             Carimbo com mais de 1h nao mede nada: grava um novo e
+             rele. (Antes a chave era por dia calculado com o
+             offset velho, entao o carimbo de ontem nunca renovava
+             e o dia do limite ficava preso em ontem.) */
+          try{
+            var relMs=docUs&&docUs.exists
+              &&(docUs.data()||{}).limiteRelogioEm
+              &&(docUs.data()||{}).limiteRelogioEm.toMillis
+              ?(docUs.data()||{}).limiteRelogioEm.toMillis():0;
+            if(!relMs||Math.abs(Date.now()-relMs)>3600000){
+              await db.collection("usuarios").doc(uid).set(
+                {limiteRelogioEm:firebase.firestore.FieldValue.serverTimestamp()},
+                {merge:true});
+              var docRel=await db.collection("usuarios").doc(uid).get()
+                .catch(function(){return null;});
+              if(docRel&&docRel.exists) docUs=docRel;
+            }
+          }catch(eRel){}
           if(docUs&&docUs.exists){
             var dados=docUs.data()||{};
             var servMs=dados.limiteRelogioEm&&dados.limiteRelogioEm.toMillis
               ?dados.limiteRelogioEm.toMillis():0;
             if(servMs){
-              try{ localStorage.setItem("arcus_offset_relogio",
-                String(servMs-Date.now())); }catch(eOff){}
+              try{
+                if(Math.abs(servMs-Date.now())<=12*3600000)
+                  localStorage.setItem("arcus_offset_relogio",
+                    String(servMs-Date.now()));
+                else localStorage.removeItem("arcus_offset_relogio");
+              }catch(eOff){}
               var diaServ=P.diaLocal();
               if(diaServ!==dia){ dia=diaServ; cache.dia=dia;
                 cache.estado=P.normalizar(cache.estado,dia); }
@@ -17572,11 +17605,30 @@ window.__arcusLimitePuro=(function(){
             estado.estado.abertos.push(String(livro.id));
             try{ await salvarContadorNuvem(); }
             catch(eReg){
-              estado.estado.abertos=estado.estado.abertos
-                .filter(function(x){ return x!==String(livro.id); });
-              if(typeof toast==="function")
-                toast("Não consegui registrar esse conto no seu limite diário — confira a internet e tenta de novo");
-              return;
+              /* estado local pode estar velho (dia/lista da nuvem
+                 mudou): recarrega forcado e tenta uma vez de novo
+                 antes de barrar a leitura */
+              var registrou=false;
+              try{
+                var fresco=await carregarLimite(true);
+                if(fresco&&fresco.confirmadoNuvem
+                   &&P.podeLer({livro:livro,plano:plano,ehAdmin:ehAdmin,
+                     uid:uidAtual(),estado:fresco.estado,
+                     bonusHoje:fresco.bonusHoje,dia:P.diaLocal()})){
+                  if(fresco.estado.abertos.indexOf(String(livro.id))<0
+                     &&fresco.estado.contos.indexOf(String(livro.id))<0)
+                    fresco.estado.abertos.push(String(livro.id));
+                  await salvarContadorNuvem();
+                  registrou=true;
+                }
+              }catch(eReg2){}
+              if(!registrou){
+                estado.estado.abertos=estado.estado.abertos
+                  .filter(function(x){ return x!==String(livro.id); });
+                if(typeof toast==="function")
+                  toast("Não consegui registrar esse conto no seu limite diário — confira a internet e tenta de novo");
+                return;
+              }
             }
           }
         }
