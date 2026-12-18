@@ -9,7 +9,7 @@
 <meta name="theme-color" content="#17102b">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.googleusercontent.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://www.gstatic.com https://arcus-a8967.firebaseapp.com https://apis.google.com; frame-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; child-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; object-src 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com">
-<script>window.ARCUS_VERSAO = "2026-12-18 08:35";</script>
+<script>window.ARCUS_VERSAO = "2026-12-18 09:07";</script>
 <script>
 /* ===== lote1 XSS: validacao/escape de tudo que vem do Firestore/usuario ===== */
 function escTextoArcus(v){ return String(v==null?"":v).replace(/[&<>"']/g,function(c){
@@ -773,7 +773,21 @@ async function carregarPerfil(u){
     if("foto" in d){ minhaFoto = d.foto || "";
       /* campo vazio lido NAO e remocao explicita: nao cria flag
          (flag so nasce no removerFotoPerfil, neste aparelho) */
-      try{ if(minhaFoto) localStorage.removeItem("arcus_sem_foto_"+u.uid); }catch(e){} }
+      try{ if(minhaFoto) localStorage.removeItem("arcus_sem_foto_"+u.uid); }catch(e){}
+      if(!minhaFoto&&meuUsuario){
+        /* foto sumia ao entrar (admin Google): usuarios.foto vazio
+           mas o perfil publico ainda tinha a foto; restaura dele
+           sem flag de remocao explicita neste aparelho */
+        var semFotoLocal=false;
+        try{ semFotoLocal=localStorage.getItem("arcus_sem_foto_"+u.uid)==="1"; }catch(e){}
+        if(!semFotoLocal){
+          try{ const pf=(await db.collection("perfis").doc(meuUsuario).get()).data()||{};
+            if(pf.uid===u.uid&&pf.foto){ minhaFoto=pf.foto;
+              db.collection("usuarios").doc(u.uid)
+                .set({foto:minhaFoto},{merge:true}).catch(()=>{}); }
+          }catch(e){}
+        }
+      } }
     if(typeof d.bio==="string") minhaBio = normalizarBio(d.bio);
     window.__arcusPerfilNuvemUid=u.uid; /* estado veio da nuvem nesta sessao */
     if(Array.isArray(d.estante) && d.estante.length) estanteIds = d.estante;
@@ -828,7 +842,9 @@ async function carregarPerfil(u){
         apagar.forEach(k=>localStorage.removeItem(k));
       }catch(e){}
     }
-    localStorage.setItem("arcus_perfil_"+u.uid, JSON.stringify({nome:meuNome, usuario:meuUsuario, plano, premiumAte, premiumOrigem, premiumConfirmadoEm:Date.now(), foto:minhaFoto, bio:minhaBio||"", banner:(typeof meuBanner!=="undefined"?meuBanner:""), bloqueio:bloqueioConta||""}));
+    try{ const cacheFotoAnt=JSON.parse(localStorage.getItem("arcus_perfil_"+u.uid)||"{}");
+      localStorage.setItem("arcus_perfil_"+u.uid, JSON.stringify({nome:meuNome, usuario:meuUsuario, plano, premiumAte, premiumOrigem, premiumConfirmadoEm:Date.now(), foto:minhaFoto||cacheFotoAnt.foto||"", bio:minhaBio||"", banner:(typeof meuBanner!=="undefined"&&meuBanner)||cacheFotoAnt.banner||"", bloqueio:bloqueioConta||""}));
+    }catch(e){}
     /* documento completo: sem isto a Gestao mostrava "Sem nome" sem
        email -- mas so grava se algo realmente mudou */
     if(d.nome!==meuNome||d.usuario!==meuUsuario||d.email!==(u.email||""))
@@ -911,6 +927,31 @@ function toast(msg){
   t.classList.add("mostra");
   clearTimeout(t._h);
   t._h = setTimeout(()=>t.classList.remove("mostra"), 2600);
+}
+/* confirmacao no modal do app: confirm() nativo some sem efeito
+   nem aviso em navegador embutido (excluir obra/foto nao faziam
+   nada). Mesmo desenho do modal B/I/U. */
+function confirmarArcus(mensagem,rotuloSim){
+  return new Promise(resolve=>{
+    const fundo=document.createElement("div");
+    fundo.style.cssText="position:fixed;inset:0;z-index:1000;background:rgba(10,5,24,.88);display:flex;align-items:center;justify-content:center;padding:18px";
+    fundo.innerHTML='<div class="card" style="width:100%;max-width:420px">'
+      +'<h3 style="margin:0 0 16px"></h3>'
+      +'<div style="display:flex;gap:10px">'
+      +'<button class="btn" id="confirmar-arcus-sim" style="flex:1;background:#dc2626;color:#fff"></button>'
+      +'<button class="btn sec" id="confirmar-arcus-nao" style="flex:1">Cancelar</button></div></div>';
+    fundo.querySelector("h3").textContent=mensagem;
+    fundo.querySelector("#confirmar-arcus-sim").textContent=rotuloSim||"Sim";
+    document.body.appendChild(fundo);
+    const fechar=v=>{ fundo.remove(); resolve(v); };
+    fundo.querySelector("#confirmar-arcus-sim").addEventListener("click",()=>fechar(true));
+    fundo.querySelector("#confirmar-arcus-nao").addEventListener("click",()=>fechar(false));
+    fundo.addEventListener("click",e=>{ if(e.target===fundo) fechar(false); });
+    fundo.addEventListener("keydown",e=>{
+      if(e.key==="Escape"){ e.preventDefault(); fechar(false); }
+    });
+    fundo.querySelector("#confirmar-arcus-nao").focus();
+  });
 }
 function estrelas(n){
   return "★ " + n.toFixed(1).replace(".",",");
@@ -1260,7 +1301,7 @@ function trocarFotoPerfil(input){
     }});
 }
 async function removerFotoPerfil(){
-  if(!confirm("Remover sua foto de perfil?")) return;
+  if(!(await confirmarArcus("Remover sua foto de perfil?","Remover foto"))) return;
   if(window.__arcusContaOficial===true){
     try{ if(await window.__arcusImagemOficial("foto","")) toast("Foto removida"); }
     catch(e){ toast("Não consegui remover — confere a internet e as regras"); }
@@ -3751,8 +3792,13 @@ publicarRascunho = async (id, areaEscolhida) => {
   if(!o || !o.capitulos){ toast("Salve pelo menos um capítulo antes"); return; }
   let capsPub=null;
   try{
-    capsPub=await obraRef(id).collection("capitulos").limit(500).get();
-    const temConteudo=capsPub.size>0&&capsPub.docs.every(d=>{
+    /* doc a doc: a regra de capitulos so libera get, list e
+       negado e publicar morria em "conferir os capitulos" */
+    const snapsCaps=await Promise.all(Array.from(
+      {length:Math.min(o.capitulos||0,500)},(_,i)=>capRef(id,i+1).get()));
+    capsPub={size:snapsCaps.filter(d=>d.exists).length,
+      docs:snapsCaps.filter(d=>d.exists)};
+    const temConteudo=capsPub.size===(o.capitulos||0)&&capsPub.size>0&&capsPub.docs.every(d=>{
       const t=String((d.data()||{}).texto||"");
       return t.replace(/\[quebras-v2\]|\[nome-capitulo:[^\]]*\]|\[titulo-capitulo:[^\]]*\]|[\uE000-\uE0FF]/g,"").trim().length>0
         || t.indexOf("[imagem:data:")>=0; });
@@ -3790,7 +3836,7 @@ async function apagarObra(id){
     toast("Obra bloqueada não pode ser apagada: ela fica guardada por 1 mês e 1 semana para a moderação. Fale com a moderação para se justificar.");
     return;
   }
-  if(!confirm("Excluir esta obra? Não dá para desfazer.")) return;
+  if(!(await confirmarArcus("Excluir esta obra? Não dá para desfazer.","Excluir obra"))) return;
   try{ const o = OBRAS.find(x=>x.id===id);
     /* autosave/fila nao recriam orfao depois de apagar */
     if(window.__cancelarRascunhoObraArcus) await window.__cancelarRascunhoObraArcus(id);
@@ -5769,6 +5815,14 @@ async function apagarObraPermanente(id, capitulos){
     await db.collection(colecao).doc(String(id)).delete();
   };
   const apagarSubObra=async sub=>{
+    if(sub==="capitulos"){
+      /* doc a doc: regra de capitulos so libera get, list negado
+         travava excluir obra no meio */
+      const refs=[];
+      for(let n=1;n<=Math.min(capitulos||0,500);n++) refs.push(capRef(id,n));
+      await apagarDocs(refs);
+      return;
+    }
     for(let volta=0;volta<50;volta++){
       const snap=await obraRef(id).collection(sub).limit(400).get();
       if(!snap.docs.length) break;
@@ -9614,6 +9668,16 @@ telaPerfilAutora = async nick => {
       pilhaNav[indiceNav13]={nome,args,chave,y:pilhaNav[indiceNav13].y||0};
       return;
     }
+    /* __arcusVoltarSemEmpilhar: ir pra tela que ja e a anterior
+       da pilha (salvar capitulo -> telaObra, voltar da sinopse)
+       desempilha em vez de empilhar obra/editor de novo; sem
+       isto o voltar alternava obra<->editor em loop */
+    if(indiceNav13>0&&pilhaNav[indiceNav13-1]
+      &&pilhaNav[indiceNav13-1].chave===chave){
+      pilhaNav.length=indiceNav13;
+      indiceNav13--;
+      return;
+    }
     if(pilhaNav[indiceNav13]) pilhaNav[indiceNav13].y=window.scrollY;
     pilhaNav.length=indiceNav13+1; /* navegar de novo apaga o avancar */
     pilhaNav.push({nome,args,chave,y:0});
@@ -13076,6 +13140,11 @@ telaPerfilAutora = async nick => {
       selIniEditor=selFimEditor=sel.ini+1;
       sincronizar(); desenharFolhaEditor(); sincronizarOculto(true);
       atualizarBotoesFmtEditor(); salvarRascunho();
+      toast(estadoIni
+        ? "Formatação desligada — o que digitar sai normal"
+        : ({negrito:"Negrito ligado",italico:"Itálico ligado",
+            sublinhado:"Sublinhado ligado"}[tipo]||"Formatação ligada")
+          +" — o que digitar sai formatado");
       return;
     }
     const trecho=limpoAtual.substring(sel.ini,sel.fim);
@@ -13089,6 +13158,8 @@ telaPerfilAutora = async nick => {
     aplicarRefluxoTotal(offsetGlobalEditor(paginaEditorAtual,sel.ini+prefixo),
       offsetGlobalEditor(paginaEditorAtual,sel.ini+prefixo+sem.length),true);
     salvarRascunho();
+    toast(({negrito:"Negrito",italico:"Itálico",sublinhado:"Sublinhado"}[tipo]||"Formatação")
+      +" aplicado no texto selecionado");
   };
   inserirImagemPagina=function(input){
     const arq=input.files&&input.files[0]; if(!arq) return;
@@ -18686,14 +18757,24 @@ function arcusPodePersistirContagem(leituraCompleta){
           .set({seguidores:op},{merge:true});
         /* legado seguir/{nick}: a contagem mescla nick+uid, entao
            deixar de seguir so no doc uid ressuscitava o contador */
-        if(!vaiSeguir&&uidDela&&nick&&uidDela!==nick){
-          try{
-            var snapLegado=await db.collection("seguir").doc(nick).get();
-            if(snapLegado.exists
-              &&((snapLegado.data()||{}).seguidores||[]).indexOf(identidadeSeguir)>=0)
-              await db.collection("seguir").doc(nick)
-                .set({seguidores:FV.arrayRemove(identidadeSeguir)},{merge:true});
-          }catch(eLegado){}
+        if(!vaiSeguir&&uidDela){
+          /* todos os registros da conta: uid, @ atual e @ antigos.
+             Remover so do @ atual deixava o legado do @ antigo
+             ressuscitando o contador (ficava 2 ao deixar de seguir) */
+          var idsLegado={}; idsLegado[uidDela]=1; if(nick) idsLegado[nick]=1;
+          (perfis||[]).forEach(function(p){
+            if(p.uid===uidDela){ if(p.id) idsLegado[p.id]=1;
+              if(p.usuario) idsLegado[p.usuario]=1; } });
+          await Promise.all(Object.keys(idsLegado).map(async function(idLeg){
+            if(idLeg===uidDela) return; /* doc principal ja gravado */
+            try{
+              var snapLegado=await db.collection("seguir").doc(idLeg).get();
+              if(snapLegado.exists
+                &&((snapLegado.data()||{}).seguidores||[]).indexOf(identidadeSeguir)>=0)
+                await db.collection("seguir").doc(idLeg)
+                  .set({seguidores:FV.arrayRemove(identidadeSeguir)},{merge:true});
+            }catch(eLegado){}
+          }));
         }
         if(typeof invalidarFonteUnica==="function") invalidarFonteUnica("seguir:");
         if(vaiSeguir&&typeof meuUsuario!=="undefined"){
@@ -18713,6 +18794,12 @@ function arcusPodePersistirContagem(leituraCompleta){
         return p.usuario!==nick&&(!uidDela||p.uid!==uidDela); });
       if(vaiSeguir) pessoas.push({uid:uidDela||"",usuario:nick,foto:"",nome:""});
       guardarContagemSegura(null,pessoas);
+      if(contagensTela&&contagensTela.nick===nick){
+        contagensTela.seguidores=Math.max(0,
+          (Number(contagensTela.seguidores)||0)+(vaiSeguir?1:-1));
+        gravarJ("arcus_contagens_v2_"+nick,contagensTela);
+        pintarContagensTela();
+      }
       if(typeof toast==="function")
         toast(vaiSeguir?"Agora você segue @"+nick:"Você deixou de seguir @"+nick);
       /* recontagem completa corrige; se falhar, cache otimista fica */
@@ -18723,6 +18810,7 @@ function arcusPodePersistirContagem(leituraCompleta){
       if(cAlvo&&contagensTela&&contagensTela.nick===nick){
         contagensTela.seguidores=cAlvo.seguidores.length;
         contagensTela.seguindo=cAlvo.seguindoPessoas.length;
+        gravarJ("arcus_contagens_v2_"+nick,contagensTela);
         pintarContagensTela();
       }
       if(btn&&btn.isConnected){
@@ -19722,6 +19810,12 @@ function arcusPodePersistirContagem(leituraCompleta){
             window.__souArcusOficial=true;
             window.__arcusContaOficial=true;
             comentarComo="arcus";
+            /* admin vinculado mantem o perfil PESSOAL (nome/@/foto
+               proprios, dados 100% separados do oficial): trocar
+               pelos dados do @arcus fazia a foto do Henrique sumir
+               ao entrar com Google. So a conta vinculada nao-admin
+               (login por fora) entra como oficial. */
+            if(typeof ehAdmin!=="undefined"&&ehAdmin) return r;
             try{
               meuNome=oficial.nome||"Arcus";
               meuUsuario=oficialNick;
