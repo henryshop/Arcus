@@ -8,8 +8,8 @@
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#17102b">
 <meta name="referrer" content="strict-origin-when-cross-origin">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.googleusercontent.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://www.gstatic.com https://arcus-a8967.firebaseapp.com https://apis.google.com; frame-src https://arcus-a8967.firebaseapp.com https://accounts.google.com; child-src https://arcus-a8967.firebaseapp.com https://accounts.google.com; object-src 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com">
-<script>window.ARCUS_VERSAO = "2026-12-18 08:30";</script>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.googleusercontent.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://www.gstatic.com https://arcus-a8967.firebaseapp.com https://apis.google.com; frame-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; child-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; object-src 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com">
+<script>window.ARCUS_VERSAO = "2026-12-18 08:35";</script>
 <script>
 /* ===== lote1 XSS: validacao/escape de tudo que vem do Firestore/usuario ===== */
 function escTextoArcus(v){ return String(v==null?"":v).replace(/[&<>"']/g,function(c){
@@ -508,28 +508,30 @@ async function entrarGoogle(destino){
       toast("Pra entrar com Google, abra o Arcus no navegador do celular (menu ⋯ → Abrir no navegador). Aqui dentro o Google bloqueia.");
       return;
     }
-    const pwa=window.matchMedia&&window.matchMedia("(display-mode: standalone)").matches
-      || window.navigator.standalone===true;
-    if(pwa){
-      /* popup nao funciona bem em PWA instalado: redirect */
-      try{ sessionStorage.setItem("arcus_google_destino",destino||"gratis"); }catch(e){}
-      await auth.signInWithRedirect(provedor);
-      return;
-    }
+    /* Popup primeiro SEMPRE, inclusive PWA instalado: o redirect
+       volta pelo authDomain (firebaseapp.com, outro dominio) e com
+       cookie de terceiro bloqueado o retorno chega sem usuario --
+       seletor abre, escolhe, carrega e cai no login sem entrar.
+       Redirect so quando o navegador nem deixa abrir popup. */
+    try{ await auth.setPersistence(firebase.auth.Auth.Persistence.LOCAL); }catch(e){}
     let cred;
     try{ cred = await auth.signInWithPopup(provedor); }
     catch(e){
       if(e&&(e.code==="auth/popup-blocked"||e.code==="auth/operation-not-supported-in-this-environment"
-        ||e.code==="auth/cancelled-popup-request"
-        ||(e.code==="auth/internal-error"&&!sessionStorage.getItem("arcus_google_redirect_tentou")))){
-        try{ sessionStorage.setItem("arcus_google_redirect_tentou","1"); }catch(err){}
-        try{ sessionStorage.setItem("arcus_google_destino",destino||"gratis"); }catch(err){}
+        ||e.code==="auth/cancelled-popup-request")){
+        /* destino em localStorage tambem: sessionStorage pode nao
+           sobreviver a ida/volta do redirect no celular */
+        try{ sessionStorage.setItem("arcus_google_destino",destino||"gratis");
+          localStorage.setItem("arcus_google_destino",
+            JSON.stringify({destino:destino||"gratis",em:Date.now()})); }catch(err){}
         await auth.signInWithRedirect(provedor);
         return;
       }
       throw e;
     }
-    try{ sessionStorage.removeItem("arcus_google_redirect_tentou"); }catch(e){}
+    try{ sessionStorage.removeItem("arcus_google_redirect_tentou");
+      sessionStorage.removeItem("arcus_google_destino");
+      localStorage.removeItem("arcus_google_destino"); }catch(e){}
     const ref = db.collection("usuarios").doc(cred.user.uid);
     if(window.__arcusPrepararConta) __arcusPrepararConta(cred.user.uid);
     if(!(await ref.get()).exists){
@@ -1285,7 +1287,8 @@ async function removerFotoPerfil(){
   telaEditarPerfil();
 }
 async function removerBannerPerfil(){
-  if(!confirm("Remover seu banner?")) return;
+  /* sem confirm() nativo: em navegador embutido ele some sem
+     efeito nem aviso; remover e reversivel e o toast confirma */
   if(window.__arcusContaOficial===true){
     try{ if(await window.__arcusImagemOficial("banner","")) toast("Banner removido"); }
     catch(e){ toast("Não consegui remover — confere a internet e as regras"); }
@@ -2517,6 +2520,11 @@ async function telaPerfil(){
       <button class="btn" style="width:100%" onclick="ativarPremium()">${plano==="premium" ? "Renovar somando os dias" : "Ativar plano Premium"}</button>
     </div>
 
+    <h2>Notificações</h2>
+    <button class="item" style="width:100%;text-align:left" onclick="estudioAba='notificacoes';aba='estudio';marcarAba('estudio');telaEstudio()">
+      <div style="flex:1"><h4>Notificações</h4><p>Seguidores novos, respostas e avisos das suas obras</p></div>
+      <span style="font-size:20px;color:var(--muted)">›</span>
+    </button>
     <h2>Configurações</h2>
     <div class="lista">
       ${usuarioAtual && !usuarioAtual.emailVerified ? `<div class="item" style="flex-direction:column;align-items:stretch;gap:10px">
@@ -3394,12 +3402,24 @@ function entrarApp(){
 /* ============ INÍCIO DO APP ============ */
 if(auth){
   auth.getRedirectResult().then(async cred=>{
+    let destinoSalvo=null;
+    try{ destinoSalvo=JSON.parse(localStorage.getItem("arcus_google_destino")||"null"); }catch(e){}
     if(!cred||!cred.user){
-      try{ sessionStorage.removeItem("arcus_google_destino"); }catch(e){}
+      /* voltou do redirect sem usuario (cookie de terceiro
+         bloqueado no authDomain): avisa em vez de cair no login
+         em silencio, e limpa a marca pra nao repetir o aviso */
+      const voltouDoGoogle=destinoSalvo&&Date.now()-(Number(destinoSalvo.em)||0)<10*60*1000;
+      try{ sessionStorage.removeItem("arcus_google_destino");
+        localStorage.removeItem("arcus_google_destino"); }catch(e){}
+      if(voltouDoGoogle&&!auth.currentUser)
+        setTimeout(()=>{ if(!usuarioAtual&&!dentroDoApp)
+          toast("O Google voltou sem concluir o login neste navegador. Tenta de novo ou entra com e-mail e senha."); },600);
       return; }
     let destino="gratis";
-    try{ destino=sessionStorage.getItem("arcus_google_destino")||"gratis";
-      sessionStorage.removeItem("arcus_google_destino"); }catch(e){}
+    try{ destino=sessionStorage.getItem("arcus_google_destino")
+        ||(destinoSalvo&&destinoSalvo.destino)||"gratis";
+      sessionStorage.removeItem("arcus_google_destino");
+      localStorage.removeItem("arcus_google_destino"); }catch(e){}
     /* redirect + onAuthStateChanged nao entram duas vezes nem
        abrem assinatura atrasada numa volta posterior */
     let jaProcessado=false;
@@ -3654,7 +3674,7 @@ criarObra = async () => {
       const criado=await db.runTransaction(async tx=>{
         const ref=obraRef(cand);
         if((await tx.get(ref)).exists) return false;
-        tx.set(ref,{autorUid:usuarioAtual.uid, autora:meuUsuario, titulo, genero, area:areaPublicar, status:"rascunho", capitulos:0, sinopse:"", criadoEm:Date.now()});
+        tx.set(ref,{autorUid:usuarioAtual.uid, autora:meuUsuario, titulo, genero, area:areaPublicar, status:"rascunho", catalogo:false, capitulos:0, paginasCaps:[], paginasTotal:0, sinopse:"", criadoEm:Date.now(), atualizadoEm:Date.now()});
         return true;
       });
       if(criado) id=cand;
@@ -10057,9 +10077,8 @@ telaPerfilAutora = async nick => {
   }
 
   tirarDaEstante=id=>{
-    const livro=(typeof LIVROS!=="undefined"?LIVROS:[]).find(l=>String(l.id)===String(id));
-    const titulo=livro?livro.titulo:"este livro";
-    if(!confirm('Tirar "'+titulo+'" da estante?')) return;
+    /* sem confirm() nativo (some em navegador embutido sem
+       efeito): tirar e reversivel relendo o livro, toast confirma */
     const rem=removidosEstante();
     rem.add(String(id));
     gravarRemovidosEstante(rem);
@@ -15947,10 +15966,11 @@ telaPerfilAutora = async nick => {
       pintarEstrelas(n);
       registrarMinhaNota(n);
       if(typeof votar==="function") votar({nota:n});
+      if(typeof toast==="function") toast("Avaliação salva: "+n+"★");
     };
   }
   window.tirarAvaliacao=function(){
-    if(!confirm("Você deseja tirar a sua avaliação?")) return;
+    /* sem confirm() nativo: some em navegador embutido */
     pintarEstrelas(0);
     registrarMinhaNota(0);
     if(typeof votar==="function") votar({nota:0});
@@ -15997,7 +16017,7 @@ telaPerfilAutora = async nick => {
             carregarMapaPerfis()
           ]);
           var res=await Promise.race([busca,
-            new Promise(function(r){ setTimeout(function(){r(null);},cache?1500:3500); })]);
+            new Promise(function(r){ setTimeout(function(){r(null);},cache?700:1200); })]);
           if(!res) busca.then(function(resTarde){
             /* numero fresco tardio repinta se ainda e a mesma obra */
             if((typeof livroAberto!=="undefined"?livroAberto:null)!==id) return;
@@ -16064,7 +16084,7 @@ telaPerfilAutora = async nick => {
         varrerNicksAntigos(mapa);
       }catch(e){}
       await Promise.race([corrigirComentarios(id),
-        new Promise(function(r){ setTimeout(r,800); })]);
+        new Promise(function(r){ setTimeout(r,300); })]);
       pintarNumerosObra(dados);
       if(teste&&teste.esconderLoadingFinal) teste.esconderLoadingFinal();
       return r;
@@ -18664,6 +18684,17 @@ function arcusPodePersistirContagem(leituraCompleta){
            pre-semeado e a contagem nao duplica */
         await db.collection("seguir").doc(uidDela||nick)
           .set({seguidores:op},{merge:true});
+        /* legado seguir/{nick}: a contagem mescla nick+uid, entao
+           deixar de seguir so no doc uid ressuscitava o contador */
+        if(!vaiSeguir&&uidDela&&nick&&uidDela!==nick){
+          try{
+            var snapLegado=await db.collection("seguir").doc(nick).get();
+            if(snapLegado.exists
+              &&((snapLegado.data()||{}).seguidores||[]).indexOf(identidadeSeguir)>=0)
+              await db.collection("seguir").doc(nick)
+                .set({seguidores:FV.arrayRemove(identidadeSeguir)},{merge:true});
+          }catch(eLegado){}
+        }
         if(typeof invalidarFonteUnica==="function") invalidarFonteUnica("seguir:");
         if(vaiSeguir&&typeof meuUsuario!=="undefined"){
           /* id deterministico: seguir/deixar/seguir nao farma
