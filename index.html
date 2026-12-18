@@ -9,7 +9,7 @@
 <meta name="theme-color" content="#17102b">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.googleusercontent.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://www.gstatic.com https://arcus-a8967.firebaseapp.com https://apis.google.com; frame-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; child-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; object-src 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com">
-<script>window.ARCUS_VERSAO = "2026-12-18 16:32";</script>
+<script>window.ARCUS_VERSAO = "2026-12-18 16:42";</script>
 <script>
 /* ===== lote1 XSS: validacao/escape de tudo que vem do Firestore/usuario ===== */
 function escTextoArcus(v){ return String(v==null?"":v).replace(/[&<>"']/g,function(c){
@@ -17530,6 +17530,7 @@ window.__arcusLimitePuro=(function(){
                id da nuvem no teto -- registrar negado pra sempre,
                com 0 de 3 na tela, mesmo com a regra certa. */
             cache.estado=P.mesclar(dados.limiteDiario,cache.estado,dia);
+            cache.nuvemLimite=dados.limiteDiario||null;
             cache.confirmadoNuvem=true;
           }
           if(snapInd){
@@ -17562,6 +17563,30 @@ window.__arcusLimitePuro=(function(){
     })();
     return carregando;
   }
+  /* payload do limite SEMPRE superconjunto do que esta na nuvem:
+     a regra exige lista so crescer no mesmo dia; cache local
+     envenenado (tentativas negadas em contos) enchia o teto de 4
+     no normalizar e derrubava id da nuvem em abertos -- payload
+     encolhia e registrar era negado pra sempre, 0 de 3 na tela.
+     Ordem de preenchimento: nuvem (contos+abertos), abertos
+     locais (registro novo), contos locais por ultimo (veneno
+     local cai primeiro, id da nuvem nunca cai). */
+  function payloadLimiteSeguro(nuvem,estadoLocal,diaHoje){
+    var fill=[];
+    function push(id){ id=String(id);
+      if(id.length<=200&&fill.indexOf(id)<0&&fill.length<4) fill.push(id); }
+    var nContos=(nuvem&&nuvem.dia===diaHoje&&Array.isArray(nuvem.contos))?nuvem.contos:[];
+    var nAbertos=(nuvem&&nuvem.dia===diaHoje&&Array.isArray(nuvem.abertos))?nuvem.abertos:[];
+    nContos.forEach(push); nAbertos.forEach(push);
+    (estadoLocal.abertos||[]).forEach(push);
+    (estadoLocal.contos||[]).forEach(push);
+    var emContos={},emAbertos={};
+    nContos.concat(estadoLocal.contos||[]).forEach(function(id){ emContos[String(id)]=1; });
+    nAbertos.concat(estadoLocal.abertos||[]).forEach(function(id){ emAbertos[String(id)]=1; });
+    return {dia:diaHoje,
+      contos:fill.filter(function(id){ return emContos[id]; }),
+      abertos:fill.filter(function(id){ return emAbertos[id]; })};
+  }
   function salvarContadorNuvem(){
     /* forma exata da regra: {dia,contos,abertos}, dia de Manaus
        de HOJE na hora de gravar (cache de ontem/meia-noite ou dia
@@ -17574,11 +17599,22 @@ window.__arcusLimitePuro=(function(){
     }
     salvarCacheLocal();
     try{
-      if(typeof db!=="undefined"&&db&&cache&&cache.uid)
-        return db.collection("usuarios").doc(cache.uid)
-          .set({limiteDiario:{dia:cache.estado.dia,
-            contos:cache.estado.contos,
-            abertos:cache.estado.abertos||[]}},{merge:true});
+      if(typeof db!=="undefined"&&db&&cache&&cache.uid){
+        var ref=db.collection("usuarios").doc(cache.uid);
+        /* rele a nuvem antes de gravar: garante superconjunto do
+           estado ATUAL do banco, nao so do ultimo carregamento;
+           se a releitura falhar, vale o nuvemLimite conhecido */
+        return ref.get({source:"server"}).catch(function(){ return null; })
+          .then(function(doc){
+            var nuvem=(doc&&doc.exists)?(doc.data()||{}).limiteDiario
+              :cache.nuvemLimite;
+            var payload=payloadLimiteSeguro(nuvem,cache.estado,cache.dia);
+            cache.estado=payload;
+            salvarCacheLocal();
+            return ref.set({limiteDiario:payload},{merge:true})
+              .then(function(){ cache.nuvemLimite=payload; });
+          });
+      }
     }catch(e){ return Promise.reject(e); }
     return Promise.resolve();
   }
@@ -17661,8 +17697,11 @@ window.__arcusLimitePuro=(function(){
             carregarLimite(false),
             new Promise(function(r){ setTimeout(function(){ r(cache); },8000); })
           ]);
-          var jaContado=estado&&estado.estado
-            &&estado.estado.contos.indexOf(String(livro.id))>=0;
+          var jaContado=estado&&estado.nuvemLimite
+            &&estado.nuvemLimite.dia===P.diaLocal()
+            &&Array.isArray(estado.nuvemLimite.contos)
+            &&estado.nuvemLimite.contos.map(String)
+              .indexOf(String(livro.id))>=0;
           /* fail-closed: conto NOVO so abre com limite confirmado
              na nuvem (cache local lento nao libera o 4o); reler
              conto ja contado continua liberado offline */
