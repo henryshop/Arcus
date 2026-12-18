@@ -9,7 +9,7 @@
 <meta name="theme-color" content="#17102b">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.googleusercontent.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://www.gstatic.com https://arcus-a8967.firebaseapp.com https://apis.google.com; frame-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; child-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; object-src 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com">
-<script>window.ARCUS_VERSAO = "2026-12-18 16:55";</script>
+<script>window.ARCUS_VERSAO = "2026-12-18 17:27";</script>
 <script>
 /* ===== lote1 XSS: validacao/escape de tudo que vem do Firestore/usuario ===== */
 function escTextoArcus(v){ return String(v==null?"":v).replace(/[&<>"']/g,function(c){
@@ -17345,7 +17345,9 @@ telaPerfilAutora = async nick => {
    (arcus_limite2_). Gravacao e segundo plano: se falhar, leitura
    nao trava e a contagem local continua valendo no aparelho.
    3 contos/dia conta gratis, +1 com indicacao de conta nova no
-   dia, renova meia-noite de Manaus. Mecanismo velho (abertos,
+   dia, renova meia-noite de Manaus. Conto so conta ao PASSAR da
+   metade das paginas totais: abrir/espiar e desistir antes da
+   metade nao gasta vaga. Mecanismo velho (abertos,
    registro previo em usuarios.limiteDiario, relogio do servidor,
    trava na regra do capitulo) foi apagado. */
 window.__arcusLimitePuro=(function(){
@@ -17379,8 +17381,14 @@ window.__arcusLimitePuro=(function(){
     if(estado.contos.indexOf(String(o.livro.id))>=0) return true;
     return estado.contos.length<limite(o.bonusHoje);
   }
+  /* posicao = pagina global atual (1..total). Exatamente na
+     metade ainda nao conta; passou da metade, conta. */
+  function passouMetade(posicao,total){
+    posicao=Number(posicao)||0; total=Number(total)||0;
+    return total>0&&posicao>total/2;
+  }
   return {diaLocal:diaLocal,normalizar:normalizar,mesclar:mesclar,
-    limite:limite,podeLer:podeLer};
+    limite:limite,podeLer:podeLer,passouMetade:passouMetade};
 })();
 </script>
 
@@ -17471,7 +17479,7 @@ window.__arcusLimitePuro=(function(){
     var dia=P.diaLocal();
     cache.estado=P.normalizar(cache.estado,dia); cache.dia=dia;
     if(cache.estado.contos.indexOf(String(id))<0
-      &&cache.estado.contos.length<4)
+      &&cache.estado.contos.length<P.limite(cache.bonusHoje))
       cache.estado.contos.push(String(id));
     salvarCacheLocal(); atualizarSecaoLimite();
     try{
@@ -17545,7 +17553,8 @@ window.__arcusLimitePuro=(function(){
     document.body.appendChild(fundo);
   }
 
-  /* ---------- abrir conto: confere contagem, conta, abre ---------- */
+  /* ---------- abrir conto: confere limite cheio e abre; a
+     contagem so acontece ao passar da metade (hook abaixo) --- */
   if(typeof telaLeitor==="function"){
     var leitorAntesLimite=telaLeitor;
     telaLeitor=async function(id){
@@ -17564,11 +17573,64 @@ window.__arcusLimitePuro=(function(){
             mostrarBalaoLimite();
             return;
           }
-          registrarConto(livro.id);
         }
       }catch(e){ /* erro de contagem nunca trava a leitura */ }
       if(aberturaLeitor!==window.__aberturaLeitorArcus) return;
       return leitorAntesLimite(id);
+    };
+  }
+
+  /* ---------- contar so ao passar da metade do conto ---------- */
+  function conferirMetade(livro,cap,pag){
+    try{
+      if(!livro||livro.area!=="gratis"||ehPremium()||!uidAtual()) return;
+      if(livro.autorUid&&livro.autorUid===uidAtual()) return;
+      if(!cache||cache.uid!==uidAtual()||cache.dia!==P.diaLocal()){
+        carregarLimite(false).then(function(){
+          conferirMetade(livro,cap,pag); }).catch(function(){});
+        return;
+      }
+      if(cache.estado.contos.indexOf(String(livro.id))>=0) return;
+      /* total so vale se confiavel: paginasCaps completos,
+         paginasTotal da obra, ou textos todos carregados (ai
+         arcusTotalPaginasObra calcula e preenche paginasCaps).
+         Soma parcial de capitulos NAO e total: contaria antes
+         da metade real. Sem total confiavel, nao conta ainda. */
+      var caps=Array.isArray(livro.paginasCaps)?livro.paginasCaps:[];
+      var totalCaps=Number(livro.total||livro.capitulos)||0;
+      var capsCompletos=totalCaps>0&&caps.length>=totalCaps
+        &&caps.slice(0,totalCaps).every(function(v){return Number(v)>0;});
+      var total=0;
+      if(capsCompletos)
+        total=caps.slice(0,totalCaps).reduce(function(a,b){
+          return a+(Number(b)||0); },0);
+      else if(Number(livro.paginasTotal)>0) total=Number(livro.paginasTotal);
+      else{
+        try{ total=(typeof arcusTotalPaginasObra==="function"
+          ?arcusTotalPaginasObra(livro):0)||0; }catch(e){}
+        caps=Array.isArray(livro.paginasCaps)?livro.paginasCaps:[];
+        capsCompletos=totalCaps>0&&caps.length>=totalCaps
+          &&caps.slice(0,totalCaps).every(function(v){return Number(v)>0;});
+        if(!capsCompletos) total=0;
+      }
+      if(!(total>0)) return;
+      var antes=0;
+      for(var i=0;i<cap-1;i++) antes+=Number(caps[i])||0;
+      /* capitulo anterior sem paginasCaps conhecido subestima a
+         posicao: conta mais tarde, nunca antes da metade real */
+      var posicao=antes+pag+1;
+      if(P.passouMetade(posicao,total)) registrarConto(livro.id);
+    }catch(e){ /* contagem nunca trava a leitura */ }
+  }
+  if(typeof desenharPagina==="function"){
+    var desenharAntesLimite=desenharPagina;
+    desenharPagina=function(){
+      var r=desenharAntesLimite();
+      try{
+        if(typeof livroAtual!=="undefined"&&livroAtual)
+          conferirMetade(livroAtual,capituloAtual,paginaAtual);
+      }catch(e){}
+      return r;
     };
   }
 
