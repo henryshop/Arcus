@@ -9,7 +9,7 @@
 <meta name="theme-color" content="#17102b">
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.googleusercontent.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://www.gstatic.com; object-src 'none'; base-uri 'self'; form-action 'self'">
-<script>window.ARCUS_VERSAO = "2026-12-17 19:12";</script>
+<script>window.ARCUS_VERSAO = "2026-12-17 19:27";</script>
 <script>
 /* ===== lote1 XSS: validacao/escape de tudo que vem do Firestore/usuario ===== */
 function escTextoArcus(v){ return String(v==null?"":v).replace(/[&<>"']/g,function(c){
@@ -10505,7 +10505,7 @@ telaPerfilAutora = async nick => {
      Contenteditable sobre spans absolutos foi apagado: era a causa
      unica do fantasma, das palavras fundidas, do apagar virando
      parenteses e do texto duplicando ao lado da imagem. */
-  let imagensAtual=[], imagemSel=-1, imagemSelId=null, timerRasc=null, geracaoRascunho=0;
+  let imagensAtual=[], imagemSel=-1, imagemSelId=null, timerRasc=null, timerFilaLocal=null, geracaoRascunho=0;
   const geracaoRascPorChave={}; /* geracao por capitulo: editar outro nao descarta este */
   let rascPendentes={}, rascEnvioAtual=null, timerRetryRasc=null;
   let geracaoAberturaEditor=0, salvandoCapituloEditor=false;
@@ -11493,23 +11493,14 @@ telaPerfilAutora = async nick => {
     }
     segmentosDesenho.forEach((seg,i)=>{
       if(seg.branco) return;
-      let htmlSeg;
-      if(seg.justificar&&!seg.quebra){
-        let estSeg=estadoFmtEditor(seg.ini);
-        htmlSeg=seg.texto.split(" ").map(tok=>{
-          const h="<span>"+htmlFormatadoEditor(tok,estSeg)+"</span>";
-          estSeg=Object.assign({},estSeg);
-          for(const c of tok){
-            if(c==="\uE010")estSeg.negrito=true; else if(c==="\uE011")estSeg.negrito=false;
-            else if(c==="\uE012")estSeg.italico=true; else if(c==="\uE013")estSeg.italico=false;
-            else if(c==="\uE014")estSeg.sublinhado=true; else if(c==="\uE015")estSeg.sublinhado=false; }
-          return h; }).join("");
-      }else htmlSeg=htmlFormatadoEditor(seg.texto,estadoFmtEditor(seg.ini));
+      /* sem flex/space-between: espacava as palavras mas caret e
+         toque medem sequencial (e o textContent sem espacos quebrava
+         fronteirasGlifos) -- linha esticava e cursor pulava */
       desejados.push({chave:"seg"+i,tag:"span",seg:seg,
-        html:htmlSeg,
+        html:htmlFormatadoEditor(seg.texto,estadoFmtEditor(seg.ini)),
         estilo:"position:absolute;left:"+seg.esq.toFixed(1)+"px;top:"+seg.y.toFixed(1)
           +"px;width:"+(seg.dir-seg.esq).toFixed(1)+"px;height:"+(seg.altura||geo.linha).toFixed(1)
-          +"px;display:flex;"+(seg.justificar&&!seg.quebra?"justify-content:space-between;":"justify-content:flex-start;")
+          +"px;"
           +(seg.quebra?"white-space:normal;overflow-wrap:anywhere;word-break:break-all;":"white-space:nowrap;")
           +"text-align:left;font-family:Georgia,'Times New Roman',serif;font-size:"
           +geo.fonte.toFixed(2)+"px;line-height:"+geo.linha.toFixed(1)+"px;color:#33261a;z-index:1;pointer-events:none"});
@@ -12099,17 +12090,23 @@ telaPerfilAutora = async nick => {
       paginas:paginasEditor.slice(),nome:nomeCapituloAtual,
       titulo:tituloCapituloAtual?JSON.parse(JSON.stringify(tituloCapituloAtual)):null,
       geracao:geracaoRascPorChave[chaveSalvarRasc],criadoEm:Date.now(),tentativas:0};
-    /* copia local imediata (sem quota); nuvem espera pausa maior,
-       flush ao sair/online continua imediato */
-    try{ persistirFilaLocal(rascPendentes[chaveSalvarRasc],
-      textoCapituloDe(paginasEditor,nomeCapituloAtual,tituloCapituloAtual)); }catch(e){}
+    /* copia local com pausa: textoCapituloDe repagina o capitulo
+       inteiro + grava localStorage -- a cada tecla travava a
+       digitacao (Gboard/cursor). Flush ao sair continua imediato. */
+    const snapLocal=rascPendentes[chaveSalvarRasc];
+    clearTimeout(timerFilaLocal);
+    timerFilaLocal=setTimeout(()=>{
+      if(rascPendentes[chaveSalvarRasc]!==snapLocal) return;
+      try{ persistirFilaLocal(snapLocal,
+        textoCapituloDe(snapLocal.paginas,snapLocal.nome,snapLocal.titulo)); }catch(e){}
+    },1200);
     clearTimeout(timerRasc);
     timerRasc=setTimeout(()=>enviarRascPendente(),8000);
   }
   function flushRascunhoSair(){
     const snaps=Object.values(rascPendentes);
     if(!snaps.length) return;
-    clearTimeout(timerRasc); clearTimeout(timerRetryRasc);
+    clearTimeout(timerRasc); clearTimeout(timerRetryRasc); clearTimeout(timerFilaLocal);
     snaps.forEach(snap=>{
       try{ persistirFilaLocal(snap,textoCapituloDe(snap.paginas,snap.nome,snap.titulo)); }catch(e){}
     });
@@ -14861,23 +14858,12 @@ telaPerfilAutora = async nick => {
       u:!!(estadoIni&&estadoIni.u)};
     var html=linhas.map(function(linha){
       return linha.segmentos.map(function(seg){
-        var justificar=linha.justificar&&seg.palavras.length>1;
-        var conteudo;
-        if(justificar){
-          conteudo=seg.palavras.map(function(p){
-            var h="<span>"+htmlFormatadoLayout(p,estadoLinha)+"</span>";
-            estadoLinha=estadoFmtToken(p,estadoLinha);
-            return h;
-          }).join("");
-        }else{
-          var junto=seg.palavras.join(" ");
-          conteudo=htmlFormatadoLayout(junto,estadoLinha);
-          estadoLinha=estadoFmtToken(junto,estadoLinha);
-        }
+        var junto=seg.palavras.join(" ");
+        var conteudo=htmlFormatadoLayout(junto,estadoLinha);
+        estadoLinha=estadoFmtToken(junto,estadoLinha);
         return '<span style="position:absolute;left:'+seg.esq.toFixed(1)+'px;top:'
           +linha.y.toFixed(1)+'px;width:'+(seg.dir-seg.esq).toFixed(1)+'px;height:'
-          +(seg.altura||geo.linha).toFixed(1)+'px;display:flex;'
-          +(justificar?"justify-content:space-between;":"justify-content:flex-start;")
+          +(seg.altura||geo.linha).toFixed(1)+'px;'
           +(seg.quebra?"white-space:normal;overflow-wrap:anywhere;word-break:break-all;":"white-space:nowrap;")
           +'font-family:Georgia,\'Times New Roman\',serif;font-size:'
           +geo.fonte+'px;line-height:'+geo.linha.toFixed(1)+'px;z-index:1">'
