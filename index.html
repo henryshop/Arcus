@@ -9,7 +9,7 @@
 <meta name="theme-color" content="#17102b">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.googleusercontent.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://www.gstatic.com https://arcus-a8967.firebaseapp.com https://apis.google.com; frame-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; child-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; object-src 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com">
-<script>window.ARCUS_VERSAO = "2026-12-18 09:28";</script>
+<script>window.ARCUS_VERSAO = "2026-12-18 09:40";</script>
 <script>
 /* ===== lote1 XSS: validacao/escape de tudo que vem do Firestore/usuario ===== */
 function escTextoArcus(v){ return String(v==null?"":v).replace(/[&<>"']/g,function(c){
@@ -619,6 +619,11 @@ async function sairConta(){
   location.reload();
 }
 let sessaoRestaurada = false;
+const bootAuthEm = Date.now();
+let timerLoginBoot = null;
+function temSessaoSalvaArcus(){
+  try{ return !!localStorage.getItem("arcus_ultima_conta"); }catch(e){ return false; }
+}
 let bloqueioConta = "";
 let premiumOrigem = ""; /* assinatura | cortesia | admin | '' */
 let escutaBloqueioUid = "", cancelarEscutaBloqueio = null;
@@ -634,10 +639,27 @@ if(auth) auth.onAuthStateChanged(async u=>{
       cancelarEscutaBloqueio=null; escutaBloqueioUid=""; }
     ehAdmin = false; plano = "gratis"; window.__ultimoAcessoGravado="";
     if(window.__arcusOfflineFantasma && dentroDoApp) return; /* leitura offline nao expulsa */
+    /* boot/update com sessao salva: o 1o disparo pode vir null
+       transitorio e o usuario chega segundos depois (visto no
+       celular: bem-vindo ~3s e entrou sozinho). Com pista de
+       sessao neste aparelho, segura SO o carregando ate 6s do
+       boot; deslogado de verdade (sair apaga a pista) cai no
+       login na hora, e quem ja estava dentro idem. */
+    if(!dentroDoApp && !sessaoRestaurada && temSessaoSalvaArcus()
+       && Date.now()-bootAuthEm<6000){
+      clearTimeout(timerLoginBoot);
+      timerLoginBoot=setTimeout(()=>{
+        if(!usuarioAtual && !dentroDoApp){
+          sessaoRestaurada = true; telaLogin();
+        }
+      }, Math.max(0,6000-(Date.now()-bootAuthEm)));
+      return;
+    }
     if(dentroDoApp || !sessaoRestaurada){ dentroDoApp = false; sessaoRestaurada = true; telaLogin(); }
     return;
   }
   sessaoRestaurada = true;
+  clearTimeout(timerLoginBoot);
   try{ localStorage.setItem("arcus_ultima_conta", u.uid); }catch(e){}
   ehAdmin = ehAdminDe(u);
   if(db && window.__ultimoAcessoGravado!==u.uid){
@@ -3631,6 +3653,16 @@ async function carregarObrasReal(){
       LIVROS.push({id, nuvem:true, atualizadoEm:x.atualizadoEm||0, autorUid:x.catalogo?"":x.autorUid, catalogo:!!x.catalogo, titulo:limpo(x.titulo), autora:x.catalogo?(function(){try{return JSON.parse(localStorage.getItem("arcus_oficial_nick")||'"arcus"')||"arcus";}catch(e){return "arcus";}})():limpo(x.autora), capa:/^(data:image\/|https:)[^'"<>\s]+$/.test(x.capa||"")?x.capa:"", genero:limpo(x.genero), area:x.area==="gratis"?"gratis":"paga",
         sinopse:esc(x.sinopse), lombada:x.lombada||"", total:Number(x.capitulos)||1, paginasCaps:Array.isArray(x.paginasCaps)?x.paginasCaps:null, paginas:Array.isArray(x.paginasCaps)?x.paginasCaps.reduce((a,b)=>a+(Number(b)||0),0):(Number(x.paginasTotal)||0), nota:0, likes:0, completo:!!x.completo,
         cor:/^[#\w\s(),.%-]+$/.test(x.cor||"")?x.cor:COR, data:new Date(Number(x.criadoEm)||Date.now()).toISOString(), lidas:salvo[id]||0, textos:{}}); });
+    /* voltar do editor/salvar: a lista do Estudio pintou com OBRAS
+       velho enquanto este carregamento corria e a obra sumia ate
+       tocar em Minhas obras de novo. Carregou = repinta a lista
+       se ela ainda esta na tela (nunca por cima do editor). */
+    try{
+      if(dentroDoApp&&aba==="estudio"&&estudioAba==="obras"
+         &&app&&app.innerHTML.includes("Estúdio da autora")
+         &&!document.getElementById("pagina-editor"))
+        telaEstudio();
+    }catch(e){}
     return true;
   }catch(e){ toast("Não consegui carregar as obras. Publique as regras novas"); return false; }
 }
@@ -5995,6 +6027,46 @@ async function moderar(id,status){
     listarObras(true);
   }catch(e){ falhou(e); }
 }
+/* previa da moderacao: capitulo renderizado como na leitura
+   (formatado, sem marcador interno). Antes despejava o texto cru
+   do banco: [quebras-v2] visivel, B/I/U invisivel e imagem em
+   base64 na tela de quem aprova. */
+function htmlCapituloRevisao(texto){
+  let limpo=String(texto||""), imagens=[], nome="", titulo=null;
+  try{
+    const parse=window.__arcusEditorTeste&&window.__arcusEditorTeste.parseImgs;
+    if(parse){ const r=parse(limpo); limpo=r.limpo; imagens=r.imagens||[];
+      nome=r.nome||""; titulo=r.titulo||null; }
+  }catch(e){}
+  /* marcador interno nunca visivel, mesmo se o parse nao rodar:
+     meta, imagem crua e PUA fora do B/I/U saem; E010-E015 ficam
+     pro render formatado consumir */
+  limpo=limpo.replace(/\[quebras-v2\]\n?/g,"")
+    .replace(/\[(nome-capitulo|titulo-capitulo):[^\]]*\]\n?/g,"")
+    .replace(/\[imagem:[^\]]*\]/g,"")
+    .replace(/[\uE000-\uE00F\uE016-\uE0FF]/g,"");
+  const L=window.__arcusLayout;
+  let corpo="";
+  if(L&&L.htmlFormatado){
+    let estado={b:false,i:false,u:false};
+    corpo=limpo.split(/\n{2,}/).map(par=>{
+      const h=L.htmlFormatado(par,estado);
+      if(L.estadoFmtToken) estado=L.estadoFmtToken(par,estado);
+      return par.replace(/[\uE010-\uE015\s]/g,"")
+        ? `<p style="white-space:pre-wrap;line-height:1.65;font-family:Georgia,'Times New Roman',serif">${h}</p>` : "";
+    }).join("");
+  }else{
+    corpo=`<p style="white-space:pre-wrap;line-height:1.65">${esc(limpo.replace(/[\uE010-\uE015]/g,""))}</p>`;
+  }
+  const tituloHtml=titulo&&titulo.texto
+    ? `<p style="text-align:center;font-weight:900;font-family:Georgia,serif">${esc(titulo.texto)}</p>`
+    : (nome?`<p class="muted" style="text-align:center">${esc(nome)}</p>`:"");
+  const imgsHtml=imagens.map(img=>{
+    const src=urlImgSegura(img.src);
+    return src?`<img src="${esc(src)}" alt="" style="width:100%;border-radius:10px;margin:8px 0">`:"";
+  }).join("");
+  return tituloHtml+corpo+imgsHtml;
+}
 async function revisar(id,total,tipo){
   if(!ehAdmin){ toast("Gestão é só para a moderação"); telaPerfil(); return; }
   const obraRev=[...gestaoObrasDados.analise,...gestaoObrasDados.bloqueado,...gestaoObrasDados.publicado]
@@ -6007,7 +6079,7 @@ async function revisar(id,total,tipo){
     + `${obraRev.catalogo?" · catálogo":""}</p>`
     + (obraRev.sinopse?`<p style="white-space:pre-wrap"><b>Sinopse:</b> ${esc(obraRev.sinopse)}</p>`:"")
     + (obraRev.motivo?`<p class="muted">Histórico: ${esc(obraRev.motivo)}${obraRev.moderacaoEm?" · "+dataGestao(obraRev.moderacaoEm):""}${obraRev.motivoProva?" — "+esc(obraRev.motivoProva):""}</p>`:"");
-  for(let n=1;n<=total;n++){ const c = (await capRef(id,n).get()).data(); html += `<h2>Capítulo ${n}</h2><p style="white-space:pre-wrap">${esc(c?.texto)}</p>`; }
+  for(let n=1;n<=total;n++){ const c = (await capRef(id,n).get()).data(); html += `<h2>Capítulo ${n}</h2>${htmlCapituloRevisao(c&&c.texto)}`; }
   const voltar = tipo && GESTAO_OBRAS_TITULOS[tipo]
     ? `<button class="voltar" onclick="telaGestaoObras('${tipo}')">← ${GESTAO_OBRAS_TITULOS[tipo]}</button>`
     : `<button class="voltar" onclick="telaGestao()">← Gestão</button>`;
@@ -9630,7 +9702,11 @@ telaPerfilAutora = async nick => {
     if(s) s.remove();
   }
   const telaLogin13=telaLogin;
-  telaLogin=(...args)=>{ tirarSplash13(); return telaLogin13(...args); };
+  /* login segurado no boot (sessao restaurando) nao tira o
+     splash: tirar revelava a tela de tras por segundos */
+  telaLogin=(...args)=>{ const r=telaLogin13(...args);
+    if(typeof sessaoRestaurada==="undefined"||sessaoRestaurada) tirarSplash13();
+    return r; };
   const entrarApp13=entrarApp;
   entrarApp=()=>{
     if(typeof bloqueioConta!=="undefined" && bloqueioConta && !ehAdmin){ tirarSplash13(); telaContaBloqueada(); return; }
@@ -10478,10 +10554,14 @@ telaPerfilAutora = async nick => {
     let html="", trecho="";
     const despejar=()=>{
       if(!trecho) return;
-      const estilo=(estado.negrito?"font-weight:800;":"")
+      /* negrito como <strong> 900 + sintese: span 800 na Georgia
+         sem face bold carregada saia invisivel no navegador real */
+      const estilo=(estado.negrito?"font-weight:900;font-synthesis:weight style;":"")
         +(estado.italico?"font-style:italic;":"")
         +(estado.sublinhado?"text-decoration:underline;":"");
-      html+=estilo?'<span style="'+estilo+'">'+esc(trecho)+"</span>":esc(trecho);
+      html+=estilo?(estado.negrito
+        ?'<strong style="'+estilo+'">'+esc(trecho)+"</strong>"
+        :'<span style="'+estilo+'">'+esc(trecho)+"</span>"):esc(trecho);
       trecho="";
     };
     for(const c of String(texto||"")){
@@ -11602,7 +11682,7 @@ telaPerfilAutora = async nick => {
           +"px;width:"+(seg.dir-seg.esq).toFixed(1)+"px;height:"+(seg.altura||geo.linha).toFixed(1)
           +"px;"
           +(seg.quebra?"white-space:normal;overflow-wrap:anywhere;word-break:break-all;":"white-space:nowrap;")
-          +"text-align:left;font-family:Georgia,'Times New Roman',serif;font-size:"
+          +"text-align:left;font-synthesis:weight style;font-family:Georgia,'Times New Roman',serif;font-size:"
           +geo.fonte.toFixed(2)+"px;line-height:"+geo.linha.toFixed(1)+"px;color:#33261a;z-index:1;pointer-events:none"});
     });
     if(!segmentosDesenho.some(seg=>!seg.branco)){
@@ -14950,9 +15030,14 @@ telaPerfilAutora = async nick => {
     var html="",trecho="";
     function despejar(){
       if(!trecho) return;
-      var estilo=(estado.b?"font-weight:800;":"")+(estado.i?"font-style:italic;":"")
+      /* idem editor: <strong> 900 + sintese, senao o negrito some
+         na Georgia sem face bold (moderação/leitura) */
+      var estilo=(estado.b?"font-weight:900;font-synthesis:weight style;":"")
+        +(estado.i?"font-style:italic;":"")
         +(estado.u?"text-decoration:underline;":"");
-      html+=estilo?'<span style="'+estilo+'">'+esc(trecho)+"</span>":esc(trecho);
+      html+=estilo?(estado.b
+        ?'<strong style="'+estilo+'">'+esc(trecho)+"</strong>"
+        :'<span style="'+estilo+'">'+esc(trecho)+"</span>"):esc(trecho);
       trecho="";
     }
     var t=String(texto||"").replace(/\n+$/,"");
