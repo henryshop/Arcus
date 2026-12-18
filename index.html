@@ -9,7 +9,7 @@
 <meta name="theme-color" content="#17102b">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.googleusercontent.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://www.gstatic.com https://arcus-a8967.firebaseapp.com https://apis.google.com; frame-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; child-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; object-src 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com">
-<script>window.ARCUS_VERSAO = "2026-12-18 10:35";</script>
+<script>window.ARCUS_VERSAO = "2026-12-18 10:52";</script>
 <script>
 /* ===== lote1 XSS: validacao/escape de tudo que vem do Firestore/usuario ===== */
 function escTextoArcus(v){ return String(v==null?"":v).replace(/[&<>"']/g,function(c){
@@ -11453,17 +11453,19 @@ telaPerfilAutora = async nick => {
         selIniEditor=palavra.ini; selFimEditor=palavra.fim;
         mostrarAlcaEditor=true;
         try{ if(navigator.vibrate) navigator.vibrate(10); }catch(err){}
-        sincronizarOculto(true); desenharFolhaEditor();
+        sincronizarOculto(document.activeElement===campoOcultoEditor()); desenharFolhaEditor();
       },230);
     });
-    el.addEventListener("pointermove",e=>{
+    const moverAlca=e=>{
       if(!gesto||e.pointerId!==gesto.id) return;
       e.preventDefault(); e.stopPropagation();
       /* tremida/parado segurando nao arrasta o cursor: so vira
          arrasto depois de sair da zona morta (e ai o segurar
          cancela). Depois de selecionar segurando, arrastar
          expande a partir da palavra, igual na folha. */
-      if(!gesto.movendo&&!gesto.porSegurar
+      /* tremida depois de selecionar segurando tambem nao mexe:
+         a selecao so muda quando o dedo anda de verdade */
+      if(!gesto.movendo
          &&Math.hypot(e.clientX-gesto.x,e.clientY-gesto.y)<=12) return;
       if(!gesto.movendo){
         gesto.movendo=true;
@@ -11484,22 +11486,33 @@ telaPerfilAutora = async nick => {
         selIniEditor=Math.min(gesto.ancoraIni,pos);
         selFimEditor=Math.max(gesto.ancoraFim,pos);
       }
-      else if(gesto.ponta==="ini") selIniEditor=Math.min(pos,selFimEditor);
-      else if(gesto.ponta==="fim") selFimEditor=Math.max(pos,selIniEditor);
+      else if(gesto.ponta==="ini"){
+        /* cruzar a outra ponta troca de ponta (tipo Android):
+           antes a selecao colapsava e a alca ficava presa */
+        if(pos>selFimEditor){ selIniEditor=selFimEditor; selFimEditor=pos; gesto.ponta="fim"; }
+        else selIniEditor=pos;
+      }
+      else if(gesto.ponta==="fim"){
+        if(pos<selIniEditor){ selFimEditor=selIniEditor; selIniEditor=pos; gesto.ponta="ini"; }
+        else selFimEditor=pos;
+      }
       else selIniEditor=selFimEditor=pos;
       mostrarAlcaEditor=true;
       cancelAnimationFrame(raf);
-      raf=requestAnimationFrame(()=>{ sincronizarOculto(true); desenharFolhaEditor(); });
-    });
+      raf=requestAnimationFrame(()=>{ sincronizarOculto(document.activeElement===campoOcultoEditor()); desenharFolhaEditor(); });
+    };
     const soltar=(e,cancelado)=>{
       if(!gesto||e.pointerId!==gesto.id) return;
       const g=gesto; gesto=null; cancelAnimationFrame(raf);
+      document.removeEventListener("pointermove",moverAlca,true);
+      document.removeEventListener("pointerup",soltarUp,true);
+      document.removeEventListener("pointercancel",soltarCancel,true);
       clearTimeout(g.timerSegurar);
       delete el.dataset.arrastando;
       /* palavra selecionada segurando fica selecionada ao soltar,
          sem o toque parado reposicionar por cima dela */
       if(g.porSegurar&&!g.movendo){
-        sincronizarOculto(true); desenharFolhaEditor(); return;
+        sincronizarOculto(document.activeElement===campoOcultoEditor()); desenharFolhaEditor(); return;
       }
       /* toque parado NA alca reposiciona no ponto tocado: a alca
          fica sobre a palavra de baixo e interceptava o toque
@@ -11513,22 +11526,38 @@ telaPerfilAutora = async nick => {
           const k=(r.width||360)/360;
           const pos=offsetPorPontoEditor((e.clientX-r.left)/k,
             (e.clientY-r.top)/k,1);
-          if(g.ponta==="ini") selIniEditor=Math.min(pos,selFimEditor);
-          else if(g.ponta==="fim") selFimEditor=Math.max(pos,selIniEditor);
+          if(g.ponta==="ini"){
+            if(pos>selFimEditor){ selIniEditor=selFimEditor; selFimEditor=pos; }
+            else selIniEditor=pos;
+          }
+          else if(g.ponta==="fim"){
+            if(pos<selIniEditor){ selFimEditor=selIniEditor; selIniEditor=pos; }
+            else selFimEditor=pos;
+          }
           else selIniEditor=selFimEditor=pos;
           mostrarAlcaEditor=true;
         }
       }
-      sincronizarOculto(true); desenharFolhaEditor();
+      sincronizarOculto(document.activeElement===campoOcultoEditor()); desenharFolhaEditor();
     };
-    el.addEventListener("pointerup",e=>soltar(e,false));
-    el.addEventListener("pointercancel",e=>soltar(e,true));
+    const soltarUp=e=>soltar(e,false);
+    const soltarCancel=e=>soltar(e,true);
+    /* gesto ouvido no DOCUMENTO, nao no no da alca: segurar na
+       alca do cursor cria a selecao e a repintura TROCA o no
+       (caret -> ini/fim); ouvindo no no removido, move/up nunca
+       chegavam, a selecao mudava sozinha e a alca ficava presa */
+    el.addEventListener("pointerdown",()=>{
+      if(!gesto) return;
+      document.addEventListener("pointermove",moverAlca,true);
+      document.addEventListener("pointerup",soltarUp,true);
+      document.addEventListener("pointercancel",soltarCancel,true);
+    });
   }
 
   /* lote1 selecao: botao tres pontinhos junto a selecao + menu
      Copiar/Recortar/Selecionar tudo (so a pagina atual: e a
      pagina que a pessoa esta vendo -- decisao do Henrique) */
-  let menuSelecaoAberto=false, selecaoTudoEditor=null;
+  let menuSelecaoAberto=false, selecaoTudoEditor=null, posicaoMenuSelecaoEditor=null;
   function tudoSelecionadoEditor(){
     const sel=selecaoEditor();
     return !!(selecaoTudoEditor
@@ -11618,7 +11647,7 @@ telaPerfilAutora = async nick => {
     /* tres pontinhos SO com selecao de verdade (segurar/selecionar):
        cursor parado numa palavra nao mostra menu nenhum */
     if(modoEditarImagem||sel.fim<=sel.ini){
-      menuSelecaoAberto=false;
+      menuSelecaoAberto=false; posicaoMenuSelecaoEditor=null;
       if(wrap) wrap.remove();
       return;
     }
@@ -11692,20 +11721,26 @@ telaPerfilAutora = async nick => {
     candidato(pos.x-btnW/2,pos.y-btnH-6);
     candidato(posFim.x-btnW/2,posFim.y+geo.linha+tamAlca+6);
     candidato(0,2); candidato(margemDir,2);
-    let melhor=null;
-    candidatos.forEach((c,ordem)=>{
-      /* perto da selecao conta: canto longe perde mesmo livre */
-      let custo=ordem+Math.hypot(c.x+btnW/2-(pos.x+posFim.x)/2,
-        c.y+btnH/2-(pos.y+posFim.y)/2);
-      retangulosEvitar.forEach(r=>{
-        const ox=Math.min(c.x+btnW,r.x+r.w)-Math.max(c.x,r.x);
-        const oy=Math.min(c.y+btnH,r.y+r.h)-Math.max(c.y,r.y);
-        if(ox>0&&oy>0) custo+=ox*oy*r.peso;
+    /* posicao CONGELADA na sessao de selecao: recalcular a cada
+       repintura fazia os pontinhos pularem esquerda/direita
+       enquanto a selecao crescia ou o teclado abria/fechava.
+       So escolhe de novo quando a selecao some e outra nasce. */
+    if(!posicaoMenuSelecaoEditor){
+      let melhor=null;
+      candidatos.forEach((c,ordem)=>{
+        let custo=ordem+Math.hypot(c.x+btnW/2-(pos.x+posFim.x)/2,
+          c.y+btnH/2-(pos.y+posFim.y)/2);
+        retangulosEvitar.forEach(r=>{
+          const ox=Math.min(c.x+btnW,r.x+r.w)-Math.max(c.x,r.x);
+          const oy=Math.min(c.y+btnH,r.y+r.h)-Math.max(c.y,r.y);
+          if(ox>0&&oy>0) custo+=ox*oy*r.peso+(r.peso>1?100000:0);
+        });
+        if(!melhor||custo<melhor.custo) melhor={x:c.x,y:c.y,custo:custo};
       });
-      if(!melhor||custo<melhor.custo) melhor={x:c.x,y:c.y,custo:custo};
-    });
-    wrap.style.left=melhor.x+"px";
-    wrap.style.top=melhor.y+"px";
+      posicaoMenuSelecaoEditor={x:melhor.x,y:melhor.y};
+    }
+    wrap.style.left=Math.max(0,Math.min(largCaixa-btnW,posicaoMenuSelecaoEditor.x))+"px";
+    wrap.style.top=Math.max(2,Math.min(altCaixa-btnH-2,posicaoMenuSelecaoEditor.y))+"px";
     const menu=wrap.querySelector("#menu-selecao-itens");
     if(menu){ menu.style.display=menuSelecaoAberto?"block":"none";
       const vvMenu=window.visualViewport;
@@ -11791,8 +11826,11 @@ telaPerfilAutora = async nick => {
       });
     }
     const taEditor=campoOcultoEditor();
+    /* alcas da SELECAO ficam mesmo com teclado fechado (blur):
+       antes sumiam e sobravam so os pontinhos (fantasma).
+       Alca do cursor sozinho continua so com foco. */
     const alcasVisiveis=mostrarAlcaEditor&&!compondoEditor&&!modoEditarImagem
-      &&taEditor&&document.activeElement===taEditor;
+      &&taEditor&&(document.activeElement===taEditor||selFimEditor>selIniEditor);
     const desenharAlca=(ponta,pos)=>{
       const tam=Math.max(30,34*k);
       const topoAlca=Math.min(pos.y+geo.linha-2*k,geo.paginaH-tam-2);
@@ -12819,7 +12857,7 @@ telaPerfilAutora = async nick => {
         selIniEditor=palavra.ini; selFimEditor=palavra.fim;
         mostrarAlcaEditor=true;
         try{ if(navigator.vibrate) navigator.vibrate(10); }catch(err){}
-        sincronizarOculto(true); desenharFolhaEditor();
+        sincronizarOculto(document.activeElement===ta); desenharFolhaEditor();
       },230);
     });
     folha.addEventListener("pointermove",e=>{
@@ -12828,6 +12866,8 @@ telaPerfilAutora = async nick => {
       /* dedo andou = nao e segurar: cancela a selecao por segurar
          antes dela nascer no meio da rolagem */
       if(Math.hypot(dx,dy)>10) clearTimeout(gestoFolha.timerSegurar);
+      /* palavra selecionada segurando: tremida nao encolhe/expande */
+      if(gestoFolha.porSegurar&&Math.hypot(dx,dy)<=12) return;
       if(!gestoFolha.selecionando){
         /* mouse seleciona em qualquer direcao; dedo/caneta so em
            arrasto bem horizontal (diagonal e rolagem, nao selecao:
@@ -12874,6 +12914,14 @@ telaPerfilAutora = async nick => {
       cancelAnimationFrame(rafToque);
       if(modoEditarImagem) return;
       if(g.selecionando){
+        /* segurar e soltar sem andar: selecao da palavra fica
+           como nasceu, sem recalcular pelo ponto de soltar */
+        if(g.porSegurar&&Math.hypot(e.clientX-g.x,e.clientY-g.y)<=12){
+          mostrarAlcaEditor=selFimEditor>selIniEditor;
+          ultimoToqueFolha=null;
+          sincronizarOculto(document.activeElement===ta);
+          desenharFolhaEditor(); return;
+        }
         /* ponta final pelo ponto onde o dedo SOLTOU, nao pelo
            ultimo pointermove */
         const posSolta=offsetDoToque(e);
@@ -12888,6 +12936,8 @@ telaPerfilAutora = async nick => {
            apagar/B/I/U agem sobre ela */
         mostrarAlcaEditor=selFimEditor>selIniEditor;
         ultimoToqueFolha=null;
+        sincronizarOculto(document.activeElement===ta);
+        desenharFolhaEditor(); return;
       }else{
         /* toque: cursor no ponto tocado + teclado + alca */
         if(Math.hypot(e.clientX-g.x,e.clientY-g.y)>12){
@@ -12914,7 +12964,8 @@ telaPerfilAutora = async nick => {
           ultimoToqueFolha={quando:agora,x:e.clientX,y:e.clientY};
         }
       }
-      sincronizarOculto(true);
+      sincronizarOculto(selFimEditor>selIniEditor
+        ? document.activeElement===ta : true);
       desenharFolhaEditor();
     });
     folha.addEventListener("pointercancel",()=>{
@@ -12925,7 +12976,7 @@ telaPerfilAutora = async nick => {
       const g=gestoFolha; gestoFolha=null;
       clearTimeout(g.timerSegurar);
       cancelAnimationFrame(rafToque);
-      if(g.porSegurar){ sincronizarOculto(true); desenharFolhaEditor(); return; }
+      if(g.porSegurar){ sincronizarOculto(document.activeElement===ta); desenharFolhaEditor(); return; }
       selIniEditor=g.selAntes[0]; selFimEditor=g.selAntes[1];
       sincronizarOculto(false);
       desenharFolhaEditor();
@@ -13005,7 +13056,10 @@ telaPerfilAutora = async nick => {
       desenharFolhaEditor();
     });
     ta.addEventListener("focus",()=>desenharFolhaEditor());
-    ta.addEventListener("blur",()=>{ mostrarAlcaEditor=false; setTimeout(()=>desenharFolhaEditor(),60); });
+    ta.addEventListener("blur",()=>{
+      if(selFimEditor<=selIniEditor) mostrarAlcaEditor=false;
+      setTimeout(()=>desenharFolhaEditor(),60);
+    });
     const controles=document.getElementById("img-controles");
     let rafSlider=0;
     const repaginarSlider=()=>{
@@ -13045,6 +13099,18 @@ telaPerfilAutora = async nick => {
       if(!imagensAtual.length) modoEditarImagem=false;
       desenharFolhaEditor(); salvarRascunho(); toast("Imagem excluída");
     });
+    if(!window.__arcusToqueForaEditor){
+      window.__arcusToqueForaEditor=true;
+      document.addEventListener("pointerdown",e=>{
+        if(!campoEditor()||selFimEditor<=selIniEditor) return;
+        const alvo=e.target;
+        if(alvo&&alvo.closest&&alvo.closest(
+          "#pagina-editor,#menu-selecao-editor,.btn-ferramenta,#editor-oculto")) return;
+        selIniEditor=selFimEditor=selIniEditor;
+        mostrarAlcaEditor=false; menuSelecaoAberto=false;
+        sincronizarOculto(false); desenharFolhaEditor();
+      },true);
+    }
     ligarViewportEditor();
     desenharFolhaEditor(); atualizarContador();
     requestAnimationFrame(()=>desenharFolhaEditor());
