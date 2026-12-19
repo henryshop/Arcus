@@ -9,7 +9,7 @@
 <meta name="theme-color" content="#17102b">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.googleusercontent.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://www.gstatic.com https://arcus-a8967.firebaseapp.com https://apis.google.com; frame-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; child-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; object-src 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com">
-<script>window.ARCUS_VERSAO = "2026-12-18 23:45";</script>
+<script>window.ARCUS_VERSAO = "2026-12-18 23:58";</script>
 <script>
 /* ===== lote1 XSS: validacao/escape de tudo que vem do Firestore/usuario ===== */
 function escTextoArcus(v){ return String(v==null?"":v).replace(/[&<>"']/g,function(c){
@@ -531,6 +531,7 @@ async function entrarGoogle(destino){
     try{ sessionStorage.removeItem("arcus_google_redirect_tentou");
       sessionStorage.removeItem("arcus_google_destino");
       localStorage.removeItem("arcus_google_destino"); }catch(e){}
+    usuarioAtual = cred.user;
     const ref = db.collection("usuarios").doc(cred.user.uid);
     if(window.__arcusPrepararConta) __arcusPrepararConta(cred.user.uid);
     if(!(await ref.get()).exists){
@@ -1864,8 +1865,10 @@ async function virarPaginaInterna(dir){
 /* CONFIG Pix do Premium: preencher com a chave da Nicoly quando
    ela passar (nunca inventar). PIX_NICOLY_QR: imagem do QR dela
    em data:image/...; vazio = placeholder "em configuracao". */
-let PIX_NICOLY = "";
-let PIX_NICOLY_QR = "";
+/* chave Pix da Nicoly passada pelo Henrique em 18/12; QR BR Code
+   gerado dela: R$10,00 fixo, recebedor NICOLY, cidade MANAUS */
+let PIX_NICOLY = "1775b3f4-4cbb-4575-ad36-e1edd6aba6f7";
+let PIX_NICOLY_QR = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAhIAAAISAQAAAACxRhsSAAAECUlEQVR42u2dXaqkQAyFw7iAWlJv3SW5AKGmtSrJKWcYBi7El8+HprW954Ickpz8af3Hx25ggAEGGGBcGIfN49NP+17Z+vf7dv1m8h/sc8Tpcd9yH9d9v+znBxhg/PO4WTeZ+OWpXJuM/Z7u7SJw64PA4+PjjIWnYFTxdFLviNObky3Ma562Pgl83fz9gKdg1PP0sqx3GDA4eU4mjhAhTm/LCk/BeJOnw2K2m5qn3jit7QxS4SkYr8Wng6enqQGNH27aDnaOYJb4FIxSnqbFnEb1fz7Q+2DU8jSPlYRhNt3Hh/K3bclt8UzBKItPnZjz26mnU+/3JSXgfwFPwajy+xmV3lI/E1HDsw9Fdd8iej9EF88UjKr4tLlIykzqEP3HtKee55/WNiMFeApGnd73AtTMPLm2msXTY+WuBwTEp2DU+v3+lEtJR6+RioQ6MpjFnoJRaE9vs6kVfLMsjz77UPZHGZVnCkYBT8OUTqXkfv9zhNRfaCuKivgUjFqehirS0FRbUGbXX+tavIKnYFTyNF25pPN7V/Mq2ahITsFTMAp5unJyrfTvYlmXwr/EtjxTMMp01BYp/j+apaWgOlqpvZtq/ApPwSjz+7bOmPQzuvi9PDUSUS0nVsifglEfn84aaSoqi57UpG3Gp0JbeApGUXw6M/nmnJyZ/LCn16Gd/T1y//AUjKr41KS0L8mpGOubNtabUfxmdBQYxX5fRqMiTfps7oum/qUPAJ6CUej3MxY1T5PmBJTHohoBMB8Fxit+P9NPzkRrp7Sb5Ji02lP0PhhlPM1pJ9OMfzacmpensqXKLPem8EzBqIlPc+RJe/hyYH+NT/MDvQ9GqY6KTH4mR7WgL6mrpf+P+BSMUnuapX25lhZzGeEjfwrGezzVFH+29GW1SsNVWfKDPQWjkqfu1Me13RtOF9H/F0OLjgKjUO+7UjJNjs5fTdL+3kXtUp+8FBh1PLVlyjkVVdfeFJmG3i2UP34fjDK/f0otX5tRnjoqKlPLqB88BaPKng4vrsMn2RPtpyZbpYLF8BSMenvqc6QZgeYqFB1IMd3cB0/BqOKp+3gn654EjuFoWXgqxhcdBUYxT32TxCm7ezN1utT3eY8EGK/4/WEYLSJVi/jU39Djyl+HTuEpGLU6SlaZ5wifLWtOc3pPaAtPwSizp7lP2mQJanafyDT0o/+U+j4YpfY0zKbOkZpZ9vjrhPSxLW0pPFMwKni6LW+G9DDg+b6T4e2b7qGibgpGKU/N1lfsra+RXLKrxKdgvM7TZUGf5PnXQmlnLhqMt3ma6yRyVV/2pEbaX4dUeKZglManucq8ZQ5q64+3RqGjwHhX7+eyCZ9BlXUSUajKZL8xbwpGGU9/euxggAEGGGD0/TfeemGLcEguLQAAAABJRU5ErkJggg==";
 let anexoSuporte = {premium:null, denuncia:null, bug:null, sugestao:null};
 let enviandoSuporte = false;
 function telaAssinar(){ desenharSuporte("premium"); }
@@ -1963,7 +1966,7 @@ function lerAnexoSuporte(input, chave){
   const nome = String(arq.name||"anexo").slice(0,120);
   if(!arq.type || arq.type.indexOf("image/")!==0){
     toast("Anexo só pode ser imagem (print ou foto)"); input.value=""; return; }
-  const uidLeitura = usuarioAtual ? usuarioAtual.uid : "";
+  const uidLeitura = (typeof auth!=="undefined"&&auth&&auth.currentUser) ? auth.currentUser.uid : (usuarioAtual ? usuarioAtual.uid : "");
   const img = new Image();
   img.onload = ()=>{
     const desenha = (lado, q)=>{
@@ -1979,25 +1982,58 @@ function lerAnexoSuporte(input, chave){
     if(url.length > 380000) url = desenha(700, 0.5);
     URL.revokeObjectURL(img.src);
     if(url.length > 380000){ toast("Essa imagem ficou grande demais pra anexar. Tenta um print menor"); input.value=""; return; }
-    if((usuarioAtual?usuarioAtual.uid:"") !== uidLeitura) return;
+    if((((typeof auth!=="undefined"&&auth&&auth.currentUser)?auth.currentUser.uid:(usuarioAtual?usuarioAtual.uid:""))) !== uidLeitura) return;
     anexoSuporte[chave] = {dataUrl:url, nome};
     if(info) info.textContent = "Anexo: "+nome+" (vai junto no envio)";
   };
   img.onerror = ()=>{ toast("Não consegui abrir essa imagem"); input.value=""; };
   img.src = URL.createObjectURL(arq);
 }
-function dadosContaSuporte(){
-  return {uid:usuarioAtual.uid, nome:meuNome||"", usuario:meuUsuario||"",
-    email:usuarioAtual.email||""};
+/* Parede de auth do Suporte REFEITA (bug 18/12: logado, toast
+   "Entre na sua conta primeiro" e sessao caindo no reload).
+   A parede velha olhava so o global usuarioAtual/db uma vez, na
+   hora do clique: null transitorio do onAuthStateChanged no
+   reload (ou sessao derrubada pela Gestao na mesma origem)
+   apagava o global com a tela ainda logada, e o envio morria.
+   Agora quem manda e a sessao real do Firebase (auth.currentUser),
+   esperando a restauracao pos-reload em vez de barrar na hora;
+   o global e ressincronizado a partir dela. */
+async function sessaoSuporte(){
+  const real=()=>(typeof auth!=="undefined"&&auth&&auth.currentUser
+    &&auth.currentUser.uid)?auth.currentUser:null;
+  let u=real();
+  if(!u&&typeof auth!=="undefined"&&auth&&auth.onAuthStateChanged){
+    const espera=(typeof sessaoRestaurada!=="undefined"&&sessaoRestaurada)?800:6000;
+    u=await new Promise(res=>{
+      let fim=false,off=null;
+      const done=v=>{if(!fim){fim=true;clearInterval(iv);
+        try{if(off)off()}catch(e){} res(v||null)}};
+      const iv=setInterval(()=>{const c=real(); if(c)done(c)},150);
+      try{off=auth.onAuthStateChanged(x=>{if(x&&x.uid)done(x)})}catch(e){}
+      setTimeout(()=>done(real()),espera);
+    });
+  }
+  if(!u) return null;
+  usuarioAtual=u;
+  if(!db&&typeof firebase!=="undefined"&&firebase.firestore){
+    try{db=firebase.firestore()}catch(e){}
+  }
+  return db?u:null;
+}
+function dadosContaSuporte(u){
+  const conta=u||usuarioAtual||{};
+  return {uid:conta.uid||"", nome:meuNome||"", usuario:meuUsuario||"",
+    email:conta.email||""};
 }
 async function enviarSuportePremium(btn){
   if(enviandoSuporte) return;
-  if(!usuarioAtual || !db){ toast("Entre na sua conta primeiro"); return; }
+  const conta=await sessaoSuporte();
+  if(!conta){ toast("Entre na sua conta primeiro"); return; }
   if(!anexoSuporte.premium){ toast("Anexa o comprovante do Pix primeiro"); return; }
   enviandoSuporte = true; if(btn) btn.disabled = true;
   const jaPremium = plano==="premium" && premiumAte > Date.now();
   try{
-    await db.collection("suportePedidos").add({...dadosContaSuporte(),
+    await db.collection("suportePedidos").add({...dadosContaSuporte(conta),
       tipo: jaPremium ? "renovacao" : "premium", valor:10,
       comprovante:anexoSuporte.premium.dataUrl,
       comprovanteNome:anexoSuporte.premium.nome,
@@ -2017,7 +2053,8 @@ async function enviarSuportePremium(btn){
 }
 async function enviarSuporteTexto(tipo, btn){
   if(enviandoSuporte) return;
-  if(!usuarioAtual || !db){ toast("Entre na sua conta primeiro"); return; }
+  const conta=await sessaoSuporte();
+  if(!conta){ toast("Entre na sua conta primeiro"); return; }
   const campo = document.getElementById("suporte-texto");
   const texto = campo ? campo.value.trim() : "";
   if(!texto){ toast("Escreve o texto primeiro"); return; }
@@ -2026,7 +2063,7 @@ async function enviarSuporteTexto(tipo, btn){
   try{
     if(tipo === "denuncia"){
       /* mesma forma da denuncia de obra + anexo/nome/usuario */
-      await db.collection("denuncias").add({...dadosContaSuporte(),
+      await db.collection("denuncias").add({...dadosContaSuporte(conta),
         obraId:"", livro:"", autora:"", motivo:"suporte",
         texto:texto.slice(0,2000),
         prova:anexo ? anexo.dataUrl : "", provaNome:anexo ? anexo.nome : "",
@@ -2034,7 +2071,7 @@ async function enviarSuporteTexto(tipo, btn){
         status:"pendente",
         criadoEm:firebase.firestore.FieldValue.serverTimestamp()});
     }else{
-      await db.collection("relatorios").add({...dadosContaSuporte(),
+      await db.collection("relatorios").add({...dadosContaSuporte(conta),
         tipo, texto:texto.slice(0,2000),
         anexo:anexo ? anexo.dataUrl : "", anexoNome:anexo ? anexo.nome : "",
         status:"pendente",
@@ -2059,8 +2096,9 @@ async function telaSuporteRespostas(){
     <h2 style="margin-top:0">Respostas</h2>
     <div class="lista" id="suporte-respostas"><p class="muted">Carregando…</p></div>`);
   const el = document.getElementById("suporte-respostas");
-  if(!usuarioAtual || !db){ if(el) el.innerHTML='<p class="muted">Entre na sua conta primeiro.</p>'; return; }
-  const uid = usuarioAtual.uid;
+  const conta=await sessaoSuporte();
+  if(!conta){ if(el) el.innerHTML='<p class="muted">Entre na sua conta primeiro.</p>'; return; }
+  const uid = conta.uid;
   const busca = async colecao=>{
     try{
       const snap = await db.collection(colecao).where("uid","==",uid)
@@ -3670,7 +3708,9 @@ async function entrarEmail(){
   if(loginEmAndamento) return;
   loginEmAndamento=true; travarBotoesLogin(true);
   try{
+    try{ await auth.setPersistence(firebase.auth.Auth.Persistence.LOCAL); }catch(e){}
     const c = await auth.signInWithEmailAndPassword(document.getElementById("login-email").value.trim(), document.getElementById("login-senha").value);
+    usuarioAtual = c.user;
     carregarLocal(c.user.uid); await carregarPerfil(c.user); ehAdmin = ehAdminDe(c.user); entrarApp();
   }catch(e){ erroAuth(e); }
   finally{ loginEmAndamento=false; travarBotoesLogin(false); }

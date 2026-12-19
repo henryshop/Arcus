@@ -222,14 +222,16 @@ const ADMINS=["henryfigueira539@gmail.com","nicolybastos09@gmail.com"];
 const ehAdminDe=u=>!!u&&ADMINS.includes(u.email)&&u.emailVerified===true;
 let auth=null,db=null,adminAtual=null; /* adminAtual = user do Auth (só admin) */
 try{
- firebase.initializeApp({
+ const appGestao=firebase.initializeApp({
   apiKey:"AIzaSyDCWx72kTS70LkC23t7qCSQtuZmO9wE5pk",
   authDomain:"arcus-a8967.firebaseapp.com",
   projectId:"arcus-a8967",
   storageBucket:"arcus-a8967.firebasestorage.app",
   messagingSenderId:"347206849774",
-  appId:"1:347206849774:web:b19b125abde5e7eaa0cfff"});
- auth=firebase.auth();db=firebase.firestore();
+  appId:"1:347206849774:web:b19b125abde5e7eaa0cfff"},"arcus-gestao");
+ /* sessao isolada do app: logar/sair/nao-admin aqui nunca derruba
+    a conta logada no Arcus (mesma origem, app Firebase nomeado) */
+ auth=appGestao.auth();db=appGestao.firestore();
  try{db.enablePersistence({synchronizeTabs:true}).catch(()=>{})}catch(e){}
 }catch(e){console.log("Firebase indisponível",e)}
 const servidor=()=>firebase.firestore.FieldValue.serverTimestamp();
