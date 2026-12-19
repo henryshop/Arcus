@@ -8,8 +8,8 @@
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#17102b">
 <meta name="referrer" content="strict-origin-when-cross-origin">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.googleusercontent.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://www.gstatic.com https://arcus-a8967.firebaseapp.com https://apis.google.com; frame-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; child-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; object-src 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com">
-<script>window.ARCUS_VERSAO = "2026-12-19 01:05";</script>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.googleusercontent.com; connect-src 'self' https://*.workers.dev https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://www.gstatic.com https://arcus-a8967.firebaseapp.com https://apis.google.com; frame-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; child-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; object-src 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com">
+<script>window.ARCUS_VERSAO = "2026-12-19 01:35";</script>
 <script>
 /* ===== lote1 XSS: validacao/escape de tudo que vem do Firestore/usuario ===== */
 function escTextoArcus(v){ return String(v==null?"":v).replace(/[&<>"']/g,function(c){
@@ -1702,6 +1702,7 @@ async function enviarDenuncia(id){
       prova:provaDenuncia?provaDenuncia.dataUrl:"", provaNome:provaDenuncia?provaDenuncia.nome:"",
       status:"pendente", criadoEm:firebase.firestore.FieldValue.serverTimestamp()});
     protocolo="ARC-"+ref.id;
+    avisarGestaoTelegram("denuncias",ref.id);
   }catch(e){ enviandoDenuncia=false;
     toast(e&&e.code==="permission-denied"
       ? "Você já denunciou esta obra — acompanha em Perfil → Minhas denúncias"
@@ -2167,6 +2168,19 @@ function dadosContaSuporte(u){
   return {uid:conta.uid||"", nome:meuNome||"", usuario:meuUsuario||"",
     email:conta.email||""};
 }
+/* aviso instantaneo da Gestao no Telegram: o app so chama o
+   Worker (gratis) ao criar pendencia; token do bot mora la,
+   nunca aqui. Sem URL configurada, nao faz nada. */
+const TELEGRAM_WORKER_URL="";
+function avisarGestaoTelegram(colecao,id){
+  try{
+    if(!TELEGRAM_WORKER_URL||!id||!usuarioAtual||!usuarioAtual.getIdToken)return;
+    usuarioAtual.getIdToken().then(t=>fetch(TELEGRAM_WORKER_URL,{
+      method:"POST",keepalive:true,
+      headers:{"Content-Type":"application/json",Authorization:"Bearer "+t},
+      body:JSON.stringify({colecao,id:String(id)})})).catch(()=>{});
+  }catch(e){}
+}
 async function enviarSuportePremium(btn){
   if(enviandoSuporte) return;
   const conta=await sessaoSuporte();
@@ -2175,12 +2189,13 @@ async function enviarSuportePremium(btn){
   enviandoSuporte = true; if(btn) btn.disabled = true;
   const jaPremium = plano==="premium" && premiumAte > Date.now();
   try{
-    await db.collection("suportePedidos").add({...dadosContaSuporte(conta),
+    const refPedido=await db.collection("suportePedidos").add({...dadosContaSuporte(conta),
       tipo: jaPremium ? "renovacao" : "premium", valor:10,
       comprovante:anexoSuporte.premium.dataUrl,
       comprovanteNome:anexoSuporte.premium.nome,
       status:"pendente",
       criadoEm:firebase.firestore.FieldValue.serverTimestamp()});
+    avisarGestaoTelegram("suportePedidos",refPedido.id);
   }catch(e){ enviandoSuporte=false; if(btn) btn.disabled=false;
     toast("Não consegui enviar. Tenta de novo"); return; }
   enviandoSuporte = false; anexoSuporte.premium = null;
@@ -2205,19 +2220,21 @@ async function enviarSuporteTexto(tipo, btn){
   try{
     if(tipo === "denuncia"){
       /* mesma forma da denuncia de obra + anexo/nome/usuario */
-      await db.collection("denuncias").add({...dadosContaSuporte(conta),
+      const refDen=await db.collection("denuncias").add({...dadosContaSuporte(conta),
         obraId:"", livro:"", autora:"", motivo:"suporte",
         texto:texto.slice(0,2000),
         prova:anexo ? anexo.dataUrl : "", provaNome:anexo ? anexo.nome : "",
         anexo:anexo ? anexo.dataUrl : "", anexoNome:anexo ? anexo.nome : "",
         status:"pendente",
         criadoEm:firebase.firestore.FieldValue.serverTimestamp()});
+      avisarGestaoTelegram("denuncias",refDen.id);
     }else{
-      await db.collection("relatorios").add({...dadosContaSuporte(conta),
+      const refRel=await db.collection("relatorios").add({...dadosContaSuporte(conta),
         tipo, texto:texto.slice(0,2000),
         anexo:anexo ? anexo.dataUrl : "", anexoNome:anexo ? anexo.nome : "",
         status:"pendente",
         criadoEm:firebase.firestore.FieldValue.serverTimestamp()});
+      avisarGestaoTelegram("relatorios",refRel.id);
     }
   }catch(e){ enviandoSuporte=false; if(btn) btn.disabled=false;
     toast("Não consegui enviar. Tenta de novo"); return; }
@@ -6549,6 +6566,8 @@ const TEXTOS_MODERACAO = {
   bloqueada: t => `Sua obra “${t}” foi bloqueada pela moderação. Você tem 1 mês para se justificar; depois de 1 mês e 1 semana ela é apagada de vez.`
 };
 async function notificarModeracao(obra, estado, extra){
+  if(estado==="analise"&&typeof avisarGestaoTelegram==="function")
+    avisarGestaoTelegram("obras",obra&&obra.id);
   if(!db || !obra) return false;
   const destinos = [...new Set([obra.autora, obra.autorUid].filter(Boolean).map(String))];
   if(!destinos.length) return false;

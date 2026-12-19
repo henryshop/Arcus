@@ -1,0 +1,32 @@
+{
+  "name": "Arcus Gestão",
+  "short_name": "Arcus Gestão",
+  "description": "Gestão do Arcus: obras, assinaturas, pedidos Premium e pagamentos.",
+  "lang": "pt-BR",
+  "start_url": "gestao.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#120a24",
+  "theme_color": "#120a24",
+  "icons": [
+    {
+      "src": "gestao-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "gestao-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "gestao-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

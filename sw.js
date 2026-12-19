@@ -1,6 +1,6 @@
 /* Arcus service worker v4 (2026-12-17): versao nova sempre chega,
    erro de rede/HTTP nunca entra no cache */
-const CACHE = "arcus-v55";
+const CACHE = "arcus-v58";
 
 self.addEventListener("install", e => { self.skipWaiting(); });
 
@@ -57,4 +57,46 @@ self.addEventListener("fetch", e => {
         + "<p style='font-family:sans-serif;padding:24px'>Você está offline e o Arcus ainda não foi guardado neste aparelho. Conecte-se e abra de novo.</p>",
         { headers: { "Content-Type": "text/html; charset=utf-8" } })))
   );
+});
+
+/* ===== push da Gestão (FCM) com o site fechado =====
+   Mesmo SW do app de propósito: outro SW no escopo /Arcus/
+   substituiria este e quebraria o offline. O remetente manda
+   mensagem só de dados {tipo,titulo,corpo}; quem mostra a
+   notificação é daqui, e o clique cai na aba certa. */
+try{
+  importScripts("https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js");
+  importScripts("https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging-compat.js");
+  firebase.initializeApp({
+    apiKey:"AIzaSyDCWx72kTS70LkC23t7qCSQtuZmO9wE5pk",
+    authDomain:"arcus-a8967.firebaseapp.com",
+    projectId:"arcus-a8967",
+    storageBucket:"arcus-a8967.firebasestorage.app",
+    messagingSenderId:"347206849774",
+    appId:"1:347206849774:web:b19b125abde5e7eaa0cfff"});
+  firebase.messaging().onBackgroundMessage(payload=>{
+    const d=(payload&&payload.data)||{};
+    const tipo=d.tipo||"";
+    self.registration.showNotification(d.titulo||"Arcus Gestão",{
+      body:d.corpo||"Tem pendência nova na Gestão",
+      icon:"gestao-192.png",badge:"gestao-192.png",
+      tag:"arcus-gestao-"+(tipo||"pendencia"),
+      renotify:true,
+      data:{tipo:tipo,url:"gestao.html?aba="+encodeURIComponent(tipo)}});
+  });
+}catch(e){/* sem FCM o SW do app continua igual */}
+self.addEventListener("notificationclick",e=>{
+  e.notification.close();
+  const dados=e.notification.data||{};
+  const destino=new URL(dados.url||"gestao.html",self.registration.scope).href;
+  e.waitUntil(clients.matchAll({type:"window",includeUncontrolled:true})
+    .then(janelas=>{
+      for(const j of janelas){
+        if(j.url.indexOf("/gestao.html")>=0&&"focus" in j){
+          j.postMessage({tipo:"abrir-aba-gestao",aba:dados.tipo||""});
+          return j.focus();
+        }
+      }
+      return clients.openWindow(destino);
+    }));
 });

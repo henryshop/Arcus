@@ -3,6 +3,13 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Arcus Gestão</title>
 <meta name="theme-color" content="#120a24">
+<link rel="manifest" href="gestao.webmanifest">
+<link rel="icon" type="image/png" sizes="192x192" href="gestao-192.png">
+<link rel="apple-touch-icon" sizes="180x180" href="gestao-180.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Arcus Gestão">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.googleusercontent.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://www.gstatic.com https://arcus-a8967.firebaseapp.com https://apis.google.com; frame-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; child-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; object-src 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com">
 <style>
 *{box-sizing:border-box}[hidden]{display:none!important}html{background:#120a24}
@@ -171,6 +178,7 @@ body.landscape #notificacoes{top:12px;right:12px;width:min(320px,calc(100% - 24p
 </nav></aside>
 <main>
 <div class="top"><b id="title">Painel</b><span class="acts">
+<button class="btn ghost small" id="pushBtn">✈️ Avisos no Telegram</button>
 <button class="btn ghost small" id="themeBtn">☀ Tema claro</button>
 <button class="btn ghost small" id="rotateBtn">⟳ Virar de lado</button></span></div>
 <div class="content" id="content"></div>
@@ -194,6 +202,7 @@ body.landscape #notificacoes{top:12px;right:12px;width:min(320px,calc(100% - 24p
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging-compat.js"></script>
 <script>
 "use strict";
 /* ============================================================
@@ -225,7 +234,7 @@ function nomeMes(mes){const[a,m]=String(mes).split("-").map(Number);
 /* ===== Firebase real (projeto arcus-a8967, mesmo config do app) ===== */
 const ADMINS=["henryfigueira539@gmail.com","nicolybastos09@gmail.com"];
 const ehAdminDe=u=>!!u&&ADMINS.includes(u.email)&&u.emailVerified===true;
-let auth=null,db=null,adminAtual=null; /* adminAtual = user do Auth (só admin) */
+let auth=null,db=null,adminAtual=null,appGestaoRef=null; /* adminAtual = user do Auth (só admin) */
 let persistenciaGestao=null; /* promessa da persistência LOCAL da sessão */
 try{
  const appGestao=firebase.initializeApp({
@@ -237,7 +246,7 @@ try{
   appId:"1:347206849774:web:b19b125abde5e7eaa0cfff"},"arcus-gestao");
  /* sessao isolada do app: logar/sair/nao-admin aqui nunca derruba
     a conta logada no Arcus (mesma origem, app Firebase nomeado) */
- auth=appGestao.auth();db=appGestao.firestore();
+ appGestaoRef=appGestao;auth=appGestao.auth();db=appGestao.firestore();
  /* persistência da sessão pedida JÁ na abertura, antes de ouvir o
     auth: atualizar a página/atalho restaura o admin logado em vez
     de cair no login. Antes ela só era pedida no clique de entrar,
@@ -825,6 +834,80 @@ function badges(){const c=contagensPendencias();
  n("#badgePay",c.pagamentos);
  n("#badgeEnvios",c.envios);
  verificarPendencias(c)}
+
+/* ===== push no celular (site fechado): FCM =====
+   O celular registra um token aqui (só admin, em
+   registroArcus/pushGestao_<uid>); quem ENVIA é servidor
+   confiável (Cloud Function pronta em trabalho/push-gestao-fix)
+   — navegador nenhum pode enviar push sozinho, e chave de
+   envio nunca pode morar no site. Falta 1 passo do Henrique:
+   gerar o par de chaves Web Push no console do Firebase
+   (Configurações do projeto > Cloud Messaging > Certificados
+   Web Push) e colar a chave PÚBLICA abaixo. Sem ela o botão
+   avisa em vez de fingir que ativou. */
+const VAPID_PUBLICO_GESTAO="";
+let pushTokenAtual="",pushPermissaoConcedida=false;
+function pushSuportado(){return "Notification" in window
+ &&"serviceWorker" in navigator&&!!window.firebase&&!!firebase.messaging}
+function atualizarBotaoPush(){
+ const b=$("#pushBtn");if(!b)return;
+ if(!pushSuportado()){b.textContent="🔕 Notificações indisponíveis";return}
+ if(Notification.permission==="denied"){b.textContent="🔕 Notificações bloqueadas";return}
+ if((Notification.permission==="granted"||pushPermissaoConcedida)&&pushTokenAtual){
+  b.textContent="🔔 Notificações ativadas ✓";return}
+ b.textContent="🔔 Ativar notificações"}
+async function registrarPushGestao(pedir){
+ if(!adminAtual||!db)return false;
+ if(!pushSuportado()){toast("Este navegador não suporta notificação push");return false}
+ if(!VAPID_PUBLICO_GESTAO){
+  toast("Falta a chave Web Push do Firebase — gera no console e cola no código da Gestão");
+  return false}
+ try{
+  let permissao=Notification.permission;
+  if(permissao==="default"&&pedir)permissao=await Notification.requestPermission();
+  if(permissao!=="granted"){
+   toast(permissao==="denied"
+    ?"Notificação bloqueada no navegador — libera nas permissões do site"
+    :"Permissão de notificação não concedida");
+   atualizarBotaoPush();return false}
+  /* mesmo sw.js do app (escopo /Arcus/): registrar outro SW no
+     mesmo escopo substituiria o do app e quebraria o offline */
+  const registro=await navigator.serviceWorker.register("sw.js",
+   {updateViaCache:"none"});
+  await navigator.serviceWorker.ready;
+  const messaging=firebase.messaging(appGestaoRef);
+  const token=await messaging.getToken(
+   {vapidKey:VAPID_PUBLICO_GESTAO,serviceWorkerRegistration:registro});
+  if(!token){toast("Não consegui registrar este aparelho pra notificação");return false}
+  pushPermissaoConcedida=true;pushTokenAtual=token;
+  await col("registroArcus").doc("pushGestao_"+adminAtual.uid).set({
+   tipo:"push-gestao",email:adminAtual.email||"",
+   tokens:firebase.firestore.FieldValue.arrayUnion(token),
+   atualizadoEm:Date.now()},{merge:true});
+  messaging.onMessage(payload=>{
+   const d=(payload&&payload.data)||{};
+   if(TIPOS_NOTIF[d.tipo])notificar(d.tipo,1,true)});
+  atualizarBotaoPush();
+  if(pedir)toast("Notificações ativadas neste aparelho ✓");
+  return true;
+ }catch(e){console.log("push",e);
+  toast("Não consegui ativar a notificação: "+msgErro(e));
+  atualizarBotaoPush();return false}}
+$("#pushBtn").onclick=()=>toast("Avisos chegam no grupo do Telegram (bot Arcus Gestão)");
+/* clique na notificação: SW manda a aba (janela já aberta) ou
+   abre gestao.html?aba=<tipo> (site fechado) */
+function abrirTipoNotif(tipo){
+ const def=TIPOS_NOTIF[tipo];if(!def)return false;
+ def.preparar();go(def.pagina);return true}
+function abrirAbaDaUrl(){
+ let tipo="";try{tipo=new URLSearchParams(location.search).get("aba")||""}catch(e){}
+ if(tipo&&abrirTipoNotif(tipo)){
+  try{history.replaceState(null,"",location.pathname)}catch(e){}
+  return}
+ go("inicio")}
+if("serviceWorker" in navigator)
+ navigator.serviceWorker.addEventListener("message",e=>{
+  if(e.data&&e.data.tipo==="abrir-aba-gestao")abrirTipoNotif(e.data.aba)});
 const buscaHtml=(chave,ph)=>'<input placeholder="'+ph+'" value="'+esc(S.busca[chave]||"")+
  '" oninput="S.busca.'+chave+'=this.value;renderLista()">';
 function casaBusca(chave,texto){const q=norm(S.busca[chave]||"").replace(/^@/,"").trim();
@@ -898,7 +981,7 @@ async function sairGestao(){
  toast("Você saiu da Gestão")}
 function mostrarLogin(msg){
  clearTimeout(esperaSessaoTimer);esperaSessaoTimer=null;
- pararListeners();adminAtual=null;fotoGestaoAdmin="";fotoGestaoUid="";
+ pararListeners();adminAtual=null;fotoGestaoAdmin="";fotoGestaoUid="";pushTokenAtual="";
  limparNotificacoes();pendenciasAnteriores=null;
  $("#app").hidden=true;$("#bootWrap").hidden=true;$("#loginWrap").hidden=false;
  if(msg)msgLoginFixada=msg;
@@ -912,7 +995,9 @@ function entrarGestao(user){
  limparNotificacoes();pendenciasAnteriores=null;
  $("#loginSenha").value="";
  if(fotoGestaoUid!==user.uid){fotoGestaoAdmin="";fotoGestaoUid=""}
- atualizarAdminUI();carregarFotoGestao();iniciarListeners();go("inicio");
+ atualizarAdminUI();carregarFotoGestao();iniciarListeners();abrirAbaDaUrl();atualizarBotaoPush();
+ if(pushSuportado()&&Notification.permission==="granted"&&VAPID_PUBLICO_GESTAO)
+  registrarPushGestao(false);
  if(ultimoAcessoGravado!==user.uid){ultimoAcessoGravado=user.uid;
   col("usuarios").doc(user.uid)
    .set({email:user.email||"",ultimoAcesso:Date.now()},{merge:true}).catch(()=>{})}
