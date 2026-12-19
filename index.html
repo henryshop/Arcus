@@ -9,7 +9,7 @@
 <meta name="theme-color" content="#17102b">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.googleusercontent.com; connect-src 'self' https://*.workers.dev https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://www.gstatic.com https://arcus-a8967.firebaseapp.com https://apis.google.com; frame-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; child-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; object-src 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com">
-<script>window.ARCUS_VERSAO = "2026-12-19 13:50";</script>
+<script>window.ARCUS_VERSAO = "2026-12-19 14:10";</script>
 <script>
 /* ===== lote1 XSS: validacao/escape de tudo que vem do Firestore/usuario ===== */
 function escTextoArcus(v){ return String(v==null?"":v).replace(/[&<>"']/g,function(c){
@@ -2189,9 +2189,9 @@ let anexoSuporte = {premium:null, denuncia:null, bug:null, sugestao:null};
 let enviandoSuporte = false;
 function telaAssinar(){ desenharSuporte("premium"); }
 function telaSuporte(secao){ desenharSuporte(secao || ""); }
-function itemSuporte(secao, titulo, detalhe){
+function itemSuporte(secao, titulo, detalhe, idDetalhe){
   return `<button class="item" style="width:100%;text-align:left" onclick="telaSuporte('${secao}')">
-    <div style="flex:1"><h4>${titulo}</h4><p>${detalhe}</p></div>
+    <div style="flex:1"><h4>${titulo}</h4><p${idDetalhe ? ` id="${idDetalhe}"` : ""}>${detalhe}</p></div>
     <span style="font-size:20px;color:var(--muted)">›</span></button>`;
 }
 /* premium-renovacao:inicio */
@@ -2249,13 +2249,15 @@ function desenharSuporte(secao){
     <h2 style="margin-top:0">Suporte</h2>
     <div class="lista">
       ${itemSuporte("premium", estadoPremiumArcus().rotulo,
-        "Pix de R$10 por 1 mês, com comprovante pelo app")}
+        "Pix de R$10 por 1 mês, com comprovante pelo app",
+        "suporte-premium-detalhe")}
       ${itemSuporte("denuncia", "Denúncia", "Contar um problema pra moderação, com anexo")}
       ${itemSuporte("bug", "Relatar bug", "Algo quebrou? Conta aqui, com print se tiver")}
       ${itemSuporte("sugestao", "Sugestão", "Ideia pra melhorar o Arcus")}
       ${itemSuporte("respostas", "Respostas", "Respostas da moderação aos seus pedidos")}
       ${itemSuporte("duvidas", "Dúvidas frequentes", "Instalar, publicar, Premium, pagamento, direitos e mais")}
     </div>`);
+  marcarPedidoPremiumPendenteNaLista();
 }
 const FAQ_SUPORTE=[
 ["Como instalo o Arcus?", "O Arcus abre pelo link do app e pode ficar na tela inicial do celular, igual a um aplicativo comum.\n\nAndroid (Chrome): abre o link do Arcus, toca nos três pontinhos ⋮ do navegador e depois em “Instalar app” ou “Adicionar à tela inicial”. Confirma a instalação e o ícone do Arcus aparece na tela do celular.\n\niPhone (Safari): abre o link do Arcus, toca em Compartilhar e depois em “Adicionar à Tela de Início”. Confirma e o ícone aparece na tela inicial.\n\nDepois de instalado, é só tocar no ícone para abrir direto, sem precisar procurar o link de novo."],
@@ -2280,7 +2282,92 @@ function telaSuporteDuvidas(){
         <p class="muted" style="margin:10px 0 0;line-height:1.55;white-space:pre-line">${esc(r)}</p>
       </details>`).join("")}</div>`);
 }
-function telaSuportePremium(){
+/* pedido Premium duplicado: enquanto um estiver pendente na
+   conta, Suporte mostra o pendente e nao deixa enviar outro.
+   A conferencia roda ao abrir a tela (antes de mostrar QR/form,
+   pra ninguem pagar de novo) e de novo no envio. */
+let suportePremiumSeq = 0;
+async function buscarPedidoPremiumPendente(conta){
+  const uid = conta && conta.uid;
+  if(!uid || !db) return null;
+  const paraPedido = d => d ? {id:d.id, ...(d.data()||{})} : null;
+  try{
+    const snap = await db.collection("suportePedidos")
+      .where("uid","==",uid).where("status","==","pendente")
+      .limit(1).get();
+    return snap.docs.length ? paraPedido(snap.docs[0]) : null;
+  }catch(e){
+    /* fallback sem a segunda condicao (indice/regra): le os da
+       conta e filtra aqui, igual Respostas ja faz */
+    const snap = await db.collection("suportePedidos")
+      .where("uid","==",uid).limit(50).get();
+    const doc = snap.docs.find(d=>(d.data()||{}).status==="pendente");
+    return paraPedido(doc);
+  }
+}
+async function marcarPedidoPremiumPendenteNaLista(){
+  try{
+    const conta = await sessaoSuporte();
+    if(!conta) return;
+    const pedido = await buscarPedidoPremiumPendente(conta);
+    const el = document.getElementById("suporte-premium-detalhe");
+    if(pedido && el)
+      el.textContent = "Pedido já pendente — aguardando a moderação conferir";
+  }catch(e){}
+}
+function htmlPedidoPremiumPendente(pedido){
+  const quando = pedido && pedido.criadoEm
+    ? (pedido.criadoEm.toMillis ? pedido.criadoEm.toMillis()
+      : pedido.criadoEm.toDate ? pedido.criadoEm.toDate().getTime() : 0)
+    : 0;
+  const data = quando ? new Date(quando).toLocaleDateString("pt-BR") : "";
+  const rotulo = pedido && pedido.tipo==="renovacao"
+    ? "Renovação Premium" : "Pedido de Premium";
+  return `
+    <button class="voltar" onclick="telaSuporte()">← Suporte</button>
+    <div class="card" style="text-align:center;padding:34px 22px;margin-top:30px">
+      <div class="avatar" style="background:var(--grad);width:72px;height:72px;font-size:32px;margin:0 auto">⏳</div>
+      <h3 style="margin:16px 0 6px;font-size:22px">Pedido já pendente</h3>
+      <p class="muted" style="line-height:1.6">Você já tem um <b style="color:var(--text)">${rotulo}</b> pendente${data ? " de "+data : ""}, aguardando a moderação conferir o comprovante. Não precisa pagar nem enviar outro: assim que for resolvido, a resposta cai em Suporte → Respostas e você pode pedir de novo se precisar.</p>
+      <button class="btn" style="margin-top:14px" onclick="telaSuporte('respostas')">Ver respostas</button>
+      <button class="btn sec" style="margin-top:10px" onclick="telaSuporte()">Voltar ao Suporte</button>
+    </div>`;
+}
+async function telaSuportePremium(){
+  const seq = ++suportePremiumSeq;
+  mostrar(`
+    <button class="voltar" onclick="telaSuporte()">← Suporte</button>
+    <div class="card" style="text-align:center;padding:34px 22px;margin-top:30px" id="suporte-premium-conferindo">
+      <p class="muted" style="line-height:1.6;margin:0">Conferindo se já tem pedido pendente na sua conta…</p>
+    </div>`);
+  let pedidoPendente = null;
+  try{
+    const conta = await sessaoSuporte();
+    if(seq !== suportePremiumSeq) return;
+    if(!conta){
+      mostrar(`
+        <button class="voltar" onclick="telaSuporte()">← Suporte</button>
+        <div class="card" style="text-align:center;padding:34px 22px;margin-top:30px">
+          <h3 style="margin:0 0 6px;font-size:22px">Entre na sua conta</h3>
+          <p class="muted" style="line-height:1.6">Pra pedir o Premium, entra na conta primeiro.</p>
+          <button class="btn" style="margin-top:14px" onclick="telaLogin()">Entrar</button>
+        </div>`);
+      return;
+    }
+    pedidoPendente = await buscarPedidoPremiumPendente(conta);
+  }catch(e){
+    if(seq !== suportePremiumSeq) return;
+    mostrar(`
+      <button class="voltar" onclick="telaSuporte()">← Suporte</button>
+      <div class="card" style="text-align:center;padding:34px 22px;margin-top:30px">
+        <h3 style="margin:0 0 6px;font-size:22px">Não consegui conferir</h3>
+        <p class="muted" style="line-height:1.6">Não consegui conferir se já tem pedido pendente na sua conta. Confere a internet e tenta de novo, pra não enviar pedido duplicado.</p>
+        <button class="btn" style="margin-top:14px" onclick="telaSuportePremium()">Tentar de novo</button>
+      </div>`);
+    return;
+  }
+  if(seq !== suportePremiumSeq) return;
+  if(pedidoPendente){ mostrar(htmlPedidoPremiumPendente(pedidoPendente)); return; }
   const estadoPremium = estadoPremiumArcus();
   const jaPremium = estadoPremium.jaAssinou;
   const qr = PIX_NICOLY_QR && provaUrlSegura(PIX_NICOLY_QR)
@@ -2429,6 +2516,16 @@ async function enviarSuportePremium(btn){
   if(!conta){ toast("Entre na sua conta primeiro"); return; }
   if(!anexoSuporte.premium){ toast("Anexa o comprovante do Pix primeiro"); return; }
   enviandoSuporte = true; if(btn) btn.disabled = true;
+  try{
+    const jaPendente = await buscarPedidoPremiumPendente(conta);
+    if(jaPendente){
+      enviandoSuporte = false;
+      toast("Você já tem um pedido Premium pendente");
+      mostrar(htmlPedidoPremiumPendente(jaPendente));
+      return;
+    }
+  }catch(e){ enviandoSuporte=false; if(btn) btn.disabled=false;
+    toast("Não consegui conferir pedido pendente. Tenta de novo"); return; }
   const jaPremium = estadoPremiumArcus().jaAssinou;
   try{
     const refPedido=await db.collection("suportePedidos").add({...dadosContaSuporte(conta),

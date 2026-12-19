@@ -1369,8 +1369,9 @@ function listaUsuarios(){
   +(S.menuAberto===u.uid?'<div class="menu">'
     +'<button onclick="detalhesUser(\''+u.uid+'\')">Detalhes</button>'
     +(ADMINS.includes(u.email)?'<button disabled style="opacity:.55;cursor:default">Conta administradora 👑</button>'
-      :(prem?'<button onclick="revogarPremium(\''+u.uid+'\')">Revogar Premium</button>'
-          :'<button onclick="ativarPremium(\''+u.uid+'\',10)">Ativar Premium</button>'))
+      :((c?'<button onclick="editarAssinatura(\''+u.uid+'\')">Editar assinatura</button>':"")
+       +(prem?'<button onclick="revogarPremium(\''+u.uid+'\')">Revogar Premium</button>'
+          :'<button onclick="ativarPremium(\''+u.uid+'\',10)">Ativar Premium</button>')))
     +(ADMINS.includes(u.email)?"":u.bloqueio?'<button onclick="bloquear(\''+u.uid+'\',\'\')">Desbloquear</button>'
       :'<button onclick="bloquear(\''+u.uid+'\',\'temporario\')">Bloquear temporário</button>'
        +'<button onclick="bloquear(\''+u.uid+'\',\'permanente\')">Bloquear permanente</button>')
