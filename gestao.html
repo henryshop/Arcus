@@ -101,6 +101,13 @@ td{padding:11px 6px;border-bottom:1px solid #2d1c4f;vertical-align:middle}tr:las
 .menu{position:absolute;right:0;top:40px;z-index:15;background:#1d1236;border:1px solid #37245e;border-radius:12px;box-shadow:0 14px 34px #00000088;padding:6px;min-width:230px}
 .menu button{display:block;width:100%;text-align:left;border:0;background:transparent;color:#f3efff;padding:10px;border-radius:8px;cursor:pointer}.menu button:hover{background:#32205a}
 .detail-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-top:12px}
+.oficial-preview{overflow:hidden;border:1px solid #4c357d;border-radius:16px;background:#251743;margin-bottom:16px}
+.oficial-banner{height:190px;background:linear-gradient(135deg,#3b1470,#70143f 60%,#1d4ed8);background-size:cover;background-position:center}
+.oficial-corpo{padding:0 20px 20px}.oficial-foto{width:96px;height:96px;border-radius:50%;object-fit:cover;border:4px solid #1d1236;background:linear-gradient(135deg,#7c3aed,#ec4899);display:grid;place-items:center;font-size:38px;margin:-48px 0 8px;overflow:hidden}
+.oficial-foto img{width:100%;height:100%;object-fit:cover}.oficial-nome{font-size:24px;font-weight:850}.oficial-bio{white-space:pre-wrap;line-height:1.55;margin-top:8px}
+.oficial-form label{display:block;font-size:12px;color:#b7a8d9;font-weight:750;margin:14px 0 5px}.oficial-form textarea{resize:vertical;line-height:1.5}
+.oficial-acoes{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.oficial-acoes input[type=file]{flex:1 1 220px;width:auto}
+body.light .oficial-preview{background:#fff;border-color:#e2e4ef}body.light .oficial-foto{border-color:#fff}body.light .oficial-form label{color:#7c7396}
 .head-row{display:flex;justify-content:space-between;align-items:center;gap:14px;margin-bottom:18px;flex-wrap:wrap}.head-row h1{margin:0}
 .form-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin:14px 0}
 .form-grid label{font-size:12px;color:#b7a8d9;font-weight:700}.form-grid input{margin-top:5px}
@@ -175,6 +182,7 @@ body.landscape #notificacoes{top:12px;right:12px;width:min(320px,calc(100% - 24p
 <button data-p="assinaturas">♛ Assinaturas</button>
 <button data-p="envios">✉ Pedidos Premium <span class="badge" id="badgeEnvios"></span></button>
 <button data-p="pagamentos">$ Pagamentos <span class="badge" id="badgePay"></span></button>
+<button data-p="oficial">★ Perfil oficial</button>
 </nav></aside>
 <main>
 <div class="top"><b id="title">Painel</b><span class="acts">
@@ -387,7 +395,8 @@ function iniciarListeners(){
 function pararListeners(){canceladores.forEach(f=>{try{f()}catch(e){}});
  canceladores=[];ouvindo=false;
  DB.usuarios=[];DB.codigos=[];DB.obras=[];DB.denuncias=[];DB.relatorios=[];
- DB.enviosAssinatura=[];DB.leituras=[];DB.pagamentos=[];DB.carryovers={};DB.truncado={}}
+ DB.enviosAssinatura=[];DB.leituras=[];DB.pagamentos=[];DB.carryovers={};DB.truncado={};
+ perfilOficial=null;perfilOficialErro="";perfilOficialCarregando=false}
 
 /* ===== camada de dados: Firestore real, telas iguais ===== */
 async function auditoria(acao,alvo,detalhe){
@@ -699,6 +708,38 @@ const api={
      +(x.comprovante?" O comprovante está em Estúdio → Pagamentos.":"")});
   if(!ok)toast("Baixa feita, mas a notificação não chegou à autora");
   await auditoria("baixa-pagamento",id,money(x.valor))},
+ async salvarPerfilOficial(dados){
+  if(!adminAtual)throw new Error("Entra de novo na Gestão pra salvar o perfil oficial");
+  const nome=String(dados.nome||"").trim().slice(0,80);
+  if(!nome)throw new Error("O nome do perfil oficial não pode ficar vazio");
+  const bio=normalizarBioGestao(dados.bio);
+  const foto=urlImagemOficialSegura(dados.foto),banner=urlImagemOficialSegura(dados.banner);
+  if((dados.foto&&!foto)||(dados.banner&&!banner))
+   throw new Error("Foto ou banner em formato não aceito — escolhe a imagem de novo");
+  if(foto.length>400000)throw new Error("Foto grande demais — escolhe uma imagem menor");
+  if(banner.length>600000)throw new Error("Banner grande demais — escolhe uma imagem menor");
+  const salvo={nome,usuario:"arcus",uid:"arcus-oficial",foto,banner,bio,
+   oficial:true,verificado:true,atual:true,atualizadoEm:Date.now()};
+  const refPerfil=col("perfis").doc("arcus"),refRegistro=col("registroArcus").doc("oficial");
+  await db.runTransaction(async tx=>{
+   const [snapPerfil,snapRegistro]=await Promise.all([tx.get(refPerfil),tx.get(refRegistro)]);
+   const atual=snapPerfil.exists?(snapPerfil.data()||{}):{};
+   const registro=snapRegistro.exists?(snapRegistro.data()||{}):{};
+   /* vinculo antigo que ainda estiver no perfil publico vai pro
+      registro interno (so admin) antes de sair do documento publico */
+   const vinculo={};
+   if(!registro.emailVinculado&&atual.emailVinculado)vinculo.emailVinculado=atual.emailVinculado;
+   if(!registro.authUid&&atual.authUid)vinculo.authUid=atual.authUid;
+   if(Object.keys(vinculo).length)
+    tx.set(refRegistro,{...vinculo,usuario:"arcus"},{merge:true});
+   const gravar={...salvo};
+   if(snapPerfil.exists){
+    gravar.emailVinculado=firebase.firestore.FieldValue.delete();
+    gravar.authUid=firebase.firestore.FieldValue.delete();
+    gravar.email=firebase.firestore.FieldValue.delete()}
+   tx.set(refPerfil,gravar,{merge:true})});
+  await auditoria("perfil-oficial-salvo","arcus","nome/bio/foto/banner");
+  return salvo},
  async salvarFotoAdmin(dataUrl){
   /* so a foto da Gestao, no registro interno: nao toca na foto
      do perfil do app (usuarios/perfis) */
@@ -933,7 +974,8 @@ const buscaHtml=(chave,ph)=>'<input placeholder="'+ph+'" value="'+esc(S.busca[ch
 function casaBusca(chave,texto){const q=norm(S.busca[chave]||"").replace(/^@/,"").trim();
  return!q||norm(texto).includes(q)}
 const TITULOS={inicio:"Painel",obras:"Obras",denuncias:"Denúncias",relatorios:"Relatórios",
- usuarios:"Usuários",assinaturas:"Assinaturas",envios:"Pedidos Premium",pagamentos:"Pagamentos"};
+ usuarios:"Usuários",assinaturas:"Assinaturas",envios:"Pedidos Premium",pagamentos:"Pagamentos",
+ oficial:"Perfil oficial"};
 function go(p){S.pagina=p;S.menuAberto="";
  $$("#menu button").forEach(b=>b.classList.toggle("on",b.dataset.p===p));
  $("#title").textContent=TITULOS[p];render();
@@ -1113,7 +1155,8 @@ $("#rotateBtn").onclick=()=>{const on=document.body.classList.toggle("landscape"
  const m=document.querySelector("main");if(m)m.scrollTop=0};
 function render(){badges();
  const fn={inicio:pgInicio,obras:pgObras,denuncias:pgDenuncias,relatorios:pgRelatorios,
-  usuarios:pgUsuarios,assinaturas:pgAssinaturas,envios:pgEnvios,pagamentos:pgPagamentos}[S.pagina];
+  usuarios:pgUsuarios,assinaturas:pgAssinaturas,envios:pgEnvios,pagamentos:pgPagamentos,
+  oficial:pgOficial}[S.pagina];
  $("#content").innerHTML=fn();renderLista()}
 function renderLista(){const el=$("#lista");if(!el)return;
  for(const k in ANEXOS)delete ANEXOS[k];
@@ -1169,6 +1212,121 @@ function responder(tipo,id){const bg=document.createElement("div");bg.className=
    else await api.responderRelatorio(id,resposta);
    bg.remove();toast("Resposta enviada");render()}
   catch(err){ev.currentTarget.disabled=false;toast(msgErro(err))}}}
+
+/* ===== Perfil oficial @arcus =====
+   Dados separados das contas pessoais: mora em perfis/arcus,
+   uid proprio arcus-oficial e @ fixo. Admin edita por aqui sem
+   precisar de login/e-mail do perfil oficial. */
+let perfilOficial=null,perfilOficialCarregando=false,perfilOficialErro="";
+function normalizarBioGestao(v){
+ const linhas=String(v==null?"":v).replace(/\r/g,"").trim().split("\n").slice(0,5);
+ return Array.from(linhas.join("\n")).slice(0,150).join("")}
+function urlImagemOficialSegura(v){
+ const u=String(v==null?"":v).trim();if(!u)return"";
+ return (/^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(u)
+  ||/^https:\/\/[a-z0-9.-]+\.googleusercontent\.com\/[^\s"'<>]+$/i.test(u))?u:""}
+async function carregarPerfilOficial(forcar){
+ if(perfilOficialCarregando||!adminAtual||!db)return;
+ if(perfilOficial&&!forcar)return;
+ perfilOficialCarregando=true;perfilOficialErro="";
+ if(S.pagina==="oficial")render();
+ try{
+  const snap=await col("perfis").doc("arcus").get();
+  const d=snap.exists?(snap.data()||{}):{};
+  perfilOficial={nome:d.nome||"Arcus",usuario:"arcus",
+   foto:urlImagemOficialSegura(d.foto),banner:urlImagemOficialSegura(d.banner),
+   bio:normalizarBioGestao(d.bio||"")};
+ }catch(e){perfilOficialErro=msgErro(e)}
+ finally{perfilOficialCarregando=false;
+  if(S.pagina==="oficial"&&adminAtual)render()}}
+function imagemOficialDataUrl(file,largura,altura,tetoChars){
+ return new Promise((resolve,reject)=>{
+  if(!file)return resolve("");
+  if(!/^image\/(png|jpe?g|webp)$/.test(file.type||""))
+   return reject(new Error("Arquivo tem que ser imagem PNG/JPEG/WebP"));
+  if(file.size>15*1024*1024)return reject(new Error("Imagem maior que 15 MB"));
+  const img=new Image(),urlObj=URL.createObjectURL(file);
+  img.onload=()=>{URL.revokeObjectURL(urlObj);
+   if(!img.width||!img.height)return reject(new Error("Não consegui abrir essa imagem"));
+   let escala=1,url="";
+   for(let tent=0;tent<7;tent++){
+    const cv=document.createElement("canvas");
+    cv.width=Math.max(1,Math.round(largura*escala));
+    cv.height=Math.max(1,Math.round(altura*escala));
+    const corte=Math.max(cv.width/img.width,cv.height/img.height);
+    const w=img.width*corte,h=img.height*corte;
+    cv.getContext("2d").drawImage(img,(cv.width-w)/2,(cv.height-h)/2,w,h);
+    url=cv.toDataURL("image/jpeg",Math.max(.45,.82-tent*.07));
+    if(url.length<=tetoChars)break;
+    escala*=.82}
+   if(url.length>tetoChars)return reject(new Error("Imagem grande demais mesmo reduzida"));
+   resolve(url)};
+  img.onerror=()=>{URL.revokeObjectURL(urlObj);reject(new Error("Não consegui abrir essa imagem"))};
+  img.src=urlObj})}
+function sincronizarFormularioOficial(){
+ if(!perfilOficial)return;
+ const nome=$("#oficialNome"),bio=$("#oficialBio");
+ if(nome)perfilOficial.nome=nome.value;
+ if(bio)perfilOficial.bio=bio.value}
+async function trocarImagemOficial(input,campo){
+ const file=input.files&&input.files[0];input.value="";
+ if(!file||!perfilOficial)return;
+ sincronizarFormularioOficial();
+ try{
+  perfilOficial[campo]=campo==="foto"
+   ?await imagemOficialDataUrl(file,256,256,380000)
+   :await imagemOficialDataUrl(file,800,300,580000);
+  render();toast((campo==="foto"?"Foto":"Banner")+" pronto — toca em Salvar perfil")}
+ catch(e){toast(msgErro(e))}}
+function removerImagemOficial(campo){
+ if(!perfilOficial)return;sincronizarFormularioOficial();
+ perfilOficial[campo]="";render();
+ toast((campo==="foto"?"Foto":"Banner")+" removido da prévia — toca em Salvar perfil")}
+async function salvarPerfilOficialGestao(botao){
+ if(!perfilOficial)return;sincronizarFormularioOficial();
+ if(botao)botao.disabled=true;
+ try{perfilOficial=await api.salvarPerfilOficial(perfilOficial);
+  render();toast("Perfil oficial @arcus salvo ✓")}
+ catch(e){if(botao)botao.disabled=false;toast(msgErro(e))}}
+function pgOficial(){
+ if(!perfilOficial&&!perfilOficialCarregando&&!perfilOficialErro)
+  setTimeout(()=>carregarPerfilOficial(false),0);
+ let corpo="";
+ if(perfilOficialCarregando&&!perfilOficial)
+  corpo='<div class="panel"><div class="girando"></div><p class="muted" style="text-align:center">Carregando o @arcus...</p></div>';
+ else if(perfilOficialErro&&!perfilOficial)
+  corpo='<div class="panel"><p class="warn-note">Não consegui carregar o perfil oficial: '+esc(perfilOficialErro)+'</p>'
+   +'<button class="btn" onclick="carregarPerfilOficial(true)">Tentar de novo</button></div>';
+ else if(perfilOficial){
+  const p=perfilOficial;
+  corpo='<div class="oficial-preview">'
+   +'<div class="oficial-banner"'+(p.banner?' style="background-image:url(\''+p.banner+'\')"':"")+'></div>'
+   +'<div class="oficial-corpo"><div class="oficial-foto">'
+   +(p.foto?'<img src="'+esc(p.foto)+'" alt="Foto do perfil oficial">':"★")+'</div>'
+   +'<div class="oficial-nome">'+esc(p.nome||"Arcus")+' <span title="Perfil oficial">✓</span></div>'
+   +'<div class="muted">@arcus</div>'
+   +(p.bio?'<div class="oficial-bio">'+esc(p.bio)+'</div>':"")
+   +'</div></div>'
+   +'<div class="panel oficial-form"><h3>Editar perfil oficial</h3>'
+   +'<p class="muted">É o perfil público do Arcus, separado da sua conta pessoal e da Nicoly. O @ é fixo.</p>'
+   +'<label for="oficialNome">Nome</label>'
+   +'<input id="oficialNome" maxlength="80" value="'+esc(p.nome)+'" oninput="perfilOficial.nome=this.value">'
+   +'<label for="oficialUsuario">Usuário</label>'
+   +'<input id="oficialUsuario" value="@arcus" disabled aria-describedby="oficialUsuarioNota">'
+   +'<p class="muted" id="oficialUsuarioNota" style="margin:5px 0 0">O @arcus não muda, pra não quebrar catálogo, seguidores e notificações.</p>'
+   +'<label for="oficialBio">Bio <span class="muted">(até 150 caracteres, 5 linhas)</span></label>'
+   +'<textarea id="oficialBio" rows="4" oninput="perfilOficial.bio=this.value">'+esc(p.bio)+'</textarea>'
+   +'<label>Foto do perfil</label><div class="oficial-acoes">'
+   +'<input type="file" accept="image/png,image/jpeg,image/webp" onchange="trocarImagemOficial(this,\'foto\')">'
+   +'<button class="btn ghost" onclick="removerImagemOficial(\'foto\')"'+(p.foto?"":" disabled")+'>Remover foto</button></div>'
+   +'<label>Banner</label><div class="oficial-acoes">'
+   +'<input type="file" accept="image/png,image/jpeg,image/webp" onchange="trocarImagemOficial(this,\'banner\')">'
+   +'<button class="btn ghost" onclick="removerImagemOficial(\'banner\')"'+(p.banner?"":" disabled")+'>Remover banner</button></div>'
+   +'<div class="oficial-acoes" style="margin-top:18px">'
+   +'<button class="btn" onclick="salvarPerfilOficialGestao(this)">Salvar perfil</button>'
+   +'<button class="btn ghost" onclick="carregarPerfilOficial(true)">Recarregar do banco</button></div>'
+   +'<p class="muted">Trocar/remover imagem só vale depois de tocar em <b>Salvar perfil</b>. Recarregar descarta o que ainda não foi salvo.</p></div>'}
+ return '<div class="head-row"><h1>Perfil oficial</h1><span class="tag purple">@arcus ✓</span></div>'+corpo}
 
 /* ===== Painel ===== */
 function pgInicio(){

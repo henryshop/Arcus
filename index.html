@@ -9,7 +9,7 @@
 <meta name="theme-color" content="#17102b">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.googleusercontent.com; connect-src 'self' https://*.workers.dev https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://www.gstatic.com https://arcus-a8967.firebaseapp.com https://apis.google.com; frame-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; child-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; object-src 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com">
-<script>window.ARCUS_VERSAO = "2026-12-19 14:20";</script>
+<script>window.ARCUS_VERSAO = "2026-12-19 14:50";</script>
 <script>
 /* ===== lote1 XSS: validacao/escape de tudo que vem do Firestore/usuario ===== */
 function escTextoArcus(v){ return String(v==null?"":v).replace(/[&<>"']/g,function(c){
@@ -2185,7 +2185,7 @@ async function virarPaginaInterna(dir){
    gerado dela: R$10,00 fixo, recebedor NICOLY, cidade MANAUS */
 let PIX_NICOLY = "1775b3f4-4cbb-4575-ad36-e1edd6aba6f7";
 let PIX_NICOLY_QR = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAhIAAAISAQAAAACxRhsSAAAECUlEQVR42u2dXaqkQAyFw7iAWlJv3SW5AKGmtSrJKWcYBi7El8+HprW954Ickpz8af3Hx25ggAEGGGBcGIfN49NP+17Z+vf7dv1m8h/sc8Tpcd9yH9d9v+znBxhg/PO4WTeZ+OWpXJuM/Z7u7SJw64PA4+PjjIWnYFTxdFLviNObky3Ma562Pgl83fz9gKdg1PP0sqx3GDA4eU4mjhAhTm/LCk/BeJOnw2K2m5qn3jit7QxS4SkYr8Wng6enqQGNH27aDnaOYJb4FIxSnqbFnEb1fz7Q+2DU8jSPlYRhNt3Hh/K3bclt8UzBKItPnZjz26mnU+/3JSXgfwFPwajy+xmV3lI/E1HDsw9Fdd8iej9EF88UjKr4tLlIykzqEP3HtKee55/WNiMFeApGnd73AtTMPLm2msXTY+WuBwTEp2DU+v3+lEtJR6+RioQ6MpjFnoJRaE9vs6kVfLMsjz77UPZHGZVnCkYBT8OUTqXkfv9zhNRfaCuKivgUjFqehirS0FRbUGbXX+tavIKnYFTyNF25pPN7V/Mq2ahITsFTMAp5unJyrfTvYlmXwr/EtjxTMMp01BYp/j+apaWgOlqpvZtq/ApPwSjz+7bOmPQzuvi9PDUSUS0nVsifglEfn84aaSoqi57UpG3Gp0JbeApGUXw6M/nmnJyZ/LCn16Gd/T1y//AUjKr41KS0L8mpGOubNtabUfxmdBQYxX5fRqMiTfps7oum/qUPAJ6CUej3MxY1T5PmBJTHohoBMB8Fxit+P9NPzkRrp7Sb5Ji02lP0PhhlPM1pJ9OMfzacmpensqXKLPem8EzBqIlPc+RJe/hyYH+NT/MDvQ9GqY6KTH4mR7WgL6mrpf+P+BSMUnuapX25lhZzGeEjfwrGezzVFH+29GW1SsNVWfKDPQWjkqfu1Me13RtOF9H/F0OLjgKjUO+7UjJNjs5fTdL+3kXtUp+8FBh1PLVlyjkVVdfeFJmG3i2UP34fjDK/f0otX5tRnjoqKlPLqB88BaPKng4vrsMn2RPtpyZbpYLF8BSMenvqc6QZgeYqFB1IMd3cB0/BqOKp+3gn654EjuFoWXgqxhcdBUYxT32TxCm7ezN1utT3eY8EGK/4/WEYLSJVi/jU39Djyl+HTuEpGLU6SlaZ5wifLWtOc3pPaAtPwSizp7lP2mQJanafyDT0o/+U+j4YpfY0zKbOkZpZ9vjrhPSxLW0pPFMwKni6LW+G9DDg+b6T4e2b7qGibgpGKU/N1lfsra+RXLKrxKdgvM7TZUGf5PnXQmlnLhqMt3ma6yRyVV/2pEbaX4dUeKZglManucq8ZQ5q64+3RqGjwHhX7+eyCZ9BlXUSUajKZL8xbwpGGU9/euxggAEGGGD0/TfeemGLcEguLQAAAABJRU5ErkJggg==";
-let anexoSuporte = {premium:null, denuncia:null, bug:null, sugestao:null};
+let anexoSuporte = {premium:null, denuncia:null, bug:null, sugestao:null, "conta-bloqueada":null};
 let enviandoSuporte = false;
 function telaAssinar(){ desenharSuporte("premium"); }
 function telaSuporte(secao){ desenharSuporte(secao || ""); }
@@ -2579,14 +2579,14 @@ async function enviarSuporteTexto(tipo, btn){
     toast("Não consegui enviar. Tenta de novo"); return; }
   enviandoSuporte = false; anexoSuporte[tipo] = null;
   const rotulo = tipo==="denuncia" ? "Denúncia enviada"
-    : tipo==="bug" ? "Bug relatado" : "Sugestão enviada";
+    : tipo==="bug" ? "Bug relatado" : tipo==="conta-bloqueada" ? "Apelação enviada" : "Sugestão enviada";
   mostrar(`
     <div class="card" style="text-align:center;padding:34px 22px;margin-top:30px">
       <div class="avatar" style="background:var(--grad);width:72px;height:72px;font-size:32px;margin:0 auto">✓</div>
       <h3 style="margin:16px 0 6px;font-size:22px">${rotulo}</h3>
-      <p class="muted" style="line-height:1.6">A moderação recebeu. A resposta cai em Suporte → Respostas.</p>
-      <button class="btn" style="margin-top:14px" onclick="telaSuporte('respostas')">Ver respostas</button>
-      <button class="btn sec" style="margin-top:10px" onclick="telaSuporte()">Voltar ao Suporte</button>
+      <p class="muted" style="line-height:1.6">A moderação recebeu. A resposta cai em ${tipo==="conta-bloqueada" ? "esta tela de conta bloqueada" : "Suporte → Respostas"}.</p>
+      ${tipo==="conta-bloqueada" ? '<button class="btn" style="margin-top:14px" onclick="telaContaBloqueada()">Voltar</button>' : `<button class="btn" style="margin-top:14px" onclick="telaSuporte('respostas')">Ver respostas</button>
+      <button class="btn sec" style="margin-top:10px" onclick="telaSuporte()">Voltar ao Suporte</button>`}
     </div>`);
 }
 async function telaSuporteRespostas(){
@@ -2616,7 +2616,7 @@ async function telaSuporteRespostas(){
   const tudo = [...pedidos, ...relatorios, ...denuncias]
     .sort((a,b)=>quando(b)-quando(a));
   const rotulos = {premium:"Pedido de Premium", renovacao:"Renovação Premium",
-    bug:"Relato de bug", sugestao:"Sugestão"};
+    bug:"Relato de bug", sugestao:"Sugestão", "conta-bloqueada":"Apelação de conta bloqueada"};
   const statusTxt = st=> st==="pendente" ? "Pendente — a moderação está analisando"
     : st==="ativado" || st==="ativada" ? "Premium ativado ✓"
     : st==="revogado" || st==="revogada" ? "Premium revogado"
@@ -4112,15 +4112,36 @@ function telaContaBloqueada(){
   document.getElementById("nav").style.display = "none";
   const permanente = bloqueioConta === "permanente";
   mostrar(`
-    <div class="card" style="text-align:center;margin-top:40px">
-      <div style="font-size:44px">🔒</div>
-      <h2 style="margin:10px 0 8px">Conta bloqueada</h2>
-      <p class="muted" style="line-height:1.6;font-size:15px">${permanente
+    <div class="card" style="margin-top:30px">
+      <div style="font-size:44px;text-align:center">🔒</div>
+      <h2 style="margin:10px 0 8px;text-align:center">Conta bloqueada</h2>
+      <p class="muted" style="line-height:1.6;font-size:15px;text-align:center">${permanente
         ? "Esta conta foi bloqueada permanentemente pela moderação do Arcus."
-        : "Esta conta foi bloqueada temporariamente pela moderação do Arcus. Entre em contato com a moderação para verificar e se justificar."}</p>
-      ${permanente ? "" : `<a class="btn" style="display:block;text-decoration:none;margin-top:16px" target="_blank" rel="noopener noreferrer" href="https://wa.me/5592995010643?text=${encodeURIComponent("Oi, moderação do Arcus! Minha conta foi bloqueada temporariamente e quero me justificar.")}">Falar com a moderação</a>`}
+        : "Esta conta foi bloqueada temporariamente pela moderação do Arcus."} Você pode apelar aqui dentro: cai em Relatórios › Conta bloqueada na Gestão.</p>
+      <div class="campo"><label>Sua apelação</label>
+        <textarea id="suporte-texto" rows="5" placeholder="Explica o que aconteceu e por que a conta deveria ser desbloqueada..."></textarea></div>
+      ${campoAnexoSuporte("conta-bloqueada", "Anexo (print ou foto, opcional)")}
+      <button class="btn" style="width:100%" onclick="enviarSuporteTexto('conta-bloqueada',this)">Enviar apelação</button>
+      <div id="apelacao-resposta"></div>
       <button class="btn sec" style="width:100%;margin-top:12px" onclick="sairConta()">Sair da conta</button>
     </div>`);
+  carregarRespostaApelacao();
+}
+async function carregarRespostaApelacao(){
+  const el=document.getElementById("apelacao-resposta"); if(!el) return;
+  const conta=await sessaoSuporte(); if(!conta||!document.getElementById("apelacao-resposta")) return;
+  try{
+    const snap=await db.collection("relatorios").where("uid","==",conta.uid).limit(20).get();
+    const lista=snap.docs.map(d=>d.data()||{}).filter(x=>x.tipo==="conta-bloqueada")
+      .sort((a,b)=>((b.criadoEm&&b.criadoEm.toMillis?b.criadoEm.toMillis():0)-(a.criadoEm&&a.criadoEm.toMillis?a.criadoEm.toMillis():0)));
+    if(!lista.length||!document.getElementById("apelacao-resposta")) return;
+    const x=lista[0], anexo=provaUrlSegura(x.respostaAnexo||"");
+    el.innerHTML=`<div class="item" style="margin-top:14px"><div style="flex:1;min-width:0">
+      <h4>Última apelação</h4><p>${x.status==="resolvido"?"Resolvida ✓":"Pendente — a moderação está analisando"}</p>
+      ${x.resposta?`<p style="overflow-wrap:anywhere"><b>Moderação:</b> ${esc(x.resposta)}</p>`:""}
+      ${anexo?`<img src="${anexo}" alt="Anexo da moderação" style="width:100%;max-width:340px;border-radius:12px;margin-top:8px;display:block">`:""}
+    </div></div>`;
+  }catch(e){}
 }
 function entrarApp(){
   if(bloqueioConta && !ehAdmin){ telaContaBloqueada(); return; }
