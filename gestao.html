@@ -482,7 +482,7 @@ const api={
     dias,receitaDias:dias,vencimentoEm:venc});
    /* aparelhoPremium limpo: ativação direta vale no aparelho da pessoa;
       ela trava de novo quando ativar um código pelo app */
-   lote.set(col("usuarios").doc(uid),{codigo,aparelhoPremium:"",plano:"premium"},{merge:true});
+   lote.set(col("usuarios").doc(uid),{codigo,aparelhoPremium:"",plano:"premium",premiumOrigem:"gestao"},{merge:true});
    await lote.commit();
   }catch(e){await col("codigos").doc(codigo).delete().catch(()=>{});throw e}
   await auditoria("assinatura-ativada",uid,"ARCUS-••••"+codigo.slice(-4)
