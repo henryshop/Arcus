@@ -9,7 +9,7 @@
 <meta name="theme-color" content="#17102b">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.googleusercontent.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://www.gstatic.com https://arcus-a8967.firebaseapp.com https://apis.google.com; frame-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; child-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; object-src 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com">
-<script>window.ARCUS_VERSAO = "2026-12-19 00:12";</script>
+<script>window.ARCUS_VERSAO = "2026-12-19 00:20";</script>
 <script>
 /* ===== lote1 XSS: validacao/escape de tudo que vem do Firestore/usuario ===== */
 function escTextoArcus(v){ return String(v==null?"":v).replace(/[&<>"']/g,function(c){
@@ -695,6 +695,24 @@ if(auth) auth.onAuthStateChanged(async u=>{
       if(b && b!==bloqueioConta){ bloqueioConta = b; telaContaBloqueada(); }
       else if(!b && bloqueioConta){ bloqueioConta = ""; if(!dentroDoApp) entrarApp(); }
       else bloqueioConta = b;
+      /* ativacao na Gestao com app aberto reflete na hora:
+         plano/codigo mudaram no doc -> reler perfil (Premium
+         sem precisar sair e entrar de novo) */
+      const assinaturaDoc=(dd.plano||"")+"|"+(dd.codigo||"");
+      if(window.__assinaturaDocVisto===undefined
+         &&!((dd.plano==="premium"||dd.codigo)&&plano!=="premium"&&!ehAdmin))
+        window.__assinaturaDocVisto=assinaturaDoc;
+      else if(window.__assinaturaDocVisto!==assinaturaDoc){
+        window.__assinaturaDocVisto=assinaturaDoc;
+        const antesPlano=plano;
+        carregarPerfil(u).then(()=>{
+          if(!usuarioAtual||usuarioAtual.uid!==u.uid)return;
+          if(antesPlano!==plano&&dentroDoApp&&window.__aposCarregarDados)
+            __aposCarregarDados();
+          if(plano==="premium"&&antesPlano!=="premium")
+            toast("Premium ativado na sua conta ✓");
+        }).catch(()=>{});
+      }
     }, ()=>{});
   }
   const antes = plano;
@@ -2003,7 +2021,13 @@ async function sessaoSuporte(){
     &&auth.currentUser.uid)?auth.currentUser:null;
   let u=real();
   if(!u&&typeof auth!=="undefined"&&auth&&auth.onAuthStateChanged){
-    const espera=(typeof sessaoRestaurada!=="undefined"&&sessaoRestaurada)?800:6000;
+    /* com pista de sessao (global ou ultima conta) espera a
+       restauracao inteira; 800ms so deslogado de verdade.
+       Antes: sessaoRestaurada=true + null transitorio = 800ms
+       e Respostas dizia "Entre na sua conta" logado. */
+    const temPista=(typeof usuarioAtual!=="undefined"&&usuarioAtual&&usuarioAtual.uid)
+      ||(function(){try{return !!localStorage.getItem("arcus_ultima_conta")}catch(e){return false}})();
+    const espera=temPista?6000:800;
     u=await new Promise(res=>{
       let fim=false,off=null;
       const done=v=>{if(!fim){fim=true;clearInterval(iv);
@@ -2097,7 +2121,7 @@ async function telaSuporteRespostas(){
     <div class="lista" id="suporte-respostas"><p class="muted">Carregando…</p></div>`);
   const el = document.getElementById("suporte-respostas");
   const conta=await sessaoSuporte();
-  if(!conta){ if(el) el.innerHTML='<p class="muted">Entre na sua conta primeiro.</p>'; return; }
+  if(!conta){ if(el) el.innerHTML='<p class="muted">Sua sessão caiu neste aparelho. Entra de novo pra ver as respostas.</p><button class="btn" onclick="telaLogin()">Entrar</button>'; return; }
   const uid = conta.uid;
   const busca = async colecao=>{
     try{

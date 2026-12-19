@@ -449,7 +449,9 @@ const api={
    if(!snap.exists)throw new Error("Assinatura não encontrada no banco");
    const c=snap.data()||{},usadoEm=tsMs(c.usadoEm);
    const dias=Math.min(366,Math.max(1,Math.ceil((vencimento-usadoEm)/DIA)));
-   tx.update(ref,{dias,vencimentoEm:vencimento})});
+   tx.update(ref,{dias,vencimentoEm:vencimento});
+   tx.set(col("usuarios").doc(uid),
+    {plano:vencimento>Date.now()?"premium":"gratis"},{merge:true})});
   await auditoria("assinatura-editada",uid,fmtData(vencimento));
   return vencimento},
  async ativarPremium(uid,valor,vencimentoEm){
@@ -476,7 +478,7 @@ const api={
     dias,receitaDias:dias,vencimentoEm:venc});
    /* aparelhoPremium limpo: ativação direta vale no aparelho da pessoa;
       ela trava de novo quando ativar um código pelo app */
-   lote.set(col("usuarios").doc(uid),{codigo,aparelhoPremium:""},{merge:true});
+   lote.set(col("usuarios").doc(uid),{codigo,aparelhoPremium:"",plano:"premium"},{merge:true});
    await lote.commit();
   }catch(e){await col("codigos").doc(codigo).delete().catch(()=>{});throw e}
   await auditoria("assinatura-ativada",uid,"ARCUS-••••"+codigo.slice(-4)
@@ -497,7 +499,8 @@ const api={
    const receitaAnt=c.receitaDias==null?diasAnt:Number(c.receitaDias);
    const valorAnt=c.valor==null?10*receitaAnt/30:Number(c.valor)||0;
    tx.update(ref,{dias:diasAnt+extra,receitaDias:receitaAnt+extra,
-    valor:valorAnt+Math.max(0,Number(valor)||0),vencimentoEm})});
+    valor:valorAnt+Math.max(0,Number(valor)||0),vencimentoEm});
+   tx.set(col("usuarios").doc(uid),{plano:"premium"},{merge:true})});
   await auditoria("assinatura-renovada",uid,"+"+extra+" dias · até "+fmtData(vencimentoEm));
   return vencimentoEm},
  async renovarPremium(uid,valor){
@@ -697,15 +700,18 @@ function ehPremium(u){const c=codigoDaConta(u);
  return!!(c&&vencCodigo(c)>Date.now())||u.plano==="premium"}
 function receitaMes(mes){const[a,m]=mes.split("-").map(Number);
  const ini=Date.UTC(a,m-1,1,4),fim=Date.UTC(a,m,1,4);
- let receita=0;const pessoas=new Set();
+ let receita=0,total=0;const pessoas=new Set();
  for(const c of DB.codigos){if(!c.usadoEm||c.receitaEstornada)continue;
   const dias=Math.max(1,Number(c.receitaDias)||Number(c.dias)||30);
   const dentro=Math.min(c.usadoEm+dias*DIA,fim)-Math.max(c.usadoEm,ini);
   if(dentro<=0)continue;
   const valor=(c.valor===null||c.valor===undefined)?10*dias/30:Math.max(0,c.valor);
   if(valor>0&&c.usadoPor)pessoas.add(c.usadoPor);
+  /* total do Painel = assinatura inteira paga no mes (R$10);
+     receita proporcional e so o bolo dos Pagamentos */
+  if(c.usadoEm>=ini&&c.usadoEm<fim)total+=valor;
   receita+=valor*(dentro/DIA)/dias}
- return{receita,assinantes:pessoas.size}}
+ return{receita,total,assinantes:pessoas.size}}
 /* ===== notificações especificadas de pendência =====
    Função única: notificar(tipo, quantidade, nova).
    Na conexão real, o aumento de pendências vindo do banco
@@ -1031,7 +1037,7 @@ function pgInicio(){
  +'<div class="kpi c1"><strong>'+ativas+'</strong><small>Contas ativas</small></div>'
  +'<div class="kpi c2"><strong>'+premium+'</strong><small>Contas Premium</small></div>'
  +'<div class="kpi c3"><strong>'+(DB.usuarios.length-premium)+'</strong><small>Contas grátis</small></div>'
- +'<div class="kpi c4"><strong>'+moneyInteiro(rec.receita)+'</strong><small>Assinaturas de '+nomeMes(mesManaus(0))+' · '+rec.assinantes+' assinante(s)</small></div></div>'
+ +'<div class="kpi c4"><strong>'+moneyInteiro(rec.total)+'</strong><small>Assinaturas de '+nomeMes(mesManaus(0))+' · '+rec.assinantes+' assinante(s)<br>Escritoras '+moneyInteiro(rec.total*0.6)+' · Arcus '+moneyInteiro(rec.total*0.4)+'</small></div></div>'
  +'<p class="muted">Ativas = entraram no dia anterior até 23:59 (Manaus). A conta fecha à meia-noite.</p>'
  +(Object.values(DB.truncado).some(Boolean)?'<p class="warn-note">Atenção: alguma lista bateu no limite de leitura — os números podem estar incompletos.</p>':"")
  +'<div class="panel"><h3>Precisa de atenção</h3>'
