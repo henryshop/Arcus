@@ -175,7 +175,12 @@ body.landscape #notificacoes{top:12px;right:12px;width:min(320px,calc(100% - 24p
 <button class="btn ghost small" id="rotateBtn">⟳ Virar de lado</button></span></div>
 <div class="content" id="content"></div>
 </main><div id="notificacoes" aria-live="polite"></div></div>
-<div class="login-wrap" id="loginWrap"><div class="login-card">
+<div class="login-wrap" id="bootWrap"><div class="login-card">
+<div class="logo">Arcus <span>Gestão</span></div>
+<div class="girando" aria-hidden="true"></div>
+<p style="text-align:center">Carregando a Gestão...</p>
+</div></div>
+<div class="login-wrap" id="loginWrap" hidden><div class="login-card">
 <div class="logo">Arcus <span>Gestão</span></div>
 <p style="text-align:center">Acesso só de administrador 👑</p>
 <label>E-mail</label><input id="loginEmail" type="email" autocomplete="username" placeholder="seu@email.com">
@@ -221,6 +226,7 @@ function nomeMes(mes){const[a,m]=String(mes).split("-").map(Number);
 const ADMINS=["henryfigueira539@gmail.com","nicolybastos09@gmail.com"];
 const ehAdminDe=u=>!!u&&ADMINS.includes(u.email)&&u.emailVerified===true;
 let auth=null,db=null,adminAtual=null; /* adminAtual = user do Auth (só admin) */
+let persistenciaGestao=null; /* promessa da persistência LOCAL da sessão */
 try{
  const appGestao=firebase.initializeApp({
   apiKey:"AIzaSyDCWx72kTS70LkC23t7qCSQtuZmO9wE5pk",
@@ -232,6 +238,12 @@ try{
  /* sessao isolada do app: logar/sair/nao-admin aqui nunca derruba
     a conta logada no Arcus (mesma origem, app Firebase nomeado) */
  auth=appGestao.auth();db=appGestao.firestore();
+ /* persistência da sessão pedida JÁ na abertura, antes de ouvir o
+    auth: atualizar a página/atalho restaura o admin logado em vez
+    de cair no login. Antes ela só era pedida no clique de entrar,
+    e a tela de login aparecia antes da sessão voltar. */
+ persistenciaGestao=auth.setPersistence(firebase.auth.Auth.Persistence.LOCAL)
+  .catch(()=>{});
  try{db.enablePersistence({synchronizeTabs:true}).catch(()=>{})}catch(e){}
 }catch(e){console.log("Firebase indisponível",e)}
 const servidor=()=>firebase.firestore.FieldValue.serverTimestamp();
@@ -827,19 +839,33 @@ function confirmarSair(){const bg=document.createElement("div");bg.className="mo
  bg.querySelector("#sairSim").onclick=()=>{bg.remove();sairGestao()}}
 $("#profileBox").onclick=abrirPerfil;
 $("#profileBox").onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();abrirPerfil()}};
+/* pista local de que já houve admin logado neste aparelho: no
+   reload, um null transitório do auth NÃO joga pra tela de login
+   na hora — espera a sessão restaurar (igual ao conserto do app) */
+const CHAVE_SESSAO_GESTAO="arcus_gestao_sessao";
+let saindoGestao=false,esperaSessaoTimer=null,msgLoginFixada="";
+function pistaSessaoGestao(){try{return localStorage.getItem(CHAVE_SESSAO_GESTAO)||""}catch(e){return""}}
+function gravarPistaSessaoGestao(email){try{
+ if(email)localStorage.setItem(CHAVE_SESSAO_GESTAO,email);
+ else localStorage.removeItem(CHAVE_SESSAO_GESTAO)}catch(e){}}
 async function sairGestao(){
+ saindoGestao=true;msgLoginFixada="";gravarPistaSessaoGestao("");
  try{await auth.signOut()}catch(e){}
  /* onAuthStateChanged limpa listeners/tela */
  toast("Você saiu da Gestão")}
 function mostrarLogin(msg){
+ clearTimeout(esperaSessaoTimer);esperaSessaoTimer=null;
  pararListeners();adminAtual=null;
  limparNotificacoes();pendenciasAnteriores=null;
- $("#app").hidden=true;$("#loginWrap").hidden=false;
- $("#loginNota").textContent=msg||"Mesmo login do app — só Henrique e Nicoly."}
+ $("#app").hidden=true;$("#bootWrap").hidden=true;$("#loginWrap").hidden=false;
+ if(msg)msgLoginFixada=msg;
+ $("#loginNota").textContent=msgLoginFixada||"Mesmo login do app — só Henrique e Nicoly."}
 let ultimoAcessoGravado="";
 function entrarGestao(user){
- adminAtual=user;
- $("#loginWrap").hidden=true;$("#app").hidden=false;
+ clearTimeout(esperaSessaoTimer);esperaSessaoTimer=null;
+ saindoGestao=false;msgLoginFixada="";adminAtual=user;
+ gravarPistaSessaoGestao(user.email||"");
+ $("#bootWrap").hidden=true;$("#loginWrap").hidden=true;$("#app").hidden=false;
  limparNotificacoes();pendenciasAnteriores=null;
  $("#loginSenha").value="";
  atualizarAdminUI();iniciarListeners();go("inicio");
@@ -861,7 +887,7 @@ $("#loginBtn").onclick=async()=>{
  const email=$("#loginEmail").value.trim().toLowerCase(),senha=$("#loginSenha").value;
  if(!email||!senha){toast("Preenche e-mail e senha");return}
  if(loginEmAndamento||!auth)return;loginEmAndamento=true;
- try{await auth.setPersistence(firebase.auth.Auth.Persistence.LOCAL).catch(()=>{});
+ try{await persistenciaGestao;
   await auth.signInWithEmailAndPassword(email,senha);
   /* quem decide se entra é o onAuthStateChanged (só admin) */}
  catch(e){erroLogin(e)}
@@ -874,7 +900,7 @@ $("#googleBtn").onclick=async()=>{
    toast("Pra entrar com Google, abra a Gestão no navegador do celular. Aqui dentro o Google bloqueia.");
    return}
   const provedor=new firebase.auth.GoogleAuthProvider();
-  await auth.setPersistence(firebase.auth.Auth.Persistence.LOCAL).catch(()=>{});
+  await persistenciaGestao;
   try{await auth.signInWithPopup(provedor)}
   catch(e){
    if(e&&(e.code==="auth/popup-blocked"
@@ -893,15 +919,37 @@ $("#adminPhotoInput").onchange=async e=>{
   await api.salvarFotoAdmin(url);mostrarFotoAdmin(url);
   toast("Foto de perfil atualizada")}
  catch(err){toast(msgErro(err))}};
-function iniciarAuth(){
+async function iniciarAuth(){
  if(!auth){mostrarLogin("Firebase indisponível neste navegador.");return}
- auth.getRedirectResult().catch(e=>erroLogin(e));
+ /* espera a persistência LOCAL valer e o retorno do redirect
+    (com teto, pra nunca travar no carregando) antes de ouvir o
+    auth: é isso que faz o reload/atalho voltar logado */
+ await persistenciaGestao;
+ await Promise.race([
+  auth.getRedirectResult().catch(e=>erroLogin(e)),
+  new Promise(r=>setTimeout(r,3000))]);
+ let primeiroAuth=true;
  auth.onAuthStateChanged(async user=>{
-  if(!user){mostrarLogin();return}
+  if(!user){
+   /* reload com admin já logado neste aparelho: o primeiro null
+      pode ser só a sessão ainda restaurando — segura no
+      carregando por até 6s em vez de cair no login. Sair de
+      verdade (saindoGestao) e deslogado sem pista vão direto. */
+   if(primeiroAuth&&!saindoGestao&&!adminAtual&&pistaSessaoGestao()){
+    primeiroAuth=false;
+    clearTimeout(esperaSessaoTimer);
+    esperaSessaoTimer=setTimeout(()=>{
+     gravarPistaSessaoGestao("");mostrarLogin()},6000);
+    return}
+   primeiroAuth=false;
+   if(!adminAtual)gravarPistaSessaoGestao("");
+   mostrarLogin();return}
+  primeiroAuth=false;
   if(!ehAdminDe(user)){
    const msg=ADMINS.includes(user.email)
     ?"Confirme o e-mail desta conta administradora antes de entrar."
     :"Essa conta não é administradora. A Gestão é só de Henrique e Nicoly.";
+   gravarPistaSessaoGestao("");
    try{await auth.signOut()}catch(e){}
    mostrarLogin(msg);toast(msg);return}
   if(adminAtual&&adminAtual.uid===user.uid)return;
