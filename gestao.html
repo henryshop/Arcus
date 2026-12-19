@@ -361,6 +361,10 @@ async function auditoria(acao,alvo,detalhe){
   alvo:String(alvo||""),detalhe:String(detalhe||"").slice(0,300),
   por:adminAtual?adminAtual.uid:"",quando:servidor()})}catch(e){}}
 const adminDoc=()=>adminAtual?DB.usuarios.find(u=>u.uid===adminAtual.uid):null;
+/* foto do admin NA GESTAO: separada da foto do perfil no app.
+   Mora em registroArcus/fotoGestao_<uid> (so admin le/grava);
+   trocar aqui NUNCA grava usuarios.foto nem perfis.foto. */
+let fotoGestaoAdmin="",fotoGestaoUid="";
 async function notificarUsuario(uid,usuario,item){
  const de=(adminDoc()||{}).usuario||"";
  if(!de||!uid)return false;
@@ -647,10 +651,12 @@ const api={
   if(!ok)toast("Baixa feita, mas a notificação não chegou à autora");
   await auditoria("baixa-pagamento",id,money(x.valor))},
  async salvarFotoAdmin(dataUrl){
-  await col("usuarios").doc(adminAtual.uid).set({foto:dataUrl},{merge:true});
-  const u=adminDoc();
-  if(u&&u.usuario)await col("perfis").doc(u.usuario)
-   .set({foto:dataUrl},{merge:true}).catch(()=>{})}
+  /* so a foto da Gestao, no registro interno: nao toca na foto
+     do perfil do app (usuarios/perfis) */
+  await col("registroArcus").doc("fotoGestao_"+adminAtual.uid)
+   .set({tipo:"foto-gestao",uid:adminAtual.uid,foto:dataUrl,
+    atualizadoEm:Date.now()},{merge:true});
+  fotoGestaoAdmin=dataUrl;fotoGestaoUid=adminAtual.uid}
 };
 function mesAnterior(mes){const[a,m]=String(mes).split("-").map(Number);
  const d=new Date(Date.UTC(a,m-2,1));
@@ -818,8 +824,16 @@ function atualizarAdminUI(){
  const info=INFO_ADMIN[adminAtual.email]||{nome:"Admin",cargo:"Administrador 👑"};
  $("#welcome").textContent=info.nome;
  $("#adminRole").textContent=info.cargo;
- const doc=adminDoc();
- mostrarFotoAdmin((doc&&doc.foto)||adminAtual.photoURL||"")}
+ /* so a foto da Gestao: sem ela, icone padrao — nunca a foto
+    do perfil do app nem a do Google */
+ mostrarFotoAdmin(fotoGestaoUid===adminAtual.uid?fotoGestaoAdmin:"")}
+async function carregarFotoGestao(){
+ if(!adminAtual||!db)return;
+ const uid=adminAtual.uid;
+ try{const snap=await col("registroArcus").doc("fotoGestao_"+uid).get();
+  if(!adminAtual||adminAtual.uid!==uid)return;
+  fotoGestaoAdmin=snap.exists?((snap.data()||{}).foto||""):"";
+  fotoGestaoUid=uid;atualizarAdminUI()}catch(e){}}
 function abrirPerfil(){const bg=document.createElement("div");bg.className="modal-bg";
  const foto=$("#adminPhoto").getAttribute("src")||"";
  const info=INFO_ADMIN[adminAtual.email]||{nome:"Admin",cargo:"Administrador 👑"};
@@ -861,7 +875,7 @@ async function sairGestao(){
  toast("Você saiu da Gestão")}
 function mostrarLogin(msg){
  clearTimeout(esperaSessaoTimer);esperaSessaoTimer=null;
- pararListeners();adminAtual=null;
+ pararListeners();adminAtual=null;fotoGestaoAdmin="";fotoGestaoUid="";
  limparNotificacoes();pendenciasAnteriores=null;
  $("#app").hidden=true;$("#bootWrap").hidden=true;$("#loginWrap").hidden=false;
  if(msg)msgLoginFixada=msg;
@@ -874,7 +888,8 @@ function entrarGestao(user){
  $("#bootWrap").hidden=true;$("#loginWrap").hidden=true;$("#app").hidden=false;
  limparNotificacoes();pendenciasAnteriores=null;
  $("#loginSenha").value="";
- atualizarAdminUI();iniciarListeners();go("inicio");
+ if(fotoGestaoUid!==user.uid){fotoGestaoAdmin="";fotoGestaoUid=""}
+ atualizarAdminUI();carregarFotoGestao();iniciarListeners();go("inicio");
  if(ultimoAcessoGravado!==user.uid){ultimoAcessoGravado=user.uid;
   col("usuarios").doc(user.uid)
    .set({email:user.email||"",ultimoAcesso:Date.now()},{merge:true}).catch(()=>{})}
@@ -923,7 +938,7 @@ $("#adminPhotoInput").onchange=async e=>{
  if(!file||!adminAtual)return;
  try{const{url}=await arquivoDataUrl(file,380000,false);
   await api.salvarFotoAdmin(url);mostrarFotoAdmin(url);
-  toast("Foto de perfil atualizada")}
+  toast("Foto da Gestão atualizada")}
  catch(err){toast(msgErro(err))}};
 async function iniciarAuth(){
  if(!auth){mostrarLogin("Firebase indisponível neste navegador.");return}
