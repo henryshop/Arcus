@@ -183,7 +183,7 @@ body.landscape #notificacoes{top:12px;right:12px;width:min(320px,calc(100% - 24p
 <button data-p="envios">✉ Pedidos Premium <span class="badge" id="badgeEnvios"></span></button>
 <button data-p="pagamentos">$ Pagamentos <span class="badge" id="badgePay"></span></button>
 <button data-p="oficial">★ Perfil oficial</button>
-<button data-p="catalogo">📚 Catálogo JSON</button>
+<button data-p="catalogo">📚 Catálogo</button>
 </nav></aside>
 <main>
 <div class="top"><b id="title">Painel</b><span class="acts">
@@ -977,7 +977,7 @@ function casaBusca(chave,texto){const q=norm(S.busca[chave]||"").replace(/^@/,""
  return!q||norm(texto).includes(q)}
 const TITULOS={inicio:"Painel",obras:"Obras",denuncias:"Denúncias",relatorios:"Relatórios",
  usuarios:"Usuários",assinaturas:"Assinaturas",envios:"Pedidos Premium",pagamentos:"Pagamentos",
- oficial:"Perfil oficial",catalogo:"Catálogo JSON"};
+ oficial:"Perfil oficial",catalogo:"Catálogo"};
 function go(p){S.pagina=p;S.menuAberto="";
  $$("#menu button").forEach(b=>b.classList.toggle("on",b.dataset.p===p));
  $("#title").textContent=TITULOS[p];render();
@@ -1330,7 +1330,7 @@ function pgOficial(){
    +'<p class="muted">Trocar/remover imagem só vale depois de tocar em <b>Salvar perfil</b>. Recarregar descarta o que ainda não foi salvo.</p></div>'}
  return '<div class="head-row"><h1>Perfil oficial</h1><span class="tag purple">@arcus ✓</span></div>'+corpo}
 
-/* ===== Catálogo JSON (@arcus) =====
+/* ===== Catálogo (@arcus) =====
    Mesma lógica que tinha na Gestão interna do app: cada JSON
    lançado vira uma pasta (lote/loteNome/loteEm em cada obra).
    Adicionar mantém os atuais; lançar apagando troca tudo com
@@ -1713,7 +1713,7 @@ function pgCatalogo(){
       +'<button class="btn danger small"'+dis+' title="Apagar esta obra" '
       +'onclick="apagarObraCatalogoGestao('+i+','+j+')">×</button></div>'}).join("");
    return html}).join("");
- return '<div class="head-row"><h1>Catálogo JSON</h1><span class="tag purple">@arcus ✓</span></div>'
+ return '<div class="head-row"><h1>Catálogo</h1><span class="tag purple">@arcus ✓</span></div>'
   +'<p class="muted">Obras do catálogo ficam sempre como <b>@arcus</b>, sem ligação com o perfil de quem subiu. Cada arquivo lançado vira uma pasta.</p>'
   +'<p class="warn-note" id="catalogoStatus" style="min-height:18px">'+esc(catalogoStatus)+'</p>'
   +'<div class="panel"><h3>1. Adicionar arquivo novo</h3>'
