@@ -9,7 +9,7 @@
 <meta name="theme-color" content="#17102b">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.googleusercontent.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://www.gstatic.com https://arcus-a8967.firebaseapp.com https://apis.google.com; frame-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; child-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; object-src 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com">
-<script>window.ARCUS_VERSAO = "2026-12-19 00:20";</script>
+<script>window.ARCUS_VERSAO = "2026-12-19 00:35";</script>
 <script>
 /* ===== lote1 XSS: validacao/escape de tudo que vem do Firestore/usuario ===== */
 function escTextoArcus(v){ return String(v==null?"":v).replace(/[&<>"']/g,function(c){
@@ -496,6 +496,53 @@ function travarBotoesLogin(travar){
     if(alvo) alvo.innerHTML='<span class="girando" style="width:18px;height:18px;display:inline-block;vertical-align:-3px"></span> Entrando...';
   }
 }
+/* Login Google: nome/@ editados moram em usuarios/perfis.
+   Leitura que nao veio do servidor (cache limpo no sair,
+   falha, doc nao lido) NAO e conta nova: gerar o padrao do
+   Google ali sobrescrevia nome/@ que a pessoa ja tinha
+   editado ao sair e entrar de novo. Doc so nasce com o
+   servidor confirmando que nao existe, e a criacao e em
+   transacao (se outra entrada criou no meio, nao sobrescreve). */
+async function garantirDocGoogleArcus(user){
+  const ref=db.collection("usuarios").doc(user.uid);
+  let snap;
+  try{ snap=await ref.get({source:"server"}); }
+  catch(e){ return false; }
+  if(snap.exists) return false;
+  /* usuarios sumiu mas perfil publico atual existe: o editado
+     volta dele, nunca o padrao nome/sobrenome do Google */
+  try{
+    const q=await db.collection("perfis").where("uid","==",user.uid)
+      .get({source:"server"});
+    let atual=null;
+    q.forEach(d=>{ const pf=d.data()||{};
+      if(pf.atual!==false&&pf.usuario) atual=pf; });
+    if(atual){
+      meuNome=atual.nome||nomeProprioArcus(user.email,user.displayName);
+      meuUsuario=atual.usuario;
+      if(typeof atual.bio==="string") minhaBio=normalizarBio(atual.bio);
+      await ref.set({email:user.email||"",nome:meuNome,usuario:meuUsuario,
+        plano:"gratis",criadoEm:firebase.firestore.FieldValue.serverTimestamp(),
+        ultimoAcesso:Date.now()},{merge:true});
+      usuarioAtual=user;
+      await publicarPerfilPublico();
+      return true;
+    }
+  }catch(e){}
+  meuNome=nomeProprioArcus(user.email,user.displayName);
+  meuUsuario=await gerarUsuarioUnicoArcus(user.email,user.displayName,user.uid);
+  let criou=false;
+  await db.runTransaction(async tx=>{
+    const atualSnap=await tx.get(ref);
+    if(atualSnap.exists) return;
+    tx.set(ref,{email:user.email||"",nome:meuNome,usuario:meuUsuario,
+      plano:"gratis",criadoEm:firebase.firestore.FieldValue.serverTimestamp(),
+      ultimoAcesso:Date.now()});
+    criou=true;
+  });
+  if(criou){ usuarioAtual=user; await publicarPerfilPublico(); }
+  return criou;
+}
 async function entrarGoogle(destino){
   if(loginEmAndamento) return;
   loginEmAndamento=true; travarBotoesLogin(true);
@@ -532,19 +579,8 @@ async function entrarGoogle(destino){
       sessionStorage.removeItem("arcus_google_destino");
       localStorage.removeItem("arcus_google_destino"); }catch(e){}
     usuarioAtual = cred.user;
-    const ref = db.collection("usuarios").doc(cred.user.uid);
     if(window.__arcusPrepararConta) __arcusPrepararConta(cred.user.uid);
-    if(!(await ref.get()).exists){
-      meuNome = nomeProprioArcus(cred.user.email, cred.user.displayName);
-      meuUsuario = await gerarUsuarioUnicoArcus(cred.user.email, cred.user.displayName, cred.user.uid);
-      await ref.set({
-        email: cred.user.email, nome: meuNome, usuario: meuUsuario,
-        plano: "gratis", criadoEm: firebase.firestore.FieldValue.serverTimestamp(),
-        ultimoAcesso: Date.now()
-      });
-      usuarioAtual = cred.user;
-      await publicarPerfilPublico();
-    }
+    await garantirDocGoogleArcus(cred.user);
     await carregarPerfil(cred.user);
     entrarApp(); if(destino==="premium") telaAssinar();
   }catch(e){
@@ -576,6 +612,11 @@ async function entrarAdmin(){
 async function sairConta(){
   try{ if(typeof limparCacheGestaoArcus==="function") limparCacheGestaoArcus(); }catch(e){}
   const uidSaida=usuarioAtual?usuarioAtual.uid:"";
+  /* edicao recem-salva ainda na fila nao pode morrer no
+     clearPersistence da saida (relogin voltava pro padrao) */
+  try{ if(db&&db.waitForPendingWrites)
+    await Promise.race([db.waitForPendingWrites(),
+      new Promise(r=>setTimeout(r,3000))]); }catch(e){}
   try{
     const apagar=[];
     for(let i=0;i<localStorage.length;i++){
@@ -790,15 +831,49 @@ async function carregarPerfil(u){
   ehAdmin = ehAdminDe(u); if(ehAdmin) plano = "premium";
   if(!meuNome || meuNome==="Leitor(a)") meuNome = u.displayName || "Leitor(a)";
   try{
-    const d = (await db.collection("usuarios").doc(u.uid).get()).data() || {};
+    let d = {}, leituraServidor=false;
+    try{ const snapU=await db.collection("usuarios").doc(u.uid)
+        .get({source:"server"});
+      d=snapU.data()||{}; leituraServidor=true;
+    }catch(eLeitura){
+      /* sem servidor vale o cache pra tela, mas nome/@ nao sao
+         gerados nem gravados a partir de leitura nao confirmada */
+      d=(await db.collection("usuarios").doc(u.uid).get()).data()||{};
+    }
     if(usuarioAtual && usuarioAtual.uid!==u.uid) return; /* conta trocou no meio */
     try{ if(d.maioridade18===true) localStorage.setItem("arcus_maior18_"+u.uid,"1");
       else localStorage.removeItem("arcus_maior18_"+u.uid); }catch(e){}
     bloqueioConta = ehAdmin ? "" : (d.bloqueio==="temporario"&&d.bloqueioAte
       &&Date.now()>d.bloqueioAte ? "" : (d.bloqueio || ""));
+    if(leituraServidor && (!d.nome || !d.usuario || d.usuario==="leitor")){
+      /* usuarios incompleto mas perfil publico atual guarda o
+         nome/@ editados: eles voltam, o padrao do Google nao */
+      try{
+        const qPerfis=await db.collection("perfis")
+          .where("uid","==",u.uid).get({source:"server"});
+        let atual=null;
+        qPerfis.forEach(docP=>{ const pf=docP.data()||{};
+          if(pf.atual!==false&&pf.usuario) atual=pf; });
+        if(atual){
+          if(!d.nome||d.nome==="Leitor(a)") d.nome=atual.nome||d.nome;
+          if(!d.usuario||d.usuario==="leitor") d.usuario=atual.usuario;
+          if(typeof d.bio!=="string"&&typeof atual.bio==="string")
+            d.bio=atual.bio;
+          db.collection("usuarios").doc(u.uid).set(
+            {nome:d.nome||"",usuario:d.usuario||"",email:u.email||""},
+            {merge:true}).catch(()=>{});
+        }
+      }catch(ePerfis){}
+    }
     if(d.nome && d.nome!=="Leitor(a)") meuNome = d.nome;
-    else meuNome = nomeProprioArcus(u.email, u.displayName);
+    else if(leituraServidor && !d.usuario)
+      meuNome = nomeProprioArcus(u.email, u.displayName);
+    /* sem leitura do servidor, meuNome fica o do cache (editado) */
     if(d.usuario && d.usuario!=="leitor") meuUsuario = d.usuario;
+    else if(!leituraServidor){
+      /* nao gera @ padrao nem grava nada: proxima leitura
+         confirmada resolve; cache editado continua na tela */
+    }
     else{
       let donoLeitor=false;
       try{ const pl=(await db.collection("perfis").doc("leitor").get()).data();
@@ -829,7 +904,8 @@ async function carregarPerfil(u){
         }
       } }
     if(typeof d.bio==="string") minhaBio = normalizarBio(d.bio);
-    window.__arcusPerfilNuvemUid=u.uid; /* estado veio da nuvem nesta sessao */
+    if(leituraServidor) window.__arcusPerfilNuvemUid=u.uid;
+    /* estado so e "da nuvem" com leitura confirmada do servidor */
     if(Array.isArray(d.estante) && d.estante.length) estanteIds = d.estante;
     if(d.progresso) LIVROS.forEach(l=>{ if(d.progresso[l.id]) l.lidas = Math.max(l.lidas||0, d.progresso[l.id]); });
     plano = ehAdmin || d.plano==="premium" ? "premium" : "gratis"; premiumAte = 0;
@@ -887,8 +963,11 @@ async function carregarPerfil(u){
     }catch(e){}
     /* documento completo: sem isto a Gestao mostrava "Sem nome" sem
        email -- mas so grava se algo realmente mudou */
-    if(d.nome!==meuNome||d.usuario!==meuUsuario||d.email!==(u.email||""))
-      db.collection("usuarios").doc(u.uid).set({nome:meuNome, usuario:meuUsuario, email:u.email||""},{merge:true}).catch(()=>{});
+    /* sincroniza so o e-mail: nome/@ aqui ja vieram do doc (ou
+       acabaram de ser gerados e gravados acima); regravar os
+       globais era o caminho do padrao sobrescrever o editado */
+    if(leituraServidor && d.email!==(u.email||""))
+      db.collection("usuarios").doc(u.uid).set({email:u.email||""},{merge:true}).catch(()=>{});
     /* bloqueio/plano que so chegaram depois do cache (race de 4s)
        valem na hora, sem esperar a proxima abertura */
     if(usuarioAtual && usuarioAtual.uid===u.uid && bloqueioConta && !ehAdmin) telaContaBloqueada();
@@ -3874,17 +3953,8 @@ if(auth){
       sessionStorage.setItem("arcus_google_redirect_ok",cred.user.uid);
     }catch(e){}
     const ref=db.collection("usuarios").doc(cred.user.uid);
-    const eraNovo=!(await ref.get()).exists;
     if(window.__arcusPrepararConta) __arcusPrepararConta(cred.user.uid);
-    if(eraNovo){
-      meuNome=nomeProprioArcus(cred.user.email,cred.user.displayName);
-      meuUsuario=await gerarUsuarioUnicoArcus(cred.user.email,cred.user.displayName,cred.user.uid);
-      await ref.set({email:cred.user.email,nome:meuNome,usuario:meuUsuario,
-        plano:"gratis",criadoEm:firebase.firestore.FieldValue.serverTimestamp(),
-        ultimoAcesso:Date.now()});
-      usuarioAtual=cred.user;
-      await publicarPerfilPublico();
-    }
+    const eraNovo=await garantirDocGoogleArcus(cred.user);
     await carregarPerfil(cred.user);
     /* indicacao confirma tambem no redirect (PWA instalado) */
     try{
@@ -5605,6 +5675,27 @@ async function publicarPerfilPublico(){
   let nick=idSeguro(meuUsuario); if(!nick) return false;
   if(window.__arcusContaOficial||window.__souArcusOficial) return false;
   if(usuarioReservadoArcus(nick) && !ehAdmin) return false;
+  if(window.__arcusPerfilNuvemUid!==uidPublicar){
+    /* publicar antes da nuvem confirmar (corrida do login:
+       listener + Google ao mesmo tempo, cache apagado no sair)
+       republicava nome/@ padrao por cima do editado salvo.
+       Quem manda e o doc do servidor: divergiu, adota ele. */
+    let snapPub;
+    try{ snapPub=await db.collection("usuarios").doc(uidPublicar)
+        .get({source:"server"}); }
+    catch(e){ return false; }
+    if(snapPub.exists){
+      const dPub=snapPub.data()||{};
+      if(dPub.nome&&dPub.usuario
+          &&(dPub.nome!==meuNome||dPub.usuario!==meuUsuario)){
+        meuNome=dPub.nome; meuUsuario=dPub.usuario;
+        if(typeof dPub.bio==="string") minhaBio=normalizarBio(dPub.bio);
+        window.__arcusPerfilNuvemUid=uidPublicar;
+        return publicarPerfilPublico();
+      }
+      window.__arcusPerfilNuvemUid=uidPublicar;
+    }
+  }
   const dados = {nome:meuNome||"", usuario:nick, uid:uidPublicar, atualizadoEm:Date.now(),
     bio:normalizarBio(typeof minhaBio!=="undefined"?minhaBio:"")};
   var semFoto=false;
