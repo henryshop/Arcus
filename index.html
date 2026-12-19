@@ -9,7 +9,7 @@
 <meta name="theme-color" content="#17102b">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.googleusercontent.com; connect-src 'self' https://*.workers.dev https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://www.gstatic.com https://arcus-a8967.firebaseapp.com https://apis.google.com; frame-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; child-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; object-src 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com">
-<script>window.ARCUS_VERSAO = "2026-12-19 12:40";</script>
+<script>window.ARCUS_VERSAO = "2026-12-19 12:50";</script>
 <script>
 /* ===== lote1 XSS: validacao/escape de tudo que vem do Firestore/usuario ===== */
 function escTextoArcus(v){ return String(v==null?"":v).replace(/[&<>"']/g,function(c){
@@ -2041,7 +2041,7 @@ function desenharSuporte(secao){
       ${itemSuporte("duvidas", "Dúvidas frequentes", "Instalar, publicar, Premium, pagamento, direitos e mais")}
     </div>`);
 }
-const FAQ_SUPORTE=[["Como instalo o Arcus?", "Abre o link do app e toca em instalar/adicionar à tela inicial."], ["Como publico uma obra?", "No Estúdio, cria a obra e os capítulos e envia pra análise da moderação."], ["Grátis × Premium?", "Grátis qualquer pessoa lê. Premium: 1º capítulo grátis e o resto pra assinantes."], ["Como assino Premium?", "R$10 por 1 mês via Pix no Suporte; envia o comprovante e a moderação ativa após conferir."], ["Como a autora recebe?", "60% das assinaturas, dividido conforme páginas lidas por assinantes Premium. Pagamento dia 5, até 23:59."], ["Regras da obra Premium?", "Obra original; fanfic de pessoa real não monetiza."], ["Fanfic pode?", "Pode na área grátis. O texto é da autora, mas personagem/pessoa real não vira dela."], ["Quem tem os direitos?", "A autora. O Arcus só tem permissão pra exibir a obra no app."], ["E se plagiarem minha obra?", "Denuncia pelo Suporte, com print/link se tiver. A moderação analisa e pode tirar do ar."], ["Limite grátis?", "3 contos por dia, +1 por indicação de conta nova naquele dia. Conta ao passar da metade e renova à meia-noite de Manaus."], ["Como denuncio?", "Na obra ou no Suporte › Denúncia, explicando e anexando print se tiver."]];
+const FAQ_SUPORTE=[["Como instalo o Arcus?", "Android (Chrome): abre o link do app, toca em ⋮ e em Instalar app.\niPhone (Safari): abre o link do app, toca em Compartilhar e em Adicionar à Tela de Início."], ["Como publico uma obra?", "No Estúdio, cria a obra e os capítulos e envia pra análise da moderação."], ["Grátis × Premium?", "Grátis qualquer pessoa lê. Premium: 1º capítulo grátis e o resto pra assinantes."], ["Como assino Premium?", "R$10 por 1 mês via Pix no Suporte; envia o comprovante e a moderação ativa após conferir."], ["Como a autora recebe?", "60% das assinaturas, dividido conforme páginas lidas por assinantes Premium. Pagamento dia 5, até 23:59."], ["Regras da obra Premium?", "Obra original; fanfic de pessoa real não monetiza."], ["Fanfic pode?", "Pode na área grátis. O texto é da autora, mas personagem/pessoa real não vira dela."], ["Quem tem os direitos?", "A autora. O Arcus só tem permissão pra exibir a obra no app."], ["E se plagiarem minha obra?", "Denuncia pelo Suporte, com print/link se tiver. A moderação analisa e pode tirar do ar."], ["Limite grátis?", "3 contos por dia, +1 por indicação de conta nova naquele dia. Conta ao passar da metade e renova à meia-noite de Manaus."], ["Como denuncio?", "Na obra ou no Suporte › Denúncia, explicando e anexando print se tiver."]];
 function telaSuporteDuvidas(){
   mostrar(`
     <button class="voltar" onclick="telaSuporte()">← Suporte</button>
@@ -2049,7 +2049,7 @@ function telaSuporteDuvidas(){
     <div class="lista">${FAQ_SUPORTE.map(([p,r])=>`
       <details class="card" style="margin:0;padding:14px 16px">
         <summary style="cursor:pointer;font-weight:800;list-style-position:outside">${esc(p)}</summary>
-        <p class="muted" style="margin:10px 0 0;line-height:1.55">${esc(r)}</p>
+        <p class="muted" style="margin:10px 0 0;line-height:1.55;white-space:pre-line">${esc(r)}</p>
       </details>`).join("")}</div>`);
 }
 function telaSuportePremium(){
