@@ -1,6 +1,6 @@
 /* Arcus service worker v4 (2026-12-17): versao nova sempre chega,
    erro de rede/HTTP nunca entra no cache */
-const CACHE = "arcus-v76";
+const CACHE = "arcus-v77";
 
 self.addEventListener("install", e => { self.skipWaiting(); });
 

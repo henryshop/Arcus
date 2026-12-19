@@ -183,6 +183,7 @@ body.landscape #notificacoes{top:12px;right:12px;width:min(320px,calc(100% - 24p
 <button data-p="envios">✉ Pedidos Premium <span class="badge" id="badgeEnvios"></span></button>
 <button data-p="pagamentos">$ Pagamentos <span class="badge" id="badgePay"></span></button>
 <button data-p="oficial">★ Perfil oficial</button>
+<button data-p="catalogo">📚 Catálogo JSON</button>
 </nav></aside>
 <main>
 <div class="top"><b id="title">Painel</b><span class="acts">
@@ -302,7 +303,7 @@ const NORM={
  obras:(id,d)=>({id,titulo:d.titulo||"Sem título",autora:d.autora||"",autorUid:d.autorUid||"",
   area:d.area==="gratis"?"gratis":"paga",genero:d.genero||"",status:d.status||"rascunho",direitosObra:d.direitosObra||"",
   capitulos:Number(d.capitulos)||0,sinopse:d.sinopse||"",capa:d.capa||"",
-  catalogo:!!d.catalogo,completo:!!d.completo,paginasCaps:Array.isArray(d.paginasCaps)?d.paginasCaps:[],
+  catalogo:!!d.catalogo,lote:d.lote||"",loteNome:d.loteNome||"",loteEm:tsMs(d.loteEm),completo:!!d.completo,paginasCaps:Array.isArray(d.paginasCaps)?d.paginasCaps:[],
   criadoEm:tsMs(d.criadoEm),atualizadoEm:tsMs(d.atualizadoEm),
   moderacaoMotivo:d.moderacaoMotivo||"",moderacaoProva:d.moderacaoProva||"",
   moderacaoAnexo:d.moderacaoAnexo||"",moderacaoAnexoNome:d.moderacaoAnexoNome||"",
@@ -396,7 +397,8 @@ function pararListeners(){canceladores.forEach(f=>{try{f()}catch(e){}});
  canceladores=[];ouvindo=false;
  DB.usuarios=[];DB.codigos=[];DB.obras=[];DB.denuncias=[];DB.relatorios=[];
  DB.enviosAssinatura=[];DB.leituras=[];DB.pagamentos=[];DB.carryovers={};DB.truncado={};
- perfilOficial=null;perfilOficialErro="";perfilOficialCarregando=false}
+ perfilOficial=null;perfilOficialErro="";perfilOficialCarregando=false;
+ catalogoPastas=null;catalogoErro="";catalogoCarregando=false;catalogoPastaAberta=-1;catalogoStatus="";catalogoOcupado=false}
 
 /* ===== camada de dados: Firestore real, telas iguais ===== */
 async function auditoria(acao,alvo,detalhe){
@@ -975,7 +977,7 @@ function casaBusca(chave,texto){const q=norm(S.busca[chave]||"").replace(/^@/,""
  return!q||norm(texto).includes(q)}
 const TITULOS={inicio:"Painel",obras:"Obras",denuncias:"Denúncias",relatorios:"Relatórios",
  usuarios:"Usuários",assinaturas:"Assinaturas",envios:"Pedidos Premium",pagamentos:"Pagamentos",
- oficial:"Perfil oficial"};
+ oficial:"Perfil oficial",catalogo:"Catálogo JSON"};
 function go(p){S.pagina=p;S.menuAberto="";
  $$("#menu button").forEach(b=>b.classList.toggle("on",b.dataset.p===p));
  $("#title").textContent=TITULOS[p];render();
@@ -1156,7 +1158,7 @@ $("#rotateBtn").onclick=()=>{const on=document.body.classList.toggle("landscape"
 function render(){badges();
  const fn={inicio:pgInicio,obras:pgObras,denuncias:pgDenuncias,relatorios:pgRelatorios,
   usuarios:pgUsuarios,assinaturas:pgAssinaturas,envios:pgEnvios,pagamentos:pgPagamentos,
-  oficial:pgOficial}[S.pagina];
+  oficial:pgOficial,catalogo:pgCatalogo}[S.pagina];
  $("#content").innerHTML=fn();renderLista()}
 function renderLista(){const el=$("#lista");if(!el)return;
  for(const k in ANEXOS)delete ANEXOS[k];
@@ -1327,6 +1329,407 @@ function pgOficial(){
    +'<button class="btn ghost" onclick="carregarPerfilOficial(true)">Recarregar do banco</button></div>'
    +'<p class="muted">Trocar/remover imagem só vale depois de tocar em <b>Salvar perfil</b>. Recarregar descarta o que ainda não foi salvo.</p></div>'}
  return '<div class="head-row"><h1>Perfil oficial</h1><span class="tag purple">@arcus ✓</span></div>'+corpo}
+
+/* ===== Catálogo JSON (@arcus) =====
+   Mesma lógica que tinha na Gestão interna do app: cada JSON
+   lançado vira uma pasta (lote/loteNome/loteEm em cada obra).
+   Adicionar mantém os atuais; lançar apagando troca tudo com
+   backup/rollback; gerenciar apaga pasta ou obra sozinha. */
+const GENEROS_CATALOGO=["Romance","CEO / Bilionário","Fake dating","Fantasia","Drama","Aventura","Fanfic","+18"];
+let catalogoPastas=null,catalogoCarregando=false,catalogoErro="",
+ catalogoPastaAberta=-1,catalogoStatus="",catalogoOcupado=false;
+const loteDaObraCat=x=>(x&&x.lote)||"";
+function agruparLotesCatalogo(docs){
+ const pastas={},ordem=[];
+ (docs||[]).forEach(d=>{
+  const x=(typeof d.data==="function"?d.data():d)||{};
+  const lote=loteDaObraCat(x);
+  if(!pastas[lote]){
+   pastas[lote]={lote,nome:lote?(x.loteNome||"Lançamento"):"Catálogo atual",
+    em:lote?(Number(x.loteEm)||0):0,obras:[]};
+   ordem.push(lote)}
+  if(lote&&Number(x.loteEm)>pastas[lote].em)pastas[lote].em=Number(x.loteEm);
+  pastas[lote].obras.push({id:d.id,x})});
+ return ordem.map(l=>pastas[l]).sort((a,b)=>{
+  if(!a.lote)return -1;if(!b.lote)return 1;return b.em-a.em})}
+/* páginas na geometria da folha do app (360x560, coluna 304,
+   fonte 15 Georgia, 19 linhas/página, 17 na 1ª com o título):
+   mesma régua do dividirEmPaginas, sem o editor junto */
+let ctxMedidaCatalogo=null;const cachePalavraCatalogo={};
+function larguraPalavraCatalogo(p){
+ if(cachePalavraCatalogo[p]!=null)return cachePalavraCatalogo[p];
+ let w=0;
+ try{
+  if(!ctxMedidaCatalogo)
+   ctxMedidaCatalogo=document.createElement("canvas").getContext("2d");
+  ctxMedidaCatalogo.font="15px Georgia,'Times New Roman',serif";
+  w=ctxMedidaCatalogo.measureText(p).width;
+ }catch(e){w=0}
+ if(!w)w=p.length*15*0.48;
+ if(Object.keys(cachePalavraCatalogo).length>4000)
+  for(const k in cachePalavraCatalogo)delete cachePalavraCatalogo[k];
+ cachePalavraCatalogo[p]=w;return w}
+function paginasCapituloCatalogo(texto){
+ const limpo=String(texto||"")
+  .replace(/\[quebras-v2\]\n?/g,"")
+  .replace(/\[(?:nome-capitulo|titulo-capitulo):[^\]]*\]\n?/g,"")
+  .replace(/\[imagem:[^\]]*\]/g,"")
+  .replace(/[\uE000-\uE0FF]/g,"");
+ let linhas=0;
+ limpo.split("\n").forEach(par=>{
+  const t=par.trim();
+  if(!t){linhas++;return}
+  let atual=0;
+  t.split(/\s+/).forEach(palavra=>{
+   const w=larguraPalavraCatalogo(palavra);
+   const espaco=atual?larguraPalavraCatalogo(" "):0;
+   if(atual&&atual+espaco+w>304){linhas++;atual=w}
+   else atual+=espaco+w;
+   while(atual>304){linhas++;atual-=304}});
+  linhas++});
+ if(linhas<=17)return 1;
+ return 1+Math.ceil((linhas-17)/19)}
+/* exclusão permanente igual à do app: retirar+capítulos no mesmo
+   lote, limpezas independentes, obra por último; catálogo não
+   ganha tombstone (o código pode ser relançado depois) */
+async function apagarObraPermanenteGestao(id){
+ const ref=col("obras").doc(String(id));
+ const snap=await ref.get();
+ if(!snap.exists)return;
+ const dados=snap.data()||{};
+ const totalCaps=Math.max(0,Math.min(Number(dados.capitulos)||0,500));
+ const ehCatalogo=!!dados.catalogo,falhas=[];
+ const tentar=async(rotulo,fn)=>{try{await fn()}catch(e){falhas.push(rotulo)}};
+ const apagarDocs=async refs=>{
+  for(let i=0;i<refs.length;i+=400){
+   const parte=refs.slice(i,i+400);
+   try{const lote=db.batch();parte.forEach(r=>lote.delete(r));
+    await lote.commit()}
+   catch(e){for(const r of parte){
+    try{await r.delete()}catch(e2){falhas.push(r.path||"doc")}}}}};
+ const apagarSub=async(colecao,sub)=>{
+  for(let volta=0;volta<50;volta++){
+   let docs=[];
+   try{const q=await col(colecao).doc(String(id)).collection(sub).limit(400).get();
+    docs=q.docs}
+   catch(e){falhas.push(colecao+"/"+sub+"(listar)");break}
+   if(!docs.length)break;
+   await apagarDocs(docs.map(d=>d.ref));
+   if(docs.length<400)break}
+  await tentar(colecao,()=>col(colecao).doc(String(id)).delete())};
+ const apagarSubObra=async sub=>{
+  let listou=false;
+  for(let volta=0;volta<50;volta++){
+   let docs=[];
+   try{const q=await ref.collection(sub).limit(400).get();
+    docs=q.docs;listou=true}
+   catch(e){falhas.push(sub+"(listar)");break}
+   if(!docs.length)break;
+   await apagarDocs(docs.map(d=>d.ref));
+   if(docs.length<400)break}
+  if(sub==="privado"&&!listou){
+   const refs=[ref.collection("privado").doc("notas"),
+    ref.collection("privado").doc("personagens")];
+   for(let n=1;n<=totalCaps;n++)
+    refs.push(ref.collection("privado").doc("cap_"+n));
+   await apagarDocs(refs)}};
+ const refsCaps=[];
+ for(let n=1;n<=totalCaps;n++)refsCaps.push(ref.collection("capitulos").doc(String(n)));
+ if(dados.status!=="bloqueado"){
+  const primeiro=refsCaps.slice(0,399),resto=refsCaps.slice(399);
+  const atualizadoEm=Math.max(Date.now(),(Number(dados.atualizadoEm)||0)+1);
+  try{const lote=db.batch();
+   lote.update(ref,{status:"rascunho",atualizadoEm});
+   primeiro.forEach(r=>lote.delete(r));
+   await lote.commit()}
+  catch(e){
+   await tentar("retirar",()=>ref.update({status:"rascunho",atualizadoEm}));
+   await apagarDocs(primeiro)}
+  if(resto.length)await apagarDocs(resto);
+ }else await apagarDocs(refsCaps);
+ await apagarSubObra("privado");
+ await apagarSub("social","comentarios");
+ await apagarSub("social","votos");
+ await apagarSub("visualizacoes","pessoas");
+ await apagarSub("estatisticas","leitores");
+ await tentar("emAlta",()=>col("emAlta").doc(String(id)).delete());
+ if(!ehCatalogo)
+  await tentar("obrasApagadas",()=>col("obrasApagadas").doc(String(id))
+   .set({apagadaEm:firebase.firestore.FieldValue.serverTimestamp()}));
+ await ref.delete();
+ if(falhas.length)console.log("apagar obra: limpezas que falharam",falhas)}
+async function apagarCatalogoGestao(lote){
+ const snap=await col("obras").where("catalogo","==",true).get();
+ let apagadas=0;
+ for(const d of snap.docs){
+  const x=d.data()||{};
+  if(lote!==undefined&&loteDaObraCat(x)!==lote)continue;
+  await apagarObraPermanenteGestao(d.id);
+  apagadas++}
+ return apagadas}
+/* confere repetição ANTES de gravar: id repetido no arquivo ou
+   código de outra obra bloqueia; na troca, obra do catálogo
+   atual não bloqueia (sai antes do novo entrar) */
+async function conferirIdsCatalogoGestao(lista,apagarAntes){
+ const vistos=new Set(),repetidos=[];
+ lista.forEach(item=>{
+  const id=String(item&&item.id);
+  if(vistos.has(id))repetidos.push(id);else vistos.add(id)});
+ if(repetidos.length)
+  return "O arquivo repete o código "+repetidos.join(", ")+". Nada foi importado.";
+ const existentes=await Promise.all(lista.map(item=>
+  col("obras").doc(String(item.id)).get()
+   .catch(()=>({erroLeitura:true}))));
+ if(existentes.some(s=>!s||s.erroLeitura))
+  return "Não consegui conferir os códigos no banco agora. Nada foi importado — tenta de novo.";
+ const conflitos=[];
+ existentes.forEach((snap,i)=>{
+  if(!snap.exists)return;
+  const x=snap.data()||{};
+  if(apagarAntes&&x.catalogo)return;
+  conflitos.push(String(lista[i].id)+" ("+(x.titulo||"sem título")+")")});
+ if(conflitos.length)
+  return "Código já usado por outra obra: "+conflitos.join(", ")+
+   ". Troca o código no arquivo. Nada foi importado.";
+ return ""}
+async function importarCatalogoGestao(json,nomeArquivo,apagarAntes,progresso){
+ let lista;
+ try{lista=JSON.parse(json)}catch(e){throw new Error("JSON inválido. Nada foi importado.")}
+ const invalido=msg=>{throw new Error(msg+" Nada foi importado.")};
+ if(!Array.isArray(lista)||!lista.length)invalido("Arquivo vazio ou sem lista de obras.");
+ if(lista.length>200)invalido("Arquivo com obras demais (máx. 200 por lançamento).");
+ lista.forEach((item,i)=>{
+  const onde="Obra "+(i+1)+(item&&item.titulo?' ("'+String(item.titulo).slice(0,40)+'")':"")+": ";
+  if(!item||typeof item!=="object"||Array.isArray(item))invalido(onde+"item inválido.");
+  if(!Number.isInteger(item.id)||item.id<=0)invalido(onde+"código (id) tem que ser número inteiro positivo.");
+  if(typeof item.titulo!=="string"||!item.titulo.trim()||item.titulo.length>160)
+   invalido(onde+"título vazio ou grande demais.");
+  if(item.area!=="gratis"&&item.area!=="paga")invalido(onde+'área tem que ser "gratis" ou "paga".');
+  if(GENEROS_CATALOGO.indexOf(item.genero)<0)
+   invalido(onde+"gênero fora da lista do app ("+GENEROS_CATALOGO.join(", ")+").");
+  if(!Array.isArray(item.textos))
+   invalido(onde+"textos tem que ser uma lista de capítulos (não um texto solto).");
+  if(item.textos.length<1)invalido(onde+"obra sem nenhum capítulo.");
+  if(item.textos.length>500)invalido(onde+"capítulos demais (máx. 500).");
+  item.textos.forEach((t,n)=>{
+   if(typeof t!=="string"||!t.trim())
+    invalido(onde+"capítulo "+(n+1)+" vazio ou inválido.");
+   if(t.length>900000)invalido(onde+"capítulo "+(n+1)+" grande demais.")});
+  ["sinopse","capa","lombada","cor"].forEach(campo=>{
+   if(item[campo]!==undefined&&typeof item[campo]!=="string")
+    invalido(onde+campo+" inválido.");
+   if(typeof item[campo]==="string"&&item[campo].length>700000)
+    invalido(onde+campo+" grande demais.")});
+  if(item.sinopse&&item.sinopse.length>3000)invalido(onde+"sinopse grande demais.");
+  if(item.capa&&item.capa.length>600000)invalido(onde+"capa grande demais (máx. ~600KB em base64).");
+  if(item.lombada&&item.lombada.length>400000)invalido(onde+"lombada grande demais (máx. ~400KB em base64).");
+  ["capa","lombada"].forEach(campo=>{
+   if(item[campo]&&!(/^(data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+|https:\/\/[A-Za-z0-9.-]+\.googleusercontent\.com\/[^\s"'<>\\]+)$/i.test(item[campo])))
+    invalido(onde+campo+" não é imagem aceita pelo banco (data:image base64 ou foto do Google).")});
+  if(item.genero==="Fanfic"&&item.area==="paga")
+   invalido(onde+"fanfic só pode ir na área grátis.");
+  if(item.cor&&!/^#[0-9a-fA-F]{6}$/.test(item.cor))
+   invalido(onde+"cor tem que ser #RRGGBB.");
+  if(item.completo!==undefined&&typeof item.completo!=="boolean")
+   invalido(onde+"completo tem que ser true/false.");
+  if(item.criadoEm!==undefined&&(!Number.isFinite(Number(item.criadoEm))
+     ||Number(item.criadoEm)<0||Number(item.criadoEm)>Date.now()+300000))
+   invalido(onde+"criadoEm inválido ou no futuro.")});
+ const problema=await conferirIdsCatalogoGestao(lista,!!apagarAntes);
+ if(problema)throw new Error(problema);
+ /* troca com rollback: guarda o catálogo atual inteiro; se
+    falhar no meio, apaga o parcial e restaura o antigo */
+ let backupAntigo=null;
+ if(apagarAntes){
+  if(progresso)progresso("Guardando o catálogo atual pra poder desfazer se der erro...");
+  backupAntigo=[];
+  const snapAntigo=await col("obras").where("catalogo","==",true).get();
+  for(const bd of snapAntigo.docs){
+   const bx=bd.data()||{},caps=[];
+   const totalAntigo=Number(bx.capitulos)||0;
+   for(let bn=1;bn<=totalAntigo;bn++){
+    const cs=await bd.ref.collection("capitulos").doc(String(bn)).get();
+    if(cs.exists)caps.push({n:bn,dados:cs.data()})}
+   backupAntigo.push({id:bd.id,dados:bx,caps})}
+  if(progresso)progresso("Apagando os atuais...");
+  await apagarCatalogoGestao()}
+ const agora=Date.now();
+ const lote="lote-"+agora+"-"+Math.random().toString(36).slice(2,8);
+ const loteNome=String(nomeArquivo||"catalogo.json");
+ const criadas=[];let falhasRollback=0;
+ try{
+  for(let i=0;i<lista.length;i++){
+   const item=lista[i],id=item.id,textos=item.textos;
+   if(progresso)progresso("Enviando "+(i+1)+"/"+lista.length+": "+item.titulo);
+   const paginasCaps=textos.map(t=>paginasCapituloCatalogo(t));
+   const dadosObra={titulo:item.titulo.trim(),area:item.area,genero:item.genero,
+    sinopse:item.sinopse||"",capa:item.capa||"",lombada:item.lombada||"",
+    cor:item.cor||"",autorUid:"",autora:"arcus",status:"publicado",
+    catalogo:true,capitulos:textos.length,completo:!!item.completo,
+    criadoEm:Number(item.criadoEm)||agora,paginasCaps,
+    paginasTotal:paginasCaps.reduce((a,b)=>a+b,0),atualizadoEm:agora,
+    lote,loteNome,loteEm:agora};
+   await col("obrasApagadas").doc(String(id)).delete().catch(()=>{});
+   await db.runTransaction(async tx=>{
+    const refObra=col("obras").doc(String(id));
+    const snapObra=await tx.get(refObra);
+    if(snapObra.exists)throw new Error("codigo-ocupado-"+id);
+    tx.set(refObra,dadosObra)});
+   criadas.push({id,caps:textos.length});
+   const refObra=col("obras").doc(String(id));
+   for(let n=0;n<textos.length;n++)
+    await refObra.collection("capitulos").doc(String(n+1))
+     .set({numero:n+1,texto:textos[n],paginas:paginasCaps[n]})}
+ }catch(e){
+  if(progresso)progresso("Deu erro — desfazendo...");
+  for(const c of criadas){
+   const refObra=col("obras").doc(String(c.id));
+   for(let rn=1;rn<=c.caps;rn++)
+    try{await refObra.collection("capitulos").doc(String(rn)).delete()}
+    catch(err){falhasRollback++}
+   try{await refObra.delete()}catch(err){falhasRollback++}}
+  if(backupAntigo){
+   for(const antiga of backupAntigo){
+    try{
+     await col("obrasApagadas").doc(String(antiga.id)).delete().catch(()=>{});
+     await db.runTransaction(async tx=>{
+      const refAntiga=col("obras").doc(String(antiga.id));
+      const snapAntiga=await tx.get(refAntiga);
+      if(snapAntiga.exists&&!(snapAntiga.data()||{}).catalogo)
+       throw new Error("codigo-ocupado-restauracao");
+      tx.set(refAntiga,antiga.dados)});
+     const refAntiga=col("obras").doc(String(antiga.id));
+     for(const cap of antiga.caps)
+      await refAntiga.collection("capitulos").doc(String(cap.n)).set(cap.dados);
+    }catch(err){falhasRollback++}}}
+  throw new Error(falhasRollback
+   ?"Falhou no meio da importação e o desfazer também falhou em parte — confere o catálogo aqui antes de tentar de novo."
+   :"Falhou no meio da importação: desfiz tudo e o catálogo anterior voltou. Nada foi importado.")}
+ await auditoria(apagarAntes?"catalogo-trocado":"catalogo-importado",
+  String(nomeArquivo||"catalogo.json"),lista.length+" obra(s)");
+ return lista.length}
+async function carregarPastasCatalogo(forcar){
+ if(catalogoCarregando||!adminAtual||!db)return;
+ if(catalogoPastas&&!forcar)return;
+ catalogoCarregando=true;catalogoErro="";
+ if(S.pagina==="catalogo")render();
+ try{
+  const snap=await col("obras").where("catalogo","==",true).get();
+  catalogoPastas=agruparLotesCatalogo(snap.docs);
+ }catch(e){catalogoErro=msgErro(e)}
+ finally{catalogoCarregando=false;
+  if(S.pagina==="catalogo"&&adminAtual)render()}}
+function statusCatalogoGestao(msg){
+ catalogoStatus=msg||"";
+ const el=$("#catalogoStatus");
+ if(el)el.textContent=catalogoStatus}
+async function lancarCatalogoGestao(input,apagarAntes){
+ const arquivo=input&&input.files&&input.files[0];
+ if(!arquivo)return;
+ if(catalogoOcupado){input.value="";return}
+ if(apagarAntes&&!confirm("Lançar apagando os atuais? Todas as pastas do catálogo (@arcus) são apagadas e o novo arquivo entra no lugar.")){
+  input.value="";return}
+ catalogoOcupado=true;render();
+ statusCatalogoGestao((apagarAntes?"Apagando os atuais e lançando ":"Lançando ")+arquivo.name+"...");
+ try{
+  const n=await importarCatalogoGestao(await arquivo.text(),arquivo.name,
+   apagarAntes,statusCatalogoGestao);
+  catalogoPastaAberta=-1;
+  await carregarPastasCatalogo(true);
+  toast(n+" obra(s) lançadas como @arcus ✓");
+ }catch(e){toast((e&&e.message)||msgErro(e))}
+ finally{catalogoOcupado=false;statusCatalogoGestao("");input.value="";render()}}
+async function apagarPastaCatalogoGestao(i){
+ const p=catalogoPastas&&catalogoPastas[i];
+ if(!p||catalogoOcupado)return;
+ if(!confirm('Apagar a pasta "'+p.nome+'" ('+p.obras.length+
+   ' obra(s))? Elas saem do ar e da estante de quem tinha. As outras pastas não são tocadas.'))
+  return;
+ catalogoOcupado=true;render();
+ statusCatalogoGestao('Apagando a pasta "'+p.nome+'"...');
+ try{
+  const n=await apagarCatalogoGestao(p.lote);
+  await auditoria("catalogo-pasta-apagada",p.nome,n+" obra(s)");
+  catalogoPastaAberta=-1;
+  await carregarPastasCatalogo(true);
+  toast("Pasta apagada: "+n+" obra(s)");
+ }catch(e){
+  await carregarPastasCatalogo(true).catch(()=>{});
+  toast("Apagar a pasta falhou no meio — confere o que sobrou e tenta de novo");
+ }finally{catalogoOcupado=false;statusCatalogoGestao("");render()}}
+async function apagarObraCatalogoGestao(i,j){
+ const p=catalogoPastas&&catalogoPastas[i],o=p&&p.obras[j];
+ if(!o||catalogoOcupado)return;
+ const titulo=(o.x&&o.x.titulo)||"esta obra";
+ if(!confirm('Apagar só "'+titulo+'" desta pasta? Ela sai do ar e da estante de quem tinha. As outras obras ficam intactas.'))
+  return;
+ catalogoOcupado=true;render();
+ statusCatalogoGestao('Apagando "'+titulo+'"...');
+ try{
+  const ref=col("obras").doc(String(o.id));
+  const snap=await ref.get(),x=snap.exists?(snap.data()||{}):null;
+  if(!x||!x.catalogo||loteDaObraCat(x)!==p.lote)
+   throw new Error("obra nao e desta pasta");
+  await apagarObraPermanenteGestao(o.id);
+  await auditoria("catalogo-obra-apagada",String(o.id),titulo);
+  await carregarPastasCatalogo(true);
+  const idx=(catalogoPastas||[]).findIndex(q=>q.lote===p.lote);
+  catalogoPastaAberta=idx;
+  toast("Obra apagada: "+titulo);
+ }catch(e){toast("Não consegui apagar esta obra")}
+ finally{catalogoOcupado=false;statusCatalogoGestao("");render()}}
+function pgCatalogo(){
+ if(!catalogoPastas&&!catalogoCarregando&&!catalogoErro)
+  setTimeout(()=>carregarPastasCatalogo(false),0);
+ const dis=catalogoOcupado?" disabled":"";
+ let pastasHtml="";
+ if(catalogoCarregando&&!catalogoPastas)
+  pastasHtml='<div class="girando"></div><p class="muted" style="text-align:center">Carregando arquivos lançados...</p>';
+ else if(catalogoErro&&!catalogoPastas)
+  pastasHtml='<p class="warn-note">Não consegui carregar o catálogo: '+esc(catalogoErro)+'</p>'
+   +'<button class="btn" onclick="carregarPastasCatalogo(true)">Tentar de novo</button>';
+ else if(catalogoPastas&&!catalogoPastas.length)
+  pastasHtml='<div class="empty">Nenhum lançamento no catálogo ainda.</div>';
+ else if(catalogoPastas)
+  pastasHtml=catalogoPastas.map((p,i)=>{
+   const aberta=catalogoPastaAberta===i;
+   let html='<div class="row"><span>📁 <b>'+esc(p.nome)+'</b><br>'
+    +'<span class="muted">'+esc(p.em?fmtDataHora(p.em):"sem data registrada")
+    +' · '+p.obras.length+' obra(s)</span></span>'
+    +'<span style="display:flex;gap:8px;flex-wrap:wrap">'
+    +'<button class="btn ghost small"'+dis+' onclick="catalogoPastaAberta='
+    +(aberta?-1:i)+';render()">'+(aberta?"Fechar":"Abrir")+'</button>'
+    +'<button class="btn danger small"'+dis
+    +' onclick="apagarPastaCatalogoGestao('+i+')">Apagar pasta</button></span></div>';
+   if(aberta)
+    html+=p.obras.map((o,j)=>{
+     const x=o.x||{};
+     const capa=urlImagemOficialSegura(x.capa);
+     return '<div class="row" style="padding-left:22px"><span style="display:flex;gap:10px;align-items:center">'
+      +(capa?'<img src="'+esc(capa)+'" alt="" style="width:30px;height:46px;object-fit:cover;border-radius:5px">':"")
+      +'<span><b>'+esc(x.titulo||"Sem título")+'</b><br><span class="muted">'
+      +esc(x.genero||"")+' · '+(Number(x.capitulos)||0)+' capítulo(s) · '
+      +(x.area==="gratis"?"Grátis":"Premium")+'</span></span></span>'
+      +'<button class="btn danger small"'+dis+' title="Apagar esta obra" '
+      +'onclick="apagarObraCatalogoGestao('+i+','+j+')">×</button></div>'}).join("");
+   return html}).join("");
+ return '<div class="head-row"><h1>Catálogo JSON</h1><span class="tag purple">@arcus ✓</span></div>'
+  +'<p class="muted">Obras do catálogo ficam sempre como <b>@arcus</b>, sem ligação com o perfil de quem subiu. Cada arquivo lançado vira uma pasta.</p>'
+  +'<p class="warn-note" id="catalogoStatus" style="min-height:18px">'+esc(catalogoStatus)+'</p>'
+  +'<div class="panel"><h3>1. Adicionar arquivo novo</h3>'
+  +'<p class="muted">Mantém os lançamentos atuais e soma o novo.</p>'
+  +'<input type="file" accept=".json,application/json"'+dis
+  +' onchange="lancarCatalogoGestao(this,false)"></div>'
+  +'<div class="panel"><h3>2. Lançar apagando os atuais</h3>'
+  +'<p class="muted">Apaga todas as pastas atuais e o novo arquivo entra no lugar. Se der erro no meio, o catálogo anterior volta.</p>'
+  +'<input type="file" accept=".json,application/json"'+dis
+  +' onchange="lancarCatalogoGestao(this,true)"></div>'
+  +'<div class="panel"><h3>3. Gerenciar arquivos lançados</h3>'
+  +'<p class="muted">Pastas por lançamento: abre pra ver as obras e apagar só a pasta ou a obra que quiser.</p>'
+  +pastasHtml
+  +'<button class="btn ghost" style="margin-top:14px"'+dis
+  +' onclick="carregarPastasCatalogo(true)">Recarregar pastas</button></div>'}
+
 
 /* ===== Painel ===== */
 function pgInicio(){
