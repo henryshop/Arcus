@@ -9,7 +9,7 @@
 <meta name="theme-color" content="#17102b">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.googleusercontent.com; connect-src 'self' https://*.workers.dev https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://www.gstatic.com https://arcus-a8967.firebaseapp.com https://apis.google.com; frame-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; child-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; object-src 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com">
-<script>window.ARCUS_VERSAO = "2026-12-19 13:40";</script>
+<script>window.ARCUS_VERSAO = "2026-12-19 13:50";</script>
 <script>
 /* ===== lote1 XSS: validacao/escape de tudo que vem do Firestore/usuario ===== */
 function escTextoArcus(v){ return String(v==null?"":v).replace(/[&<>"']/g,function(c){
@@ -500,15 +500,25 @@ async function salvarDataNascimentoObrigatoria(){
   const user=pendente?pendente.user:usuarioAtual;
   if(!user){ toast("Entre na conta primeiro"); telaLogin(); return; }
   try{
-    if(pendente){
+    /* Conta antiga (Google ou e-mail) ja tem usuarios sem data:
+       grava SO os dois campos no doc existente. Antes, Google
+       caia em garantirDocGoogleArcus, que via o doc existente
+       e voltava sem gravar nada -- a data nunca salvava. Doc
+       que ainda nao existe (Google novo) nasce completo. */
+    const refNasc=db.collection("usuarios").doc(user.uid);
+    const snapNasc=await refNasc.get({source:"server"});
+    if(snapNasc.exists){
+      const atualNasc=snapNasc.data()||{};
+      if(!validarDataNascimentoArcus(atualNasc.dataNascimento).ok)
+        await refNasc.set({dataNascimento:valor,maioridade18:v.maior},{merge:true});
+    }else if(pendente){
       usuarioAtual=user;
       if(window.__arcusPrepararConta) __arcusPrepararConta(user.uid);
       await garantirDocGoogleArcus(user,valor);
-      nascimentoPendenteGoogle=null;
     }else{
-      await db.collection("usuarios").doc(user.uid)
-        .set({dataNascimento:valor,maioridade18:v.maior},{merge:true});
+      await refNasc.set({dataNascimento:valor,maioridade18:v.maior},{merge:true});
     }
+    nascimentoPendenteGoogle=null;
     aplicarDataNascimentoArcus({dataNascimento:valor},user.uid);
     await carregarPerfil(user);
     aplicarDataNascimentoArcus({dataNascimento:valor},user.uid);
@@ -630,7 +640,15 @@ async function garantirDocGoogleArcus(user,nascimento){
   let snap;
   try{ snap=await ref.get({source:"server"}); }
   catch(e){ return false; }
-  if(snap.exists) return false;
+  if(snap.exists){
+    const nascExistente=validarDataNascimentoArcus(nascimento);
+    const dadosExistentes=snap.data()||{};
+    if(nascExistente.ok
+        && !validarDataNascimentoArcus(dadosExistentes.dataNascimento).ok)
+      await ref.set({dataNascimento:nascimento,
+        maioridade18:nascExistente.maior},{merge:true});
+    return false;
+  }
   /* usuarios sumiu mas perfil publico atual existe: o editado
      volta dele, nunca o padrao nome/sobrenome do Google */
   try{
