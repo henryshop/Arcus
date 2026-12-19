@@ -314,6 +314,7 @@ const NORM={
   comprovanteNome:d.comprovanteNome||"Comprovante Pix",
   status:d.status||"pendente",criadoEm:tsMs(d.criadoEm),
   ativadoEm:tsMs(d.ativadoEm),vencimentoEm:tsMs(d.vencimento)||tsMs(d.vencimentoEm),
+  codigoId:d.codigoId||"",revogadoEm:tsMs(d.revogadoEm),
   resposta:respostaNorm(d)}),
  leituras:(id,d)=>({id,autorUid:d.autorUid||"",autora:d.autora||"",mes:d.mes||"",
   paginas:Number(d.paginas)||0,origem:d.origem||"assinatura"}),
@@ -519,7 +520,7 @@ const api={
   }catch(e){await col("codigos").doc(codigo).delete().catch(()=>{});throw e}
   await auditoria("assinatura-ativada",uid,"ARCUS-••••"+codigo.slice(-4)
    +" · "+dias+" dias · R$ "+valor);
-  return dias},
+  return{dias,codigo}},
  async estenderPremium(uid,valor,vencimentoEm){
   /* soma no código ativo: receitaDias/valor crescem junto, sem
      duplicar receita do período que já estava pago */
@@ -559,13 +560,16 @@ const api={
       &&Date.now()-tsMs(d.ativandoEm)<120000)
     throw new Error("Outro administrador está ativando esse pedido agora");
    tx.update(ref,{ativandoPor:adminAtual.uid,ativandoEm:servidor()})});
+  let codigoId="";
   try{
+   const codAntes=codigoDaConta(userPorUid(e.uid));
    const estendido=await api.estenderPremium(e.uid,e.valor||10,vencimentoEm);
-   if(!estendido)await api.ativarPremium(e.uid,e.valor||10,vencimentoEm);
+   if(estendido)codigoId=codAntes?codAntes.id:"";
+   else codigoId=(await api.ativarPremium(e.uid,e.valor||10,vencimentoEm)).codigo;
   }catch(err){
    await ref.update({ativandoPor:"",ativandoEm:null}).catch(()=>{});
    throw err}
-  await ref.update({status:"ativado",ativadoEm:servidor(),
+  await ref.update({status:"ativado",codigoId,ativadoEm:servidor(),
    ativadoPor:adminAtual.uid,
    vencimento:firebase.firestore.Timestamp.fromMillis(vencimentoEm),
    vencimentoEm,ativandoPor:"",ativandoEm:null});
@@ -599,12 +603,22 @@ const api={
   await auditoria(tipo?"bloquear-conta":"desbloquear-conta",uid,tipo+(dias?" "+dias+"d":""))},
  async revogarPremium(uid,estornar){
   const snap=await col("codigos").where("usadoPor","==",uid).get();
-  const lote=db.batch();let n=0;
+  const lote=db.batch();let n=0;const codigosRevogados=new Set();
   snap.forEach(d=>{const c=d.data()||{};
    if(!c.revogado&&tsMs(c.usadoEm)+(Number(c.dias)||0)*DIA>Date.now()){
+    codigosRevogados.add(d.id);
     lote.set(d.ref,{revogado:true,revogadoEm:Date.now(),
      receitaEstornada:!!estornar},{merge:true});n++}});
   lote.set(col("usuarios").doc(uid),{plano:"gratis",codigo:""},{merge:true});
+  /* pedido que gerou a assinatura revogada sai de ATIVADO junto,
+     no mesmo lote: Pedidos Premium nunca mostra ativado fantasma */
+  const pedidos=await col("suportePedidos").where("uid","==",uid).get();
+  pedidos.forEach(d=>{const e=d.data()||{};
+   const venc=tsMs(e.vencimento)||tsMs(e.vencimentoEm);
+   if(e.status==="ativado"&&(codigosRevogados.has(e.codigoId)
+      ||(!e.codigoId&&venc>Date.now())))
+    lote.update(d.ref,{status:"revogado",revogadoEm:servidor(),
+     revogadoPor:adminAtual.uid})});
   await lote.commit();
   await auditoria("tirar-premium",uid,n+" codigo(s)"
    +(estornar?" · receita estornada":" · receita preservada"))},
@@ -905,9 +919,12 @@ function abrirAbaDaUrl(){
   try{history.replaceState(null,"",location.pathname)}catch(e){}
   return}
  go("inicio")}
-if("serviceWorker" in navigator)
+if("serviceWorker" in navigator){
+ /* mesmo sw.js do app, registrado tambem ao abrir a Gestao:
+    instalacao/offline da Gestao sem depender do botao push */
+ navigator.serviceWorker.register("sw.js",{updateViaCache:"none"}).catch(()=>{});
  navigator.serviceWorker.addEventListener("message",e=>{
-  if(e.data&&e.data.tipo==="abrir-aba-gestao")abrirTipoNotif(e.data.aba)});
+  if(e.data&&e.data.tipo==="abrir-aba-gestao")abrirTipoNotif(e.data.aba)});}
 const buscaHtml=(chave,ph)=>'<input placeholder="'+ph+'" value="'+esc(S.busca[chave]||"")+
  '" oninput="S.busca.'+chave+'=this.value;renderLista()">';
 function casaBusca(chave,texto){const q=norm(S.busca[chave]||"").replace(/^@/,"").trim();
@@ -1376,7 +1393,7 @@ async function bloquear(uid,tipo){S.menuAberto="";
 
 /* ===== Assinaturas ===== */
 async function ativarPremium(uid,valor){S.menuAberto="";
- const dias=await api.ativarPremium(uid,valor);
+ const{dias}=await api.ativarPremium(uid,valor);
  toast("Premium ativado até "+fmtData(Date.now()+dias*DIA));render()}
 async function revogarPremium(uid){S.menuAberto="";
  if(!confirm("Revogar o Premium desta conta? Ela volta pra grátis na hora."))return;
@@ -1480,7 +1497,8 @@ function whatsRenovar(uid){const u=userPorUid(uid);
 
 /* ===== Pedidos Premium (suporte dentro do app) ===== */
 function pgEnvios(){
- const tabs=[["pendente","Pendentes"],["ativado","Ativados"],["","Todos"]];
+ const tabs=[["pendente","Pendentes"],["ativado","Ativados"],
+  ["revogado","Revogados"],["","Todos"]];
  return '<h1>Pedidos Premium</h1>'
  +'<p class="muted">Pedidos vindos do Suporte no app, com comprovante. Confere no extrato e ativa direto na conta que enviou.</p>'
  +'<div class="tabs">'+tabs.map(([v,t])=>
@@ -1492,19 +1510,39 @@ function vencimentoEnvio(e){
  if(e.status!=="ativado")return 0;
  const c=codigoDaConta(userPorUid(e.uid));
  return c?vencCodigo(c):0}
+/* estado REAL do pedido: ativado no papel, mas assinatura
+   revogada/vencida depois (inclusive revogacao antiga, antes
+   da sincronizacao) nao pode continuar aparecendo ATIVADO */
+function statusEnvio(e){
+ if(e.status!=="ativado")return e.status;
+ const venc=vencimentoEnvio(e);
+ if(e.codigoId){
+  const c=DB.codigos.find(x=>x.id===e.codigoId);
+  if(!c||c.revogado||c.usadoPor!==e.uid)return"revogado";
+  if(vencCodigo(c)<=Date.now())return"vencido";
+  return"ativado"}
+ const u=userPorUid(e.uid);
+ if(!u)return"ativado";
+ const c=codigoDaConta(u);
+ if(c&&vencCodigo(c)>Date.now())return"ativado";
+ return venc&&venc<=Date.now()?"vencido":"revogado"}
 function listaEnvios(){
- const rows=DB.enviosAssinatura.filter(e=>(!S.envioTab||e.status===S.envioTab)
+ const rows=DB.enviosAssinatura.filter(e=>(!S.envioTab||statusEnvio(e)===S.envioTab)
   &&casaBusca("envios",e.nome+" @"+e.usuario+" "+e.email))
   .sort((a,b)=>b.criadoEm-a.criadoEm);
  if(!rows.length)return '<div class="empty">Nenhum pedido aqui.</div>';
- const st={pendente:["AGUARDANDO","warn"],ativado:["ATIVADO",""],recusado:["RECUSADO","bad"]};
+ const st={pendente:["AGUARDANDO","warn"],ativado:["ATIVADO",""],
+  revogado:["REVOGADO","bad"],vencido:["VENCIDO","gray"],
+  recusado:["RECUSADO","bad"]};
  return '<table><thead><tr><th>Quem enviou</th><th>Valor</th><th>Comprovante</th><th>Enviado</th><th>Status</th><th>Vencimento</th><th></th></tr></thead><tbody>'
- +rows.map(e=>{const venc=vencimentoEnvio(e);
+ +rows.map(e=>{const venc=vencimentoEnvio(e),status=statusEnvio(e);
   return '<tr><td><b>'+esc(e.nome)+'</b>'+(e.tipo==="renovacao"?' <span class="tag purple">RENOVAÇÃO</span>':"")+'<br><span class="muted">@'+esc(e.usuario)+' · '+esc(e.email)+'</span>'+respostaHtml(e)+'</td>'
   +'<td><b>'+money(e.valor)+'</b></td><td>'+(anexoHtml(e.comprovante,e.comprovanteNome)||"sem anexo")+'</td>'
   +'<td>'+fmtDataHora(e.criadoEm)+'</td>'
-  +'<td><span class="tag '+(st[e.status]||["","gray"])[1]+'">'+(st[e.status]||[e.status])[0]+'</span></td>'
-  +'<td>'+(venc?'<b>'+fmtDataManaus(venc)+'</b>':'<span class="muted">—</span>')+'</td>'
+  +'<td><span class="tag '+(st[status]||["","gray"])[1]+'">'+(st[status]||[status])[0]+'</span></td>'
+  +'<td>'+(status==="revogado"
+    ?'<span class="muted">'+(e.revogadoEm?"revogado em "+fmtDataManaus(e.revogadoEm):"revogado")+'</span>'
+    :venc?'<b>'+fmtDataManaus(venc)+'</b>':'<span class="muted">—</span>')+'</td>'
   +'<td><div class="actions">'
   +(e.status==="pendente"
     ?'<button class="btn small" onclick="ativarEnvio(\''+e.id+'\')">Recebido, ativar Premium</button>'
