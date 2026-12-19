@@ -9,7 +9,7 @@
 <meta name="theme-color" content="#17102b">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.googleusercontent.com; connect-src 'self' https://*.workers.dev https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://www.gstatic.com https://arcus-a8967.firebaseapp.com https://apis.google.com; frame-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; child-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; object-src 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com">
-<script>window.ARCUS_VERSAO = "2026-12-19 11:35";</script>
+<script>window.ARCUS_VERSAO = "2026-12-19 12:40";</script>
 <script>
 /* ===== lote1 XSS: validacao/escape de tudo que vem do Firestore/usuario ===== */
 function escTextoArcus(v){ return String(v==null?"":v).replace(/[&<>"']/g,function(c){
@@ -2027,6 +2027,7 @@ function desenharSuporte(secao){
   if(secao === "denuncia" || secao === "bug" || secao === "sugestao")
     return telaSuporteTexto(secao);
   if(secao === "respostas") return telaSuporteRespostas();
+  if(secao === "duvidas") return telaSuporteDuvidas();
   mostrar(`
     <button class="voltar" onclick="telaPerfil()">← Meu perfil</button>
     <h2 style="margin-top:0">Suporte</h2>
@@ -2037,7 +2038,19 @@ function desenharSuporte(secao){
       ${itemSuporte("bug", "Relatar bug", "Algo quebrou? Conta aqui, com print se tiver")}
       ${itemSuporte("sugestao", "Sugestão", "Ideia pra melhorar o Arcus")}
       ${itemSuporte("respostas", "Respostas", "Respostas da moderação aos seus pedidos")}
+      ${itemSuporte("duvidas", "Dúvidas frequentes", "Instalar, publicar, Premium, pagamento, direitos e mais")}
     </div>`);
+}
+const FAQ_SUPORTE=[["Como instalo o Arcus?", "Abre o link do app e toca em instalar/adicionar à tela inicial."], ["Como publico uma obra?", "No Estúdio, cria a obra e os capítulos e envia pra análise da moderação."], ["Grátis × Premium?", "Grátis qualquer pessoa lê. Premium: 1º capítulo grátis e o resto pra assinantes."], ["Como assino Premium?", "R$10 por 1 mês via Pix no Suporte; envia o comprovante e a moderação ativa após conferir."], ["Como a autora recebe?", "60% das assinaturas, dividido conforme páginas lidas por assinantes Premium. Pagamento dia 5, até 23:59."], ["Regras da obra Premium?", "Obra original; fanfic de pessoa real não monetiza."], ["Fanfic pode?", "Pode na área grátis. O texto é da autora, mas personagem/pessoa real não vira dela."], ["Quem tem os direitos?", "A autora. O Arcus só tem permissão pra exibir a obra no app."], ["E se plagiarem minha obra?", "Denuncia pelo Suporte, com print/link se tiver. A moderação analisa e pode tirar do ar."], ["Limite grátis?", "3 contos por dia, +1 por indicação de conta nova naquele dia. Conta ao passar da metade e renova à meia-noite de Manaus."], ["Como denuncio?", "Na obra ou no Suporte › Denúncia, explicando e anexando print se tiver."]];
+function telaSuporteDuvidas(){
+  mostrar(`
+    <button class="voltar" onclick="telaSuporte()">← Suporte</button>
+    <h2 style="margin-top:0">Dúvidas frequentes</h2>
+    <div class="lista">${FAQ_SUPORTE.map(([p,r])=>`
+      <details class="card" style="margin:0;padding:14px 16px">
+        <summary style="cursor:pointer;font-weight:800;list-style-position:outside">${esc(p)}</summary>
+        <p class="muted" style="margin:10px 0 0;line-height:1.55">${esc(r)}</p>
+      </details>`).join("")}</div>`);
 }
 function telaSuportePremium(){
   const jaPremium = plano==="premium" && premiumAte > Date.now();
@@ -4124,7 +4137,7 @@ async function carregarObrasReal(){
     OBRAS.splice(0, OBRAS.length, ...minhas.docs.map(d=>{ const x=d.data(); return {id:d.id, titulo:limpo(x.titulo), genero:limpo(x.genero),
       area:x.area, status:x.status==="publicado"?"publicado":"rascunho", real:x.status, catalogo:x.catalogo, capitulos:x.capitulos||0,
       atualizadoEm:Number(x.atualizadoEm)||0, moderacaoEm:Number(x.moderacaoEm)||0,
-      moderacaoMotivo:x.moderacaoMotivo||"", paginasCaps:Array.isArray(x.paginasCaps)?x.paginasCaps.map(v=>Number(v)||0):[], paginasTotal:Number(x.paginasTotal)||0, sinopse:x.sinopse||"", capa:x.capa||(function(){try{return localStorage.getItem("arcus_capa_"+d.id)||""}catch(e){return ""}})(), lombada:x.lombada||(function(){try{return localStorage.getItem("arcus_lombada_"+d.id)||""}catch(e){return ""}})(), cor:COR, leituras:0, ganhos:"R$ 0"}; }).filter(o=>!o.catalogo));
+      moderacaoMotivo:x.moderacaoMotivo||"", direitosObra:x.direitosObra||"", paginasCaps:Array.isArray(x.paginasCaps)?x.paginasCaps.map(v=>Number(v)||0):[], paginasTotal:Number(x.paginasTotal)||0, sinopse:x.sinopse||"", capa:x.capa||(function(){try{return localStorage.getItem("arcus_capa_"+d.id)||""}catch(e){return ""}})(), lombada:x.lombada||(function(){try{return localStorage.getItem("arcus_lombada_"+d.id)||""}catch(e){return ""}})(), cor:COR, leituras:0, ganhos:"R$ 0"}; }).filter(o=>!o.catalogo));
     let salvo = {}; try{ salvo = JSON.parse(localStorage.getItem("arcus_"+uid)).lidas || {}; }catch(e){}
     /* remontar o catalogo nao pode apagar o que ja foi baixado/
        descoberto: texto do capitulo aberto, total da Estante e
@@ -4366,7 +4379,7 @@ salvarCapitulo = async (id,n) => {
   catch(e){ falhou(e); return; }
   await carregarObras(); await telaObra(id); toast("Capítulo salvo");
 };
-publicarRascunho = async (id, areaEscolhida) => {
+publicarRascunho = async (id, areaEscolhida, direitosEscolhidos) => {
   const o = OBRAS.find(x=>x.id===id);
   if(!o || !o.capitulos){ toast("Salve pelo menos um capítulo antes"); return; }
   let capsPub=null;
@@ -4389,7 +4402,9 @@ publicarRascunho = async (id, areaEscolhida) => {
   const capsFrescos=[];
   if(capsPub) capsPub.docs.forEach(d=>{ const n=Number((d.data()||{}).numero)||Number(d.id);
     if(n>=1&&n<=o.capitulos) capsFrescos[n-1]=Number((d.data()||{}).paginas)||0; });
-  const dadosPub={status:ehAdmin?"publicado":"analise", area, autora:meuUsuario,
+  const direitosObra=["original","sem-autoria"].includes(direitosEscolhidos)?direitosEscolhidos:(["original","sem-autoria"].includes(o.direitosObra)?o.direitosObra:"");
+  if(!direitosObra){ toast("Escolhe os direitos da obra antes de publicar"); return; }
+  const dadosPub={status:ehAdmin?"publicado":"analise", area, direitosObra, autora:meuUsuario,
     atualizadoEm:Math.max(Date.now(),(o.atualizadoEm||0)+1)};
   if(capsFrescos.length===o.capitulos&&capsFrescos.every(v=>typeof v==="number")){
     dadosPub.paginasCaps=capsFrescos;
@@ -4398,7 +4413,7 @@ publicarRascunho = async (id, areaEscolhida) => {
   try{ await obraRef(id).update(dadosPub); }catch(e){ falhou(e); return; }
   if(!ehAdmin && typeof notificarModeracao==="function")
     notificarModeracao({id, titulo:o.titulo, capa:o.capa||"", autora:meuUsuario}, "analise");
-  o.area = area;
+  o.area = area; o.direitosObra = direitosObra;
   await carregarObras(); areaObras=area; statusObras=ehAdmin?"publicado":"rascunho"; irPara("estudio"); toast(ehAdmin?"Publicado!":"Enviado para aprovação");
 };
 async function voltarParaRascunho(id){
@@ -17502,6 +17517,7 @@ telaPerfilAutora = async nick => {
         return;
       }
       var area=o.genero==="Fanfic"?"gratis":(o.area==="gratis"?"gratis":"paga");
+      var direitos=["original","sem-autoria"].includes(o.direitosObra)?o.direitosObra:"";
       mostrar('<button class="voltar" id="pub-voltar">\u2190 Voltar \u00e0 obra</button>'
         +'<h2 style="margin-top:0">Publicar obra</h2>'
         +'<p class="muted" style="line-height:1.55">\u201c'+esc(o.titulo||"")+'\u201d vai ser gr\u00e1tis ou Premium?</p>'
@@ -17509,24 +17525,37 @@ telaPerfilAutora = async nick => {
         +'<button class="opcao" id="pub-gratis"><b>Gr\u00e1tis</b><small>Todo mundo l\u00ea. M\u00e1ximo 5 cap\u00edtulos, 5 p\u00e1ginas cada.</small></button>'
         +'<button class="opcao" id="pub-paga"><b>Premium</b><small>S\u00f3 assinantes leem tudo (cap\u00edtulo 1 gr\u00e1tis). Sem limite de cap\u00edtulos e p\u00e1ginas.</small></button>'
         +'</div>'
+        +'<h3 style="margin:22px 0 6px">Direitos da obra</h3>'
+        +'<p class="muted" style="line-height:1.55;margin-top:0">Escolha obrigatória pra publicar. Sem permissão, texto de outra pessoa não pode publicar nem grátis.</p>'
+        +'<div class="opcoes">'
+        +'<button class="opcao" id="pub-direitos-original"><b>\u00c9 obra original minha</b><small>Todos os direitos reservados. N\u00e3o autorizo uso ou repostagem.</small></button>'
+        +'<button class="opcao" id="pub-direitos-sem"><b>N\u00e3o reivindico autoria</b><small>Tenho permiss\u00e3o pra publicar ou \u00e9 dom\u00ednio p\u00fablico.</small></button>'
+        +'</div>'
         +'<button class="btn" id="pub-confirmar" style="width:100%;margin-top:18px"></button>'
         +'<button class="btn sec" id="pub-cancelar" style="width:100%;margin-top:10px">Agora n\u00e3o</button>');
       var btnGratis=document.getElementById("pub-gratis");
       var btnPaga=document.getElementById("pub-paga");
       var btnConfirmar=document.getElementById("pub-confirmar");
+      var btnDirOriginal=document.getElementById("pub-direitos-original");
+      var btnDirSem=document.getElementById("pub-direitos-sem");
       function pintarEscolha(){
         btnGratis.classList.toggle("sel",area==="gratis");
         btnPaga.classList.toggle("sel",area==="paga");
-        btnConfirmar.textContent=area==="gratis"?"Publicar gr\u00e1tis":"Publicar Premium";
+        btnDirOriginal.classList.toggle("sel",direitos==="original");
+        btnDirSem.classList.toggle("sel",direitos==="sem-autoria");
+        btnConfirmar.textContent=!direitos?"Escolhe os direitos da obra":(area==="gratis"?"Publicar gr\u00e1tis":"Publicar Premium");
       }
       btnGratis.addEventListener("click",function(){ area="gratis"; pintarEscolha(); });
       btnPaga.addEventListener("click",function(){
         if(o.genero==="Fanfic"){ toast("Fanfic só pode ir na área grátis, sem monetizar."); return; }
         area="paga"; pintarEscolha(); });
+      btnDirOriginal.addEventListener("click",function(){ direitos="original"; pintarEscolha(); });
+      btnDirSem.addEventListener("click",function(){ direitos="sem-autoria"; pintarEscolha(); });
       document.getElementById("pub-voltar").addEventListener("click",function(){ telaObra(id); });
       document.getElementById("pub-cancelar").addEventListener("click",function(){ telaObra(id); });
       pintarEscolha();
       btnConfirmar.addEventListener("click",async function(){
+        if(!direitos){ toast("Escolhe os direitos da obra antes de publicar"); return; }
         btnConfirmar.disabled=true;
         btnConfirmar.textContent="Publicando\u2026";
         function liberar(){ if(document.contains(btnConfirmar)){ btnConfirmar.disabled=false; pintarEscolha(); } }
@@ -17583,7 +17612,7 @@ telaPerfilAutora = async nick => {
               liberar(); return;
             }
           }
-          await publicarAntes(id,area);
+          await publicarAntes(id,area,direitos);
         }catch(e){
           toast("N\u00e3o consegui publicar. Confira a internet e tenta de novo.");
         }finally{

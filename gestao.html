@@ -292,7 +292,7 @@ const NORM={
   vencimentoEm:tsMs(d.vencimentoEm),revogado:!!d.revogado,origem:d.origem||"",
   receitaEstornada:!!d.receitaEstornada}),
  obras:(id,d)=>({id,titulo:d.titulo||"Sem título",autora:d.autora||"",autorUid:d.autorUid||"",
-  area:d.area==="gratis"?"gratis":"paga",genero:d.genero||"",status:d.status||"rascunho",
+  area:d.area==="gratis"?"gratis":"paga",genero:d.genero||"",status:d.status||"rascunho",direitosObra:d.direitosObra||"",
   capitulos:Number(d.capitulos)||0,sinopse:d.sinopse||"",capa:d.capa||"",
   catalogo:!!d.catalogo,completo:!!d.completo,paginasCaps:Array.isArray(d.paginasCaps)?d.paginasCaps:[],
   criadoEm:tsMs(d.criadoEm),atualizadoEm:tsMs(d.atualizadoEm),
@@ -1236,6 +1236,7 @@ async function lerObra(id){const o=DB.obras.find(x=>x.id===id);if(!o)return;
  bg.innerHTML='<div class="modal"><h2>'+esc(o.titulo)+'</h2>'
   +'<p class="muted">@'+esc(o.autora)+' · '+esc(o.genero)+' · '+(o.area==="gratis"?"Grátis":"Premium")
   +(o.catalogo?" · catálogo":"")+(o.completo?" · completa":"")+'</p>'
+  +'<p class="muted">Direitos da obra: <b>'+(o.direitosObra==="original"?"Original da autora — todos os direitos reservados":o.direitosObra==="sem-autoria"?"Não reivindica autoria — permissão/domínio público":"Não informado (obra antiga)")+'</b></p>'
   +(o.moderacaoMotivo?'<p class="muted">Histórico: '+esc(o.moderacaoMotivo)
     +(o.moderacaoEm?" · "+fmtData(o.moderacaoEm):"")
     +(o.moderacaoProva?" — "+esc(o.moderacaoProva):"")+'</p>':"")
