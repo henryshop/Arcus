@@ -1,0 +1,1530 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Arcus Gestão</title>
+<meta name="theme-color" content="#120a24">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.googleusercontent.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://www.gstatic.com https://arcus-a8967.firebaseapp.com https://apis.google.com; frame-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; child-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; object-src 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com">
+<style>
+*{box-sizing:border-box}html{background:#120a24}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;background:#120a24;color:#f3efff;transition:background .3s,color .3s}
+button,input,select,textarea{font:inherit}
+.app{display:grid;grid-template-columns:224px minmax(0,1fr);min-height:100dvh}
+aside{background:linear-gradient(180deg,#2a1454,#170b33);color:#ede9fe;padding:20px 14px;position:sticky;top:0;height:100dvh;overflow-y:auto}
+.brand-head{display:flex;flex-direction:column;align-items:stretch;gap:12px;padding:2px 4px 14px}
+.logo{font-family:Georgia,serif;font-size:25px;font-weight:700;line-height:1.15;white-space:nowrap;text-align:center}
+.logo span{background:linear-gradient(90deg,#fb923c,#ec4899,#a78bfa,#60a5fa);-webkit-background-clip:text;background-clip:text;color:transparent}
+.admin-box{display:flex;align-items:center;gap:11px;min-width:0;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.12);border-radius:99px;padding:7px 14px 7px 7px}
+.admin-text{text-align:left;min-width:0;display:flex;flex-direction:column;justify-content:center;gap:2px}
+.welcome{font-size:15px;font-weight:750;color:#fff;line-height:1.2;white-space:nowrap}
+.admin-mail{font-size:11px;color:#c4b5e8;line-height:1.2;white-space:nowrap}
+.admin-avatar{position:relative;flex:0 0 auto;width:44px;height:44px;padding:0;border:2px solid rgba(255,255,255,.35);border-radius:50%;background:linear-gradient(135deg,#7c3aed,#ec4899);color:#fff;cursor:pointer;display:grid;place-items:center;box-shadow:0 6px 18px #00000055;transition:transform .15s,border-color .2s}
+.admin-avatar:hover{border-color:#fff}.admin-avatar:active{transform:scale(.96)}
+.admin-avatar img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:50%;display:none}
+.admin-avatar.has-photo img{display:block}
+.admin-avatar .avatar-icon{font-size:22px;line-height:1}
+.admin-avatar .avatar-edit{position:absolute;right:-2px;bottom:-2px;width:17px;height:17px;border-radius:50%;background:#fff;color:#4c1d95;display:grid;place-items:center;font-size:10px;font-weight:900;box-shadow:0 2px 7px #00000066}
+.admin-switch{margin:0 8px 16px;border:1px solid #ffffff33;background:#ffffff14;color:#ede9fe;border-radius:99px;padding:6px 10px;font-size:11px;font-weight:700;cursor:pointer;transition:background .2s,transform .15s}
+.admin-switch:hover{background:#ffffff24}.admin-switch:active{transform:scale(.97)}
+nav{display:grid;gap:7px}nav button{position:relative;border:0;cursor:pointer;padding:11px 12px;border-radius:10px;display:flex;justify-content:space-between;align-items:center;background:transparent;color:#ddd6fe;text-align:left;transition:background .2s,transform .15s}
+nav button:hover{background:#ffffff14}nav button:active{transform:scale(.98)}
+nav button.on{background:#fff;color:#2a1454;font-weight:750}
+/* divisor bonito entre os nomes das abas: fio em gradiente do Arcus */
+nav button:not(:last-child)::after{content:"";position:absolute;left:12px;right:12px;bottom:-4px;height:1px;background:linear-gradient(90deg,transparent,rgba(167,139,250,.45),rgba(236,72,153,.45),transparent);pointer-events:none}
+@media(max-width:560px){
+ nav button:nth-child(odd):not(:last-child)::before{content:"";position:absolute;top:22%;bottom:22%;right:-4px;width:1px;background:linear-gradient(180deg,transparent,rgba(167,139,250,.4),rgba(236,72,153,.4),transparent);pointer-events:none}
+ nav button:nth-last-child(-n+2)::after{display:none}
+}
+body.landscape nav button::before{display:none}
+body.landscape nav button:not(:last-child)::after{display:block}
+.badge{display:inline-grid;place-items:center;min-width:22px;height:22px;padding:0 7px;border-radius:99px;background:linear-gradient(135deg,#3b1470,#6d28a8 60%,#8b3fae);color:#fff;font-size:11px;font-weight:900;line-height:1;border:1px solid rgba(196,141,255,.45);box-shadow:0 0 0 2px rgba(109,40,168,.14),0 0 9px rgba(109,40,168,.38),inset 0 1px 0 rgba(255,255,255,.18);text-shadow:0 1px 4px rgba(20,5,45,.6);flex:0 0 auto}
+.badge:empty{display:none}
+@keyframes badgePop{0%{transform:scale(.65)}55%{transform:scale(1.18)}100%{transform:scale(1)}}
+.badge.pop{animation:badgePop .32s ease}
+main{min-width:0}.top{min-height:58px;background:#1d1236;border-bottom:1px solid #37245e;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 22px;position:sticky;top:0;z-index:8}
+.top b{font-size:18px}.top .acts{display:flex;gap:8px;flex-wrap:wrap}
+.content{padding:24px;max-width:1180px;margin:auto}
+.page{display:none}.page.on{display:block;animation:fade .25s ease}
+@keyframes fade{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+h1{font-size:26px;margin:0 0 18px}.muted{color:#b7a8d9}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px}
+.kpi{border-radius:14px;color:#fff;padding:20px;min-height:112px;box-shadow:0 10px 26px #00000055;transition:transform .2s}
+.kpi:hover{transform:translateY(-2px)}
+.kpi strong{font-size:32px;display:block}.kpi small{font-size:13px;opacity:.92}
+.kpi{border:1px solid rgba(167,139,250,.32);text-shadow:0 0 12px rgba(167,139,250,.22)}
+.c1{background:linear-gradient(135deg,#24104d,#3d1a78 55%,#552b96);box-shadow:0 10px 24px rgba(61,26,120,.32)}
+.c2{background:linear-gradient(135deg,#2b1052,#4a1d82 55%,#642a92);box-shadow:0 10px 24px rgba(74,29,130,.32)}
+.c3{background:linear-gradient(135deg,#1d0a3d,#34156b 55%,#4c2385);box-shadow:0 10px 24px rgba(52,21,107,.32)}
+.c4{background:linear-gradient(135deg,#35104d,#551d72 55%,#742b8c);box-shadow:0 10px 24px rgba(85,29,114,.32)}
+.panel{background:#1d1236;border:1px solid #37245e;border-radius:14px;padding:18px;margin-top:16px}
+.panel h3{margin:0 0 8px}
+.row{display:flex;justify-content:space-between;align-items:center;gap:14px;padding:13px 0;border-bottom:1px solid #2d1c4f}.row:last-child{border-bottom:0}
+.btn{border:0;cursor:pointer;border-radius:10px;padding:10px 14px;font-weight:750;color:#fff;background:linear-gradient(90deg,#f97316,#ec4899,#8b5cf6,#3b82f6);transition:transform .15s,opacity .2s}
+.btn:hover{opacity:.92}.btn:active{transform:scale(.97)}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.btn.ghost{background:#251743;color:#ede9fe;border:1px solid #4c357d}
+.btn.small{padding:7px 10px;font-size:12px}.btn.whats{background:#16a34a}.btn.danger{background:#b91c1c}
+input,select,textarea{border:1px solid #4c357d;border-radius:10px;padding:11px 12px;background:#251743;color:#ede9fe;width:100%}
+.tools{display:grid;grid-template-columns:1fr 200px;gap:10px;margin-bottom:14px}
+table{width:100%;border-collapse:collapse;font-size:13px}th{text-align:left;color:#b7a8d9;padding:9px 6px;border-bottom:1px solid #37245e}
+td{padding:11px 6px;border-bottom:1px solid #2d1c4f;vertical-align:middle}tr:last-child td{border-bottom:0}
+.tag{display:inline-block;font-size:10px;font-weight:800;padding:3px 7px;border-radius:5px;background:#22c55e;color:#fff;white-space:nowrap}
+.tag.warn{background:#f59e0b}.tag.bad{background:#ef4444}.tag.purple{background:#7c3aed}.tag.gray{background:#64748b}
+.actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.table-wrap{overflow:auto}
+.tabs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
+.tabs button{border:1px solid #4c357d;background:#251743;border-radius:99px;padding:8px 14px;cursor:pointer;font-weight:700;color:#ede9fe;transition:all .2s}
+.tabs button.on{background:#7c3aed;color:#fff;border-color:#7c3aed}
+.grid2{display:grid;grid-template-columns:1.2fr 1fr;gap:16px;align-items:start}
+.math{background:#251743;border-radius:12px;padding:15px;line-height:1.75;font-size:14px;margin:14px 0}
+.field{background:#251743;border:1px solid #4c357d;border-radius:10px;padding:11px 12px;margin-bottom:10px;overflow-wrap:anywhere}
+.field span{display:block;color:#b7a8d9;font-size:11px;margin-bottom:3px}
+.receipt{border:1.5px dashed #7c3aed;background:#251743;border-radius:12px;padding:14px;margin:14px 0}
+.toast{position:fixed;left:50%;bottom:24px;transform:translate(-50%,20px);opacity:0;pointer-events:none;background:#f3efff;color:#241b3a;border-radius:99px;padding:12px 18px;font-weight:700;z-index:60;transition:.25s;max-width:92vw;text-align:center}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+/* notificações especificadas de pendência (roxo neon igual aos contadores) */
+#notificacoes{position:fixed;top:70px;right:14px;z-index:70;display:grid;gap:8px;width:min(340px,calc(100% - 28px));max-height:calc(100% - 90px);overflow-y:auto;pointer-events:none;padding:2px;scrollbar-width:none}
+#notificacoes::-webkit-scrollbar{display:none}
+.notif{pointer-events:auto;display:flex;align-items:center;gap:10px;background:linear-gradient(135deg,#2a1454,#3b1470 60%,#4a0e4e);color:#f3efff;border:1px solid rgba(196,141,255,.42);border-radius:14px;padding:10px 6px 10px 12px;cursor:pointer;font-size:13.5px;font-weight:700;line-height:1.35;box-shadow:0 0 0 2px rgba(109,40,168,.13),0 0 12px rgba(109,40,168,.3),0 12px 28px #00000066;animation:fade .25s ease}
+.notif:active{transform:scale(.98)}
+.notif-icone{flex:0 0 auto;display:grid;place-items:center;width:30px;height:30px;border-radius:50%;background:linear-gradient(135deg,#3b1470,#6d28a8 60%,#8b3fae);color:#fff;font-size:14px;border:1px solid rgba(196,141,255,.45);box-shadow:0 0 8px rgba(109,40,168,.38)}
+.notif-texto{flex:1;min-width:0}
+.notif-fechar{flex:0 0 auto;border:0;background:transparent;color:#e9d5ff;font-size:19px;line-height:1;cursor:pointer;padding:6px 8px;border-radius:8px}
+.notif-fechar:hover{background:rgba(255,255,255,.14);color:#fff}
+.empty{padding:22px;text-align:center;color:#b7a8d9}
+.dots{position:relative}.dots>button{border:1px solid #4c357d;background:#251743;border-radius:10px;width:38px;height:34px;cursor:pointer;font-weight:900;color:#ede9fe}
+.menu{position:absolute;right:0;top:40px;z-index:15;background:#1d1236;border:1px solid #37245e;border-radius:12px;box-shadow:0 14px 34px #00000088;padding:6px;min-width:230px}
+.menu button{display:block;width:100%;text-align:left;border:0;background:transparent;color:#f3efff;padding:10px;border-radius:8px;cursor:pointer}.menu button:hover{background:#32205a}
+.detail-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-top:12px}
+.head-row{display:flex;justify-content:space-between;align-items:center;gap:14px;margin-bottom:18px;flex-wrap:wrap}.head-row h1{margin:0}
+.form-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin:14px 0}
+.form-grid label{font-size:12px;color:#b7a8d9;font-weight:700}.form-grid input{margin-top:5px}
+.warn-note{color:#fca5a5;font-weight:700}
+.modal-bg{position:fixed;inset:0;z-index:50;background:rgba(8,4,20,.9);display:flex;align-items:center;justify-content:center;padding:16px}
+.modal{background:#1d1236;border:1px solid #37245e;border-radius:16px;padding:22px;width:100%;max-width:760px;max-height:92dvh;overflow-y:auto;animation:fade .25s ease}
+.modal h2{margin-top:0}.leitura{font-family:Georgia,'Times New Roman',serif;line-height:1.7;white-space:pre-wrap;overflow-wrap:anywhere}
+.leitura img{width:100%;border-radius:10px;margin:8px 0}
+.login-wrap{min-height:100dvh;display:flex;align-items:center;justify-content:center;padding:20px;background:radial-gradient(900px 500px at 20% 0%,#3b1470,transparent),radial-gradient(800px 500px at 90% 100%,#70143f,transparent),#120a24}
+.login-card{background:#1d1236;border:1px solid #37245e;border-radius:18px;padding:34px 28px;max-width:400px;width:100%;text-align:center;box-shadow:0 24px 60px #00000088}
+.login-card .logo{font-size:34px;padding:0}.login-card p{color:#b7a8d9;line-height:1.55}
+.login-card{text-align:left}.login-card .logo{text-align:center}.login-card label{display:block;font-size:12px;font-weight:700;color:#b7a8d9;margin:14px 0 5px}.login-card .btn{width:100%;margin-top:16px}.login-ou{display:flex;align-items:center;gap:12px;color:#8b7bb8;font-size:12px;margin:18px 0 2px}.login-ou::before,.login-ou::after{content:"";flex:1;height:1px;background:#37245e}.btn.google{background:#fff;color:#241b3a}.perfil-menu-foto{width:76px;height:76px;border-radius:50%;object-fit:cover;display:none;margin:0 auto 12px;border:3px solid #a855f7}.perfil-menu-foto.on{display:block}
+.girando{width:34px;height:34px;border:4px solid #4c357d;border-top-color:#ec4899;border-radius:50%;margin:26px auto;animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media(max-width:900px){.app{grid-template-columns:1fr}aside{position:static;height:auto}nav{grid-template-columns:repeat(3,1fr)}.grid2{grid-template-columns:1fr}.content{padding:16px}
+.brand-head{flex-direction:row;align-items:center;justify-content:space-between;gap:12px;padding:2px 2px 14px}.logo{text-align:left}}
+@media(max-width:560px){nav{grid-template-columns:1fr 1fr}.tools{grid-template-columns:1fr}table{min-width:600px}.top{padding:10px 14px}
+.logo{font-size:21px}.admin-box{gap:9px;padding:5px 12px 5px 5px}.admin-avatar{width:40px;height:40px}.welcome{font-size:14px}.admin-mail{font-size:10.5px}}
+/* tema claro */
+body.light{background:#eef0f6;color:#241b3a}
+body.light .top,body.light .panel,body.light .menu,body.light .modal,body.light .login-card{background:#fff;border-color:#e2e4ef}
+body.light input,body.light select,body.light textarea,body.light .tabs button,body.light .btn.ghost,body.light .dots>button{background:#fff;color:#241b3a;border-color:#d8dbe8}
+body.light .menu button{color:#241b3a}body.light .menu button:hover{background:#f5f3ff}
+body.light .muted,body.light th,body.light .field span,body.light .form-grid label{color:#7c7396}
+body.light td,body.light .row{border-color:#f1f2f7}
+body.light .field,body.light .math,body.light .receipt{background:#fafaff;border-color:#eceef5}
+body.light .toast{background:#241b3a;color:#fff}
+body.light .notif{background:#fff;color:#241b3a}
+body.light .notif-fechar{color:#7c3aed}
+body.light .notif-fechar:hover{background:#f5f3ff;color:#4c1d95}
+body.light.landscape,body.light.landscape .app{background:#eef0f6}
+/* virar de lado: só CSS, sem fullscreen (fullscreen deixava tela branca).
+   DEPOIS das media queries de celular, senão elas empilham a sidebar
+   em cima do conteúdo e cortam metade da tela deitada. */
+body.landscape{overflow:hidden}
+body.landscape .app{grid-template-columns:190px minmax(0,1fr);grid-template-rows:minmax(0,1fr);height:100dvh;min-height:0;overflow:hidden}
+body.landscape aside{position:sticky;top:0;height:100%;max-height:100%;overflow-y:auto;padding:16px 12px}
+body.landscape .brand-head{flex-direction:column;align-items:stretch;gap:10px;padding:2px 2px 12px}
+body.landscape .logo{font-size:21px;white-space:nowrap;max-width:none;text-align:center}
+body.landscape .admin-box{gap:9px;padding:5px 11px 5px 5px}
+body.landscape .admin-avatar{width:38px;height:38px}
+body.landscape .welcome{font-size:13.5px}
+body.landscape .admin-mail{font-size:10px}
+body.landscape nav{grid-template-columns:1fr}
+body.landscape main{min-width:0;height:100%;overflow-y:auto}
+body.landscape .content{padding:18px}
+body.landscape .cards{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
+body.landscape .kpi{min-height:96px;padding:16px}
+body.landscape .kpi strong{font-size:27px}
+body.landscape .grid2{grid-template-columns:1.2fr 1fr}
+body.landscape table{min-width:0}
+body.landscape #notificacoes{top:12px;right:12px;width:min(320px,calc(100% - 24px));max-height:calc(100% - 24px)}
+@media(orientation:portrait){
+ body.landscape .app{position:fixed;top:0;left:100%;width:100dvh;height:100dvw;transform:rotate(90deg);transform-origin:0 0;background:#120a24}
+ body.light.landscape .app{background:#eef0f6}
+}
+</style></head>
+<body>
+<div class="app" id="app" hidden>
+<aside><div class="brand-head"><div class="logo">Arcus <span>Gestão</span></div>
+<div class="admin-box" id="profileBox" role="button" tabindex="0" title="Perfil" style="cursor:pointer"><button class="admin-avatar" id="adminAvatar" type="button" title="Perfil" aria-label="Abrir perfil">
+<span class="avatar-icon" aria-hidden="true">👤</span><img id="adminPhoto" alt="Foto de perfil"><span class="avatar-edit" aria-hidden="true">✎</span></button>
+<div class="admin-text"><div class="welcome" id="welcome"></div>
+<div class="admin-mail" id="adminRole">Administrador 👑</div></div>
+<input id="adminPhotoInput" type="file" accept="image/*" hidden></div></div>
+<nav id="menu">
+<button class="on" data-p="inicio">⌂ Painel</button>
+<button data-p="obras">▦ Obras <span class="badge" id="badgeObras"></span></button>
+<button data-p="denuncias">⚑ Denúncias <span class="badge" id="badgeDen"></span></button>
+<button data-p="relatorios">✎ Relatórios <span class="badge" id="badgeRel"></span></button>
+<button data-p="usuarios">◉ Usuários</button>
+<button data-p="assinaturas">♛ Assinaturas</button>
+<button data-p="envios">✉ Pedidos Premium <span class="badge" id="badgeEnvios"></span></button>
+<button data-p="pagamentos">$ Pagamentos <span class="badge" id="badgePay"></span></button>
+</nav></aside>
+<main>
+<div class="top"><b id="title">Painel</b><span class="acts">
+<button class="btn ghost small" id="themeBtn">☀ Tema claro</button>
+<button class="btn ghost small" id="rotateBtn">⟳ Virar de lado</button></span></div>
+<div class="content" id="content"></div>
+</main><div id="notificacoes" aria-live="polite"></div></div>
+<div class="login-wrap" id="loginWrap"><div class="login-card">
+<div class="logo">Arcus <span>Gestão</span></div>
+<p style="text-align:center">Acesso só de administrador 👑</p>
+<label>E-mail</label><input id="loginEmail" type="email" autocomplete="username" placeholder="seu@email.com">
+<label>Senha</label><input id="loginSenha" type="password" autocomplete="current-password" placeholder="Sua senha">
+<button class="btn" id="loginBtn">Entrar</button>
+<div class="login-ou">ou</div>
+<button class="btn google" id="googleBtn">Entrar com Google</button>
+<p class="muted" id="loginNota" style="font-size:12px;text-align:center">Mesmo login do app — só Henrique e Nicoly.</p>
+</div></div>
+<div class="toast" id="toast"></div>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
+<script>
+"use strict";
+/* ============================================================
+   Arcus Gestão — CONECTADA ao Firebase real (arcus-a8967).
+   Login igual ao app, só admins de e-mail verificado.
+   Telas leem do estado DB, alimentado por listeners do
+   Firestore; toda escrita passa pela camada `api`.
+   ============================================================ */
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const esc=t=>String(t==null?"":t).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const money=v=>Number(v||0).toLocaleString("pt-BR",{style:"currency",currency:"BRL"});
+const moneyInteiro=v=>"R$ "+Math.trunc(Number(v||0)).toLocaleString("pt-BR");
+const norm=t=>String(t||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
+let tt;function toast(m){const t=$("#toast");t.textContent=m;t.classList.add("show");clearTimeout(tt);tt=setTimeout(()=>t.classList.remove("show"),3000)}
+const DIA=86400000,agora=Date.now();
+const fmtData=ms=>ms?new Date(ms).toLocaleDateString("pt-BR"):"sem registro";
+const fmtDataHora=ms=>ms?new Date(ms).toLocaleString("pt-BR",{day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit"}):"sem registro";
+const fmtDataManaus=ms=>ms?new Date(ms).toLocaleDateString("pt-BR",{timeZone:"America/Manaus"}):"sem registro";
+function addMonth(date){const d=new Date(date),day=d.getDate();d.setDate(1);d.setMonth(d.getMonth()+1);
+ const last=new Date(d.getFullYear(),d.getMonth()+1,0).getDate();d.setDate(Math.min(day,last));return d}
+function inicioDiaManaus(off,base){const d=new Date((base||Date.now())-4*3600000);
+ return Date.UTC(d.getUTCFullYear(),d.getUTCMonth(),d.getUTCDate())+4*3600000+(off||0)*DIA}
+function mesManaus(off){const d=new Date(Date.now()-4*3600000);
+ const b=new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+(off||0),1));
+ return b.getUTCFullYear()+"-"+String(b.getUTCMonth()+1).padStart(2,"0")}
+function nomeMes(mes){const[a,m]=String(mes).split("-").map(Number);
+ return["janeiro","fevereiro","março","abril","maio","junho","julho","agosto","setembro","outubro","novembro","dezembro"][m-1]+" de "+a}
+
+/* ===== Firebase real (projeto arcus-a8967, mesmo config do app) ===== */
+const ADMINS=["henryfigueira539@gmail.com","nicolybastos09@gmail.com"];
+const ehAdminDe=u=>!!u&&ADMINS.includes(u.email)&&u.emailVerified===true;
+let auth=null,db=null,adminAtual=null; /* adminAtual = user do Auth (só admin) */
+try{
+ firebase.initializeApp({
+  apiKey:"AIzaSyDCWx72kTS70LkC23t7qCSQtuZmO9wE5pk",
+  authDomain:"arcus-a8967.firebaseapp.com",
+  projectId:"arcus-a8967",
+  storageBucket:"arcus-a8967.firebasestorage.app",
+  messagingSenderId:"347206849774",
+  appId:"1:347206849774:web:b19b125abde5e7eaa0cfff"});
+ auth=firebase.auth();db=firebase.firestore();
+ try{db.enablePersistence({synchronizeTabs:true}).catch(()=>{})}catch(e){}
+}catch(e){console.log("Firebase indisponível",e)}
+const servidor=()=>firebase.firestore.FieldValue.serverTimestamp();
+const col=n=>db.collection(n);
+function msgErro(e){
+ const c=e&&e.code||"";
+ if(c==="permission-denied")return "Sem permissão no banco — confere se a regra cobre esta coleção/campo";
+ if(c==="unavailable"||c==="network-request-failed")return "Sem conexão com o banco — tenta de novo";
+ return (e&&e.message)||"Não consegui completar — tenta de novo"}
+addEventListener("unhandledrejection",e=>{toast(msgErro(e.reason))});
+
+/* ===== estado vindo do Firestore (listeners em tempo real) ===== */
+const DB={usuarios:[],codigos:[],obras:[],denuncias:[],relatorios:[],
+ enviosAssinatura:[],leituras:[],pagamentos:[],carryovers:{},truncado:{}};
+const tsMs=v=>{if(v==null)return 0;if(typeof v==="number")return v;
+ if(typeof v.toMillis==="function")return v.toMillis();
+ if(typeof v.seconds==="number")return v.seconds*1000;
+ const t=Date.parse(v);return isNaN(t)?0:t};
+function respostaNorm(d){
+ const r=d.resposta;
+ if(r&&typeof r==="object")return{texto:r.texto||"",anexo:r.anexo||d.respostaAnexo||"",
+  anexoNome:r.anexoNome||d.respostaAnexoNome||"",em:tsMs(r.em)||tsMs(d.respondidoEm)};
+ if(typeof r==="string"&&r)return{texto:r,anexo:d.respostaAnexo||"",
+  anexoNome:d.respostaAnexoNome||"",em:tsMs(d.respondidoEm)};
+ return null}
+const NORM={
+ usuarios:(id,d)=>{let bloqueio=d.bloqueio||"";
+  if(bloqueio==="temporario"&&d.bloqueioAte&&Date.now()>tsMs(d.bloqueioAte))bloqueio="";
+  return{uid:id,nome:d.nome||"Sem nome",usuario:d.usuario||"",email:d.email||"",
+   foto:d.foto||"",plano:d.plano||"gratis",codigo:d.codigo||"",bloqueio,
+   bloqueioAte:tsMs(d.bloqueioAte),criadoEm:tsMs(d.criadoEm),
+   ultimoAcesso:tsMs(d.ultimoAcesso),pix:d.pix||"",pixBanco:d.pixBanco||"",
+   pixNomeCompleto:d.pixNomeCompleto||"",whatsapp:d.whatsapp||""}},
+ codigos:(id,d)=>({id,dias:Number(d.dias)||0,receitaDias:d.receitaDias==null?null:Number(d.receitaDias),
+  valor:d.valor===undefined||d.valor===null?null:Number(d.valor),
+  usadoPor:d.usadoPor||null,usadoEm:tsMs(d.usadoEm),criadoEm:tsMs(d.criadoEm),
+  vencimentoEm:tsMs(d.vencimentoEm),revogado:!!d.revogado,
+  receitaEstornada:!!d.receitaEstornada}),
+ obras:(id,d)=>({id,titulo:d.titulo||"Sem título",autora:d.autora||"",autorUid:d.autorUid||"",
+  area:d.area==="gratis"?"gratis":"paga",genero:d.genero||"",status:d.status||"rascunho",
+  capitulos:Number(d.capitulos)||0,sinopse:d.sinopse||"",capa:d.capa||"",
+  catalogo:!!d.catalogo,completo:!!d.completo,paginasCaps:Array.isArray(d.paginasCaps)?d.paginasCaps:[],
+  criadoEm:tsMs(d.criadoEm),atualizadoEm:tsMs(d.atualizadoEm),
+  moderacaoMotivo:d.moderacaoMotivo||"",moderacaoProva:d.moderacaoProva||"",
+  moderacaoEm:tsMs(d.moderacaoEm),bloqueadoEm:tsMs(d.bloqueadoEm),
+  suspensa:!!d.suspensaPorBloqueioConta,textos:[]}),
+ denuncias:(id,d)=>({id,uid:d.uid||"",email:d.email||"",obraId:d.obraId||"",
+  livro:d.livro||"",autora:d.autora||"",motivo:d.motivo||"",texto:d.texto||"",
+  anexo:d.anexo||d.prova||"",anexoNome:d.anexoNome||d.provaNome||"prova",
+  status:d.status||"pendente",criadoEm:tsMs(d.criadoEm),resposta:respostaNorm(d)}),
+ relatorios:(id,d)=>({id,uid:d.uid||"",nome:d.nome||"usuario",usuario:d.usuario||"",
+  email:d.email||"",tipo:d.tipo||"",texto:d.texto||"",
+  print:d.anexo||d.print||"",anexoNome:d.anexoNome||"anexo",
+  status:d.status==="pendente"?"novo":(d.status||"novo"),
+  criadoEm:tsMs(d.criadoEm),resposta:respostaNorm(d)}),
+ suportePedidos:(id,d)=>({id,uid:d.uid||"",nome:d.nome||"usuario",usuario:d.usuario||"",
+  email:d.email||"",tipo:d.tipo==="renovacao"?"renovacao":"premium",
+  valor:d.valor==null?10:Number(d.valor),comprovante:d.comprovante||"",
+  comprovanteNome:d.comprovanteNome||"Comprovante Pix",
+  status:d.status||"pendente",criadoEm:tsMs(d.criadoEm),
+  ativadoEm:tsMs(d.ativadoEm),vencimentoEm:tsMs(d.vencimento)||tsMs(d.vencimentoEm),
+  resposta:respostaNorm(d)}),
+ leituras:(id,d)=>({id,autorUid:d.autorUid||"",autora:d.autora||"",mes:d.mes||"",
+  paginas:Number(d.paginas)||0,origem:d.origem||"assinatura"}),
+ pagamentos:(id,d)=>({id,autorUid:d.autorUid||"",autora:d.autora||"",mes:d.mes||"",
+  paginas:Number(d.paginas)||0,valor:Number(d.valor)||0,pago:!!d.pago,
+  status:d.status||(d.pago?"pago":"aguardando"),pagoEm:tsMs(d.pagoEm),
+  fechadoEm:tsMs(d.fechadoEm),comprovante:d.comprovante||"",pix:d.pix||""})};
+let canceladores=[],ouvindo=false,renderAgendado=0;
+function aoMudarDados(){
+ badges();atualizarAdminUI();
+ clearTimeout(renderAgendado);
+ renderAgendado=setTimeout(()=>{
+  if(!adminAtual||$("#loginWrap").hidden===false)return;
+  if(S.pagina==="inicio"&&!document.querySelector(".modal-bg"))render();
+  else renderLista()},60)}
+function escutar(nome,destino,query,limite){
+ const q=query||col(nome).limit(limite);
+ canceladores.push(q.onSnapshot(snap=>{
+   DB[destino]=snap.docs.map(d=>NORM[nome](d.id,d.data()||{}));
+   DB.truncado[nome]=snap.size>=limite;aoMudarDados()},
+  e=>{console.log(nome,e);toast("Não consegui ler "+nome+": "+msgErro(e))}))}
+function iniciarListeners(){
+ if(ouvindo||!db)return;ouvindo=true;
+ escutar("usuarios","usuarios",null,2000);
+ escutar("codigos","codigos",null,2000);
+ escutar("obras","obras",null,1000);
+ escutar("denuncias","denuncias",null,500);
+ escutar("suportePedidos","enviosAssinatura",null,500);
+ escutar("relatorios","relatorios",null,500);
+ escutar("pagamentos","pagamentos",null,1000);
+ /* leituras: só mês anterior + atual (os da tela de Pagamentos) */
+ [mesManaus(-1),mesManaus(0)].forEach(mes=>{
+  canceladores.push(col("leituras").where("mes","==",mes).limit(5000).onSnapshot(snap=>{
+   DB.leituras=DB.leituras.filter(x=>x.mes!==mes)
+    .concat(snap.docs.map(d=>NORM.leituras(d.id,d.data()||{})));
+   DB.truncado.leituras=snap.size>=5000;aoMudarDados()},
+   e=>toast("Não consegui ler leituras: "+msgErro(e))))});
+ /* bolo retido (carryover) que entra no mês anterior e no atual */
+ [mesManaus(-2),mesManaus(-1)].forEach(mes=>{
+  canceladores.push(col("registroArcus").doc("carryover_"+mes).onSnapshot(snap=>{
+   const d=snap.exists?(snap.data()||{}):null;
+   if(d)DB.carryovers[mes]={bolo:Math.max(0,Number(d.bolo)||0),
+    consumidoEmMes:d.consumidoEmMes||""};
+   else delete DB.carryovers[mes];
+   aoMudarDados()},()=>{}))})}
+function pararListeners(){canceladores.forEach(f=>{try{f()}catch(e){}});
+ canceladores=[];ouvindo=false;
+ DB.usuarios=[];DB.codigos=[];DB.obras=[];DB.denuncias=[];DB.relatorios=[];
+ DB.enviosAssinatura=[];DB.leituras=[];DB.pagamentos=[];DB.carryovers={};DB.truncado={}}
+
+/* ===== camada de dados: Firestore real, telas iguais ===== */
+async function auditoria(acao,alvo,detalhe){
+ try{await col("registroArcus").add({tipo:"auditoria",acao,
+  alvo:String(alvo||""),detalhe:String(detalhe||"").slice(0,300),
+  por:adminAtual?adminAtual.uid:"",quando:servidor()})}catch(e){}}
+const adminDoc=()=>adminAtual?DB.usuarios.find(u=>u.uid===adminAtual.uid):null;
+async function notificarUsuario(uid,usuario,item){
+ const de=(adminDoc()||{}).usuario||"";
+ if(!de||!uid)return false;
+ item={eventoId:"ev_"+Date.now().toString(36)+"_"+Math.random().toString(36).slice(2,10),
+  de,uid:adminAtual.uid,deUid:adminAtual.uid,quando:Date.now(),...item};
+ const destinos=[...new Set([uid,usuario].filter(Boolean).map(String))];
+ const rs=await Promise.allSettled(destinos.map(d=>
+  col("notificacoes").doc(d).collection("itens").doc(item.eventoId).set(item)));
+ return rs.some(r=>r.status==="fulfilled")}
+const TEXTOS_MOD={publicado:t=>"Sua obra “"+t+"” foi aprovada com sucesso e já está no ar!",
+ negado:t=>"Sua obra “"+t+"” foi para análise e foi negada pela moderação.",
+ bloqueado:t=>"Sua obra “"+t+"” foi bloqueada pela moderação. Você tem 1 mês para se justificar; depois de 1 mês e 1 semana ela é apagada de vez."};
+const api={
+ async moderarObra(id,dados){
+  const obra=DB.obras.find(o=>o.id===id);
+  if(obra&&obra.catalogo)throw new Error("Obra do catálogo se gerencia pelo catálogo, não pela moderação comum");
+  const gravar={status:dados.status,atualizadoEm:Date.now()};
+  if(dados.status==="publicado"){gravar.bloqueadoEm=0;gravar.moderacaoMotivo="";gravar.moderacaoProva=""}
+  else{gravar.moderacaoMotivo=dados.moderacaoMotivo||"";gravar.moderacaoProva=dados.moderacaoProva||"";
+   gravar.moderacaoEm=Date.now();if(dados.status==="bloqueado")gravar.bloqueadoEm=Date.now()}
+  let mudou="";
+  await db.runTransaction(async tx=>{
+   const ref=col("obras").doc(id),snap=await tx.get(ref);
+   if(!snap.exists){mudou="sumiu";return}
+   const atual=snap.data()||{};
+   if(atual.catalogo){mudou="catalogo";return}
+   if(obra&&atual.status!==obra.status){mudou="status";return}
+   if(obra&&obra.atualizadoEm&&atual.atualizadoEm
+      &&Number(atual.atualizadoEm)!==Number(obra.atualizadoEm)){mudou="versao";return}
+   if(dados.status==="publicado"&&atual.genero==="Fanfic"&&atual.area==="paga"){mudou="fanfic";return}
+   if(dados.status==="publicado"&&atual.area==="gratis"){
+    const caps=Number(atual.capitulos)||0,pags=Array.isArray(atual.paginasCaps)?atual.paginasCaps:[];
+    if(caps>5||pags.length>5||pags.some(v=>(Number(v)||0)>5)
+       ||pags.reduce((a,b)=>a+(Number(b)||0),0)>25){mudou="limite";return}}
+   tx.update(ref,gravar)});
+  if(mudou)throw new Error({catalogo:"Obra do catálogo se gerencia pelo catálogo",
+   fanfic:"Fanfic só pode ir na área grátis — não aprovei como Premium",
+   limite:"Obra grátis fora do limite 5x5 — não aprovei",
+   sumiu:"Essa obra não existe mais no banco"}[mudou]
+   ||"Essa obra mudou depois que a lista carregou — confere a versão atual antes de decidir");
+  await auditoria("moderar-"+dados.status,id,gravar.moderacaoMotivo||"");
+  if(obra&&TEXTOS_MOD[dados.status]){
+   const ok=await notificarUsuario(obra.autorUid,obra.autora,{tipo:"moderacao",
+    estado:{publicado:"aprovada",negado:"negada",bloqueado:"bloqueada"}[dados.status],
+    obraId:String(id),titulo:obra.titulo,capa:obra.capa||"",
+    motivo:gravar.moderacaoMotivo||"",prova:gravar.moderacaoProva||"",
+    texto:TEXTOS_MOD[dados.status](obra.titulo)});
+   if(!ok)toast("Feito, mas a notificação não chegou à autora")}},
+ async lerCapitulos(obra){
+  const total=Math.min(Number(obra.capitulos)||0,500),caps=[];
+  for(let ini=1;ini<=total;ini+=20){
+   const lote=[];
+   for(let n=ini;n<Math.min(ini+20,total+1);n++)
+    lote.push(col("obras").doc(obra.id).collection("capitulos").doc(String(n)).get()
+     .then(s=>s.exists?(s.data()||{}):null).catch(()=>null));
+   caps.push(...await Promise.all(lote))}
+  return caps},
+ async resolverDenuncia(id){
+  const d=DB.denuncias.find(x=>x.id===id);
+  await col("denuncias").doc(id).update({status:"resolvida",resolvidaEm:Date.now()});
+  if(d&&d.uid&&d.uid!==adminAtual.uid)
+   await notificarUsuario(d.uid,"",{tipo:"moderacao",estado:"denuncia-resolvida",
+    titulo:d.livro||"",texto:"Sua denúncia foi analisada e marcada como resolvida pela moderação."});
+  await auditoria("denuncia-resolvida",id,"")},
+ async apagarDenuncia(id){await col("denuncias").doc(id).delete();
+  await auditoria("denuncia-apagada",id,"")},
+ async resolverRelatorio(id){
+  await col("relatorios").doc(id).update({status:"resolvido",
+   resolvidoEm:servidor(),resolvidoPor:adminAtual.uid});
+  await auditoria("relatorio-resolvido",id,"")},
+ async responderDenuncia(id,resposta){
+  await col("denuncias").doc(id).update({resposta:resposta.texto,
+   respostaAnexo:resposta.anexo||"",respostaAnexoNome:resposta.anexoNome||"",
+   respondidoEm:servidor(),respondidoPor:adminAtual.uid,status:"resolvida"});
+  await auditoria("denuncia-respondida",id,"")},
+ async responderRelatorio(id,resposta){
+  await col("relatorios").doc(id).update({resposta:resposta.texto,
+   respostaAnexo:resposta.anexo||"",respostaAnexoNome:resposta.anexoNome||"",
+   respondidoEm:servidor(),respondidoPor:adminAtual.uid,status:"resolvido"});
+  await auditoria("relatorio-respondido",id,"")},
+ async editarAssinatura(uid,vencimento){
+  const u=userPorUid(uid),c0=codigoDaConta(u);
+  if(!c0)throw new Error("Conta sem assinatura pra editar");
+  await db.runTransaction(async tx=>{
+   const ref=col("codigos").doc(c0.id),snap=await tx.get(ref);
+   if(!snap.exists)throw new Error("Assinatura não encontrada no banco");
+   const c=snap.data()||{},usadoEm=tsMs(c.usadoEm);
+   const dias=Math.min(366,Math.max(1,Math.ceil((vencimento-usadoEm)/DIA)));
+   tx.update(ref,{dias,vencimentoEm:vencimento})});
+  await auditoria("assinatura-editada",uid,fmtData(vencimento));
+  return vencimento},
+ async ativarPremium(uid,valor,vencimentoEm){
+  const venc=vencimentoEm||addMonth(new Date()).getTime();
+  const dias=Math.min(366,Math.max(1,Math.ceil((venc-Date.now())/DIA)));
+  valor=Math.min(100,Math.max(0,Number(valor)||0));
+  const letras="ABCDEFGHJKMNPQRSTUVWXYZ23456789";let codigo="";
+  for(let tent=0;tent<5&&!codigo;tent++){
+   const cand="ARCUS-"+Array.from(crypto.getRandomValues(new Uint8Array(12)),
+    n=>letras[n%letras.length]).join("");
+   try{await db.runTransaction(async tx=>{
+     const ref=col("codigos").doc(cand);
+     if((await tx.get(ref)).exists)throw new Error("codigo-colidiu");
+     /* regra de create: dias 1-30, usadoPor null, criadoEm do servidor;
+        a ativação (admin) logo depois grava dias/receitaDias reais */
+     tx.set(ref,{dias:Math.min(30,dias),valor,usadoPor:null,usadoEm:null,
+      criadoEm:servidor()})});
+    codigo=cand}
+   catch(e){if(!e||e.message!=="codigo-colidiu")throw e}}
+  if(!codigo)throw new Error("Não consegui gerar o código — tenta de novo");
+  try{
+   const lote=db.batch();
+   lote.update(col("codigos").doc(codigo),{usadoPor:uid,usadoEm:servidor(),
+    dias,receitaDias:dias,vencimentoEm:venc});
+   /* aparelhoPremium limpo: ativação direta vale no aparelho da pessoa;
+      ela trava de novo quando ativar um código pelo app */
+   lote.set(col("usuarios").doc(uid),{codigo,aparelhoPremium:""},{merge:true});
+   await lote.commit();
+  }catch(e){await col("codigos").doc(codigo).delete().catch(()=>{});throw e}
+  await auditoria("assinatura-ativada",uid,"ARCUS-••••"+codigo.slice(-4)
+   +" · "+dias+" dias · R$ "+valor);
+  return dias},
+ async estenderPremium(uid,valor,vencimentoEm){
+  /* soma no código ativo: receitaDias/valor crescem junto, sem
+     duplicar receita do período que já estava pago */
+  const u=userPorUid(uid),c0=codigoDaConta(u);
+  if(!c0||vencCodigo(c0)<=Date.now())return null;
+  const vencAtual=vencCodigo(c0);
+  if(vencimentoEm<=vencAtual)throw new Error("O novo vencimento não passa do atual ("+fmtData(vencAtual)+")");
+  const extra=Math.ceil((vencimentoEm-vencAtual)/DIA);
+  await db.runTransaction(async tx=>{
+   const ref=col("codigos").doc(c0.id),snap=await tx.get(ref);
+   if(!snap.exists)throw new Error("Assinatura não encontrada no banco");
+   const c=snap.data()||{},diasAnt=Number(c.dias)||0;
+   const receitaAnt=c.receitaDias==null?diasAnt:Number(c.receitaDias);
+   const valorAnt=c.valor==null?10*receitaAnt/30:Number(c.valor)||0;
+   tx.update(ref,{dias:diasAnt+extra,receitaDias:receitaAnt+extra,
+    valor:valorAnt+Math.max(0,Number(valor)||0),vencimentoEm})});
+  await auditoria("assinatura-renovada",uid,"+"+extra+" dias · até "+fmtData(vencimentoEm));
+  return vencimentoEm},
+ async renovarPremium(uid,valor){
+  const u=userPorUid(uid),c=codigoDaConta(u);
+  if(c&&vencCodigo(c)>Date.now())
+   return api.estenderPremium(uid,valor,addMonth(new Date(vencCodigo(c))).getTime());
+  await api.ativarPremium(uid,valor);
+  return addMonth(new Date()).getTime()},
+ async ativarEnvio(id,vencimentoEm){
+  const e=DB.enviosAssinatura.find(x=>x.id===id);
+  if(!e)throw new Error("Pedido não encontrado");
+  const ref=col("suportePedidos").doc(id);
+  /* trava de 2 min: os dois admins não ativam o mesmo pedido juntos */
+  await db.runTransaction(async tx=>{
+   const snap=await tx.get(ref);
+   if(!snap.exists)throw new Error("Pedido não encontrado no banco");
+   const d=snap.data()||{};
+   if(d.status!=="pendente")throw new Error("Esse pedido já foi "+d.status);
+   if(d.ativandoPor&&d.ativandoPor!==adminAtual.uid
+      &&Date.now()-tsMs(d.ativandoEm)<120000)
+    throw new Error("Outro administrador está ativando esse pedido agora");
+   tx.update(ref,{ativandoPor:adminAtual.uid,ativandoEm:servidor()})});
+  try{
+   const estendido=await api.estenderPremium(e.uid,e.valor||10,vencimentoEm);
+   if(!estendido)await api.ativarPremium(e.uid,e.valor||10,vencimentoEm);
+  }catch(err){
+   await ref.update({ativandoPor:"",ativandoEm:null}).catch(()=>{});
+   throw err}
+  await ref.update({status:"ativado",ativadoEm:servidor(),
+   ativadoPor:adminAtual.uid,
+   vencimento:firebase.firestore.Timestamp.fromMillis(vencimentoEm),
+   vencimentoEm,ativandoPor:"",ativandoEm:null});
+  await auditoria("pedido-premium-ativado",id,"@"+e.usuario+" · até "+fmtData(vencimentoEm));
+  return vencimentoEm},
+ async recusarEnvio(id,resposta){
+  const ref=col("suportePedidos").doc(id);
+  await db.runTransaction(async tx=>{
+   const snap=await tx.get(ref);
+   if(!snap.exists)throw new Error("Pedido não encontrado no banco");
+   if((snap.data()||{}).status!=="pendente")
+    throw new Error("Esse pedido já foi "+(snap.data()||{}).status);
+   tx.update(ref,{status:"recusado",resposta:resposta.texto,
+    respostaAnexo:resposta.anexo||"",respostaAnexoNome:resposta.anexoNome||"",
+    respondidoEm:servidor(),respondidoPor:adminAtual.uid})});
+  await auditoria("pedido-premium-recusado",id,"")},
+ async bloquear(uid,tipo,dias){
+  const u=userPorUid(uid);
+  if(u&&ADMINS.includes(u.email))throw new Error("Conta de administrador não pode ser bloqueada");
+  const lote=db.batch();
+  lote.set(col("usuarios").doc(uid),{bloqueio:tipo,
+   bloqueioEm:tipo?Date.now():0,
+   bloqueioAte:dias?Date.now()+dias*DIA:0},{merge:true});
+  const snap=await col("obras").where("autorUid","==",uid).get();
+  snap.forEach(d=>{const o=d.data()||{};
+   if(tipo&&(o.status==="publicado"||o.status==="analise"))
+    lote.update(d.ref,{status:"rascunho",suspensaPorBloqueioConta:true,atualizadoEm:Date.now()});
+   else if(!tipo&&o.suspensaPorBloqueioConta)
+    lote.update(d.ref,{status:"analise",suspensaPorBloqueioConta:false,atualizadoEm:Date.now()})});
+  await lote.commit();
+  await auditoria(tipo?"bloquear-conta":"desbloquear-conta",uid,tipo+(dias?" "+dias+"d":""))},
+ async revogarPremium(uid,estornar){
+  const snap=await col("codigos").where("usadoPor","==",uid).get();
+  const lote=db.batch();let n=0;
+  snap.forEach(d=>{const c=d.data()||{};
+   if(!c.revogado&&tsMs(c.usadoEm)+(Number(c.dias)||0)*DIA>Date.now()){
+    lote.set(d.ref,{revogado:true,revogadoEm:Date.now(),
+     receitaEstornada:!!estornar},{merge:true});n++}});
+  lote.set(col("usuarios").doc(uid),{plano:"gratis",codigo:""},{merge:true});
+  await lote.commit();
+  await auditoria("tirar-premium",uid,n+" codigo(s)"
+   +(estornar?" · receita estornada":" · receita preservada"))},
+ async fecharMes(mes,calc){
+  if(DB.truncado.leituras||DB.truncado.codigos)
+   throw new Error("Dados cortados no limite de leitura — NÃO fechei, o bolo estaria incompleto");
+  if(!calc.linhas.length||!calc.totalPag){
+   if(!(calc.bolo>0))throw new Error("Nenhuma página lida e bolo zerado neste mês");
+   const ref=col("registroArcus").doc("carryover_"+mes);
+   const atual=await ref.get();
+   if(atual.exists&&(atual.data()||{}).consumidoEmMes
+      &&(atual.data()||{}).consumidoEmMes!==mes)
+    throw new Error("O bolo retido deste mês já entrou em outro fechamento");
+   await ref.set({mes,bolo:calc.bolo,registradoEm:Date.now()},{merge:true});
+   await auditoria("carryover",mes,money(calc.bolo));
+   return{carryover:true}}
+  if(!(calc.bolo>0))throw new Error("Bolo zerado neste mês: nenhum pagamento a gerar");
+  /* maior resto: soma dos pagamentos = bolo em centavos */
+  const centavos=Math.round(calc.bolo*100);
+  const cotas=calc.linhas.map(x=>{const exato=centavos*x.paginas/calc.totalPag;
+   return{x,base:Math.floor(exato),resto:exato-Math.floor(exato)}});
+  let sobra=centavos-cotas.reduce((a,c)=>a+c.base,0);
+  cotas.slice().sort((a,b)=>b.resto-a.resto).forEach(c=>{if(sobra>0){c.base++;sobra--}});
+  for(const{x,base}of cotas){
+   const valor=base/100;if(!(valor>0))continue;
+   const conta=userPorUid(x.autorUid)||{};
+   await db.runTransaction(async tx=>{
+    const ref=col("pagamentos").doc(mes+"_"+x.autorUid);
+    const snap=await tx.get(ref);
+    const existente=snap.exists?(snap.data()||{}):null;
+    if(existente&&existente.pago)return;
+    const dados={autorUid:x.autorUid,autora:conta.usuario||x.autora||"",mes,
+     paginas:x.paginas,totalPaginasMes:calc.totalPag,assinantes:calc.assinantes,
+     percentualAutoras:60,valor,pix:conta.pix||"",
+     vencimento:"5 de "+nomeMes(mesSeguinte(mes)),fechadoEm:Date.now(),
+     criadoEm:(existente&&existente.criadoEm)||Date.now()};
+    if(!existente){dados.pago=false;dados.status="aguardando"}
+    tx.set(ref,dados,{merge:true})})}
+  /* refechar: pendente de autora que saiu das linhas sai da lista */
+  try{const validos=new Set(calc.linhas.map(x=>mes+"_"+x.autorUid));
+   const existentes=await col("pagamentos").where("mes","==",mes).get();
+   await Promise.all(existentes.docs
+    .filter(d=>!validos.has(d.id)&&!(d.data()||{}).pago)
+    .map(d=>d.ref.delete().catch(()=>{})))}catch(e){}
+  if(calc.carryover>0&&calc.carryoverDe)
+   await col("registroArcus").doc("carryover_"+calc.carryoverDe)
+    .set({consumidoEmMes:mes},{merge:true})
+    .catch(()=>toast("Pagamentos gerados, mas não consegui marcar o bolo retido como usado — confere antes de fechar o próximo mês"));
+  await auditoria("fechar-mes",mes,money(calc.bolo));
+  return{carryover:false}},
+ async baixarPagamento(id,comprovante){
+  const ref=col("pagamentos").doc(id);
+  const pre=(await ref.get()).data()||{};
+  const[a,m]=String(pre.mes||"").split("-").map(Number);
+  if(a&&m&&Date.now()<Date.UTC(a,m,5,4))
+   throw new Error("Pagamento de "+nomeMes(pre.mes)+" só pode ter baixa a partir de 5 de "+nomeMes(mesSeguinte(pre.mes)));
+  const conta=userPorUid(pre.autorUid)||{};
+  if(pre.pix&&conta.pix&&pre.pix!==conta.pix
+     &&!confirm("A chave Pix da autora mudou depois do fechamento.\nFechamento: "+pre.pix+"\nAtual: "+conta.pix+"\nDar baixa mesmo assim?"))
+   throw new Error("Baixa cancelada — confere a chave Pix atual da autora");
+  let x=null,jaPago=false;
+  await db.runTransaction(async tx=>{
+   const snap=await tx.get(ref);
+   if(!snap.exists)return;
+   x={id,...snap.data()};
+   if(x.pago){jaPago=true;return}
+   const dados={pago:true,status:"pago",pagoEm:Date.now(),
+    pagoPor:adminAtual.uid,comprovante:comprovante||""};
+   tx.set(ref,dados,{merge:true});x={...x,...dados}});
+  if(!x)throw new Error("Pagamento não encontrado");
+  if(jaPago)throw new Error("Esse pagamento já teve baixa");
+  const ok=await notificarUsuario(x.autorUid,conta.usuario||x.autora,
+   {tipo:"pagamento",mes:x.mes,valor:Number(x.valor||0),
+    texto:"Seu pagamento de "+nomeMes(x.mes)+" ("+money(x.valor)+") foi feito."
+     +(x.comprovante?" O comprovante está em Estúdio → Pagamentos.":"")});
+  if(!ok)toast("Baixa feita, mas a notificação não chegou à autora");
+  await auditoria("baixa-pagamento",id,money(x.valor))},
+ async salvarFotoAdmin(dataUrl){
+  await col("usuarios").doc(adminAtual.uid).set({foto:dataUrl},{merge:true});
+  const u=adminDoc();
+  if(u&&u.usuario)await col("perfis").doc(u.usuario)
+   .set({foto:dataUrl},{merge:true}).catch(()=>{})}
+};
+function mesAnterior(mes){const[a,m]=String(mes).split("-").map(Number);
+ const d=new Date(Date.UTC(a,m-2,1));
+ return d.getUTCFullYear()+"-"+String(d.getUTCMonth()+1).padStart(2,"0")}
+function mesSeguinte(mes){const[a,m]=String(mes).split("-").map(Number);
+ const d=new Date(Date.UTC(a,m,1));
+ return d.getUTCFullYear()+"-"+String(d.getUTCMonth()+1).padStart(2,"0")}
+/* arquivo -> dataURL cabendo no documento: imagem reduzida no
+   canvas; PDF só se já for pequeno (teto em caracteres) */
+function arquivoDataUrl(file,tetoChars,aceitaPdf){
+ return new Promise((resolve,reject)=>{
+  if(!file)return resolve({url:"",nome:""});
+  if(file.type==="application/pdf"){
+   if(!aceitaPdf)return reject(new Error("Aqui o comprovante tem que ser imagem"));
+   if(file.size>tetoChars*0.72)return reject(new Error("PDF grande demais — manda imagem ou PDF menor"));
+   const r=new FileReader();
+   r.onload=()=>resolve({url:String(r.result||""),nome:file.name});
+   r.onerror=()=>reject(new Error("Não consegui ler esse arquivo"));
+   r.readAsDataURL(file);return}
+  if(!/^image\/(png|jpe?g|webp)$/.test(file.type||""))
+   return reject(new Error("Arquivo tem que ser imagem PNG/JPEG/WebP"+(aceitaPdf?" ou PDF":"")));
+  if(file.size>15*1024*1024)return reject(new Error("Imagem maior que 15 MB"));
+  const img=new Image(),urlObj=URL.createObjectURL(file);
+  img.onload=()=>{URL.revokeObjectURL(urlObj);
+   let escala=Math.min(1,1000/Math.max(img.width,img.height)),url="";
+   for(let tent=0;tent<6;tent++){
+    const cv=document.createElement("canvas");
+    cv.width=Math.max(1,Math.round(img.width*escala));
+    cv.height=Math.max(1,Math.round(img.height*escala));
+    cv.getContext("2d").drawImage(img,0,0,cv.width,cv.height);
+    url=cv.toDataURL("image/jpeg",0.78-tent*0.1);
+    if(url.length<=tetoChars)break;
+    escala*=0.75}
+   if(url.length>tetoChars)return reject(new Error("Imagem grande demais mesmo reduzida"));
+   resolve({url,nome:file.name})};
+  img.onerror=()=>{URL.revokeObjectURL(urlObj);reject(new Error("Não consegui abrir essa imagem"))};
+  img.src=urlObj})}
+const S={pagina:"inicio",obraFiltro:"analise",denFiltro:"pendente",relTab:"",relStatus:"",
+ userFiltro:"",subTab:"ativas",subOrder:"asc",payTab:"pendentes",payMes:mesManaus(-1),
+ menuAberto:"",autorSel:"",busca:{},detalheUser:"",premiumUser:"",envioTab:"pendente"};
+const userPorUid=uid=>DB.usuarios.find(u=>u.uid===uid);
+function codigoDaConta(u){if(!u||!u.codigo)return null;
+ const c=DB.codigos.find(x=>x.id===u.codigo);
+ return c&&!c.revogado&&c.usadoPor===u.uid?c:null}
+const vencCodigo=c=>c.vencimentoEm||c.usadoEm+(Number(c.dias)||0)*DIA;
+function ehPremium(u){const c=codigoDaConta(u);
+ return!!(c&&vencCodigo(c)>Date.now())||u.plano==="premium"}
+function receitaMes(mes){const[a,m]=mes.split("-").map(Number);
+ const ini=Date.UTC(a,m-1,1,4),fim=Date.UTC(a,m,1,4);
+ let receita=0;const pessoas=new Set();
+ for(const c of DB.codigos){if(!c.usadoEm||c.receitaEstornada)continue;
+  const dias=Math.max(1,Number(c.receitaDias)||Number(c.dias)||30);
+  const dentro=Math.min(c.usadoEm+dias*DIA,fim)-Math.max(c.usadoEm,ini);
+  if(dentro<=0)continue;
+  const valor=(c.valor===null||c.valor===undefined)?10*dias/30:Math.max(0,c.valor);
+  if(valor>0&&c.usadoPor)pessoas.add(c.usadoPor);
+  receita+=valor*(dentro/DIA)/dias}
+ return{receita,assinantes:pessoas.size}}
+/* ===== notificações especificadas de pendência =====
+   Função única: notificar(tipo, quantidade, nova).
+   Na conexão real, o aumento de pendências vindo do banco
+   dispara igual (comparação em verificarPendencias);
+   push no celular é etapa da conexão, ainda não existe. */
+const TIPOS_NOTIF={
+ obras:{icone:"▦",pagina:"obras",preparar:()=>{S.obraFiltro="analise"}},
+ denuncias:{icone:"⚑",pagina:"denuncias",preparar:()=>{S.denFiltro="pendente"}},
+ relBug:{icone:"✎",pagina:"relatorios",preparar:()=>{S.relTab="bug";S.relStatus=""}},
+ relSugestao:{icone:"✎",pagina:"relatorios",preparar:()=>{S.relTab="sugestao";S.relStatus=""}},
+ relBloqueada:{icone:"⚠",pagina:"relatorios",preparar:()=>{S.relTab="conta-bloqueada";S.relStatus=""}},
+ relOutro:{icone:"✎",pagina:"relatorios",preparar:()=>{S.relTab="";S.relStatus=""}},
+ envios:{icone:"✉",pagina:"envios",preparar:()=>{S.envioTab="pendente"}},
+ pagamentos:{icone:"$",pagina:"pagamentos",preparar:()=>{S.payTab="pendentes"}}};
+let pendenciasAnteriores=null;
+function contagensPendencias(){
+ const rel=DB.relatorios.filter(r=>r.status!=="resolvido");
+ return{obras:DB.obras.filter(o=>o.status==="analise").length,
+  denuncias:DB.denuncias.filter(d=>d.status!=="resolvida").length,
+  relBug:rel.filter(r=>r.tipo==="bug").length,
+  relSugestao:rel.filter(r=>r.tipo==="sugestao").length,
+  relBloqueada:rel.filter(r=>r.tipo==="conta-bloqueada").length,
+  relOutro:rel.filter(r=>!["bug","sugestao","conta-bloqueada"].includes(r.tipo)).length,
+  envios:DB.enviosAssinatura.filter(e=>e.status==="pendente").length,
+  pagamentos:DB.pagamentos.filter(p=>!p.pago).length}}
+function textoNotif(tipo,qtd,nova){
+ const um=qtd===1;
+ if(tipo==="obras")return nova?(um?"Obra nova pra aprovar":qtd+" obras novas pra aprovar")
+  :(um?"1 obra pra aprovar":qtd+" obras pra aprovar");
+ if(tipo==="denuncias")return nova?(um?"Denúncia nova — aguardando análise":qtd+" denúncias novas — aguardando análise")
+  :(um?"1 denúncia aberta":qtd+" denúncias abertas");
+ if(tipo==="relBug")return nova?(um?"Relatório novo de bug":qtd+" relatórios novos de bug")
+  :(um?"1 relatório de bug aberto":qtd+" relatórios de bug abertos");
+ if(tipo==="relSugestao")return nova?(um?"Sugestão nova":qtd+" sugestões novas")
+  :(um?"1 sugestão aberta":qtd+" sugestões abertas");
+ if(tipo==="relBloqueada")return nova?(um?"Relatório novo de conta bloqueada":qtd+" relatórios novos de conta bloqueada")
+  :(um?"1 relatório de conta bloqueada aberto":qtd+" relatórios de conta bloqueada abertos");
+ if(tipo==="relOutro")return nova?(um?"Relatório novo":qtd+" relatórios novos")
+  :(um?"1 relatório aberto":qtd+" relatórios abertos");
+ if(tipo==="envios")return nova?(um?"Pedido Premium novo — aguardando conferência":qtd+" pedidos Premium novos — aguardando conferência")
+  :(um?"1 pedido Premium aguardando conferência":qtd+" pedidos Premium aguardando conferência");
+ if(tipo==="pagamentos")return nova?(um?"Pagamento pendente novo — aguardando baixa":qtd+" pagamentos pendentes novos — aguardando baixa")
+  :(um?"1 pagamento pendente — aguardando baixa":qtd+" pagamentos pendentes — aguardando baixa");
+ return""}
+function fecharNotif(el){if(!el)return;clearTimeout(el._timer);el.remove()}
+function limparNotificacoes(tipo){
+ $$("#notificacoes .notif"+(tipo?'[data-tipo="'+tipo+'"]':"")).forEach(fecharNotif)}
+function notificar(tipo,qtd,nova){
+ const def=TIPOS_NOTIF[tipo],caixa=$("#notificacoes");
+ if(!def||!caixa||!qtd)return;
+ const el=document.createElement("div");
+ el.className="notif";el.dataset.tipo=tipo;
+ el.setAttribute("role","button");el.tabIndex=0;
+ el.innerHTML='<span class="notif-icone" aria-hidden="true">'+def.icone+'</span>'
+  +'<span class="notif-texto">'+esc(textoNotif(tipo,qtd,nova))+'</span>'
+  +'<button type="button" class="notif-fechar" aria-label="Fechar notificação">×</button>';
+ const abrir=()=>{fecharNotif(el);def.preparar();go(def.pagina)};
+ el.onclick=abrir;
+ el.onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();abrir()}};
+ el.querySelector(".notif-fechar").onclick=e=>{e.stopPropagation();fecharNotif(el)};
+ caixa.appendChild(el);
+ el._timer=setTimeout(()=>fecharNotif(el),9000)}
+function verificarPendencias(c){
+ if(pendenciasAnteriores===null){
+  /* abrir/logar: mostra as pendências atuais, uma vez só */
+  Object.keys(TIPOS_NOTIF).forEach(t=>{if(c[t]>0)notificar(t,c[t],false)});
+ }else{
+  Object.keys(TIPOS_NOTIF).forEach(t=>{
+   if(c[t]>pendenciasAnteriores[t])notificar(t,c[t]-pendenciasAnteriores[t],true);
+   if(c[t]===0)limparNotificacoes(t)});
+ }
+ pendenciasAnteriores={...c}}
+function badges(){const c=contagensPendencias();
+ const n=(id,v)=>{const el=$(id);if(!el)return;
+ const txt=v?(v>99?"99+":String(v)):"";
+ if(el.textContent!==txt){el.textContent=txt;
+  el.title=v?v+" pendente(s)":"";
+  if(txt){el.classList.remove("pop");void el.offsetWidth;el.classList.add("pop")}}else if(!txt)el.title=""};
+ n("#badgeObras",c.obras);
+ n("#badgeDen",c.denuncias);
+ n("#badgeRel",c.relBug+c.relSugestao+c.relBloqueada+c.relOutro);
+ n("#badgePay",c.pagamentos);
+ n("#badgeEnvios",c.envios);
+ verificarPendencias(c)}
+const buscaHtml=(chave,ph)=>'<input placeholder="'+ph+'" value="'+esc(S.busca[chave]||"")+
+ '" oninput="S.busca.'+chave+'=this.value;renderLista()">';
+function casaBusca(chave,texto){const q=norm(S.busca[chave]||"").replace(/^@/,"").trim();
+ return!q||norm(texto).includes(q)}
+const TITULOS={inicio:"Painel",obras:"Obras",denuncias:"Denúncias",relatorios:"Relatórios",
+ usuarios:"Usuários",assinaturas:"Assinaturas",envios:"Pedidos Premium",pagamentos:"Pagamentos"};
+function go(p){S.pagina=p;S.menuAberto="";
+ $$("#menu button").forEach(b=>b.classList.toggle("on",b.dataset.p===p));
+ $("#title").textContent=TITULOS[p];render();
+ const m=document.querySelector("main");if(m)m.scrollTop=0;scrollTo(0,0)}
+$$("#menu button").forEach(b=>b.onclick=()=>go(b.dataset.p));
+/* login real igual ao app; só os dois admins (e-mail verificado) */
+const INFO_ADMIN={"henryfigueira539@gmail.com":{nome:"Henrique",cargo:"Administrador 👑"},
+ "nicolybastos09@gmail.com":{nome:"Nicoly",cargo:"Administradora 👑"}};
+function mostrarFotoAdmin(foto){const avatar=$("#adminAvatar"),img=$("#adminPhoto");
+ if(foto){img.src=foto;avatar.classList.add("has-photo")}
+ else{img.removeAttribute("src");avatar.classList.remove("has-photo")}}
+function atualizarAdminUI(){
+ if(!adminAtual)return;
+ const info=INFO_ADMIN[adminAtual.email]||{nome:"Admin",cargo:"Administrador 👑"};
+ $("#welcome").textContent=info.nome;
+ $("#adminRole").textContent=info.cargo;
+ const doc=adminDoc();
+ mostrarFotoAdmin((doc&&doc.foto)||adminAtual.photoURL||"")}
+function abrirPerfil(){const bg=document.createElement("div");bg.className="modal-bg";
+ const foto=$("#adminPhoto").getAttribute("src")||"";
+ const info=INFO_ADMIN[adminAtual.email]||{nome:"Admin",cargo:"Administrador 👑"};
+ bg.innerHTML='<div class="modal" style="max-width:360px;text-align:center">'
+ +'<img class="perfil-menu-foto'+(foto?" on":"")+'" src="'+esc(foto)+'" alt="">'
+ +'<h2 style="margin:0">'+esc(info.nome)+'</h2>'
+ +'<p class="muted" style="margin:4px 0 18px">'+esc(info.cargo)+'<br>'+esc(adminAtual.email)+'</p>'
+ +'<button class="btn" id="perfilFoto" style="width:100%">Trocar foto</button>'
+ +'<button class="btn ghost" id="perfilSair" style="width:100%;margin-top:10px">Sair</button>'
+ +'<button class="btn ghost" id="perfilNo" style="width:100%;margin-top:10px">Cancelar</button></div>';
+ document.body.appendChild(bg);bg.onclick=e=>{if(e.target===bg)bg.remove()};
+ bg.querySelector("#perfilNo").onclick=()=>bg.remove();
+ bg.querySelector("#perfilFoto").onclick=()=>{bg.remove();$("#adminPhotoInput").click()};
+ bg.querySelector("#perfilSair").onclick=()=>{bg.remove();confirmarSair()}}
+function confirmarSair(){const bg=document.createElement("div");bg.className="modal-bg";
+ bg.innerHTML='<div class="modal" style="max-width:360px;text-align:center">'
+ +'<h2 style="margin:0">Sair da Gestão?</h2>'
+ +'<p class="muted" style="margin:8px 0 18px">Você vai precisar entrar de novo pra continuar.</p>'
+ +'<button class="btn" id="sairSim" style="width:100%">Sair</button>'
+ +'<button class="btn ghost" id="sairNo" style="width:100%;margin-top:10px">Cancelar</button></div>';
+ document.body.appendChild(bg);bg.onclick=e=>{if(e.target===bg)bg.remove()};
+ bg.querySelector("#sairNo").onclick=()=>bg.remove();
+ bg.querySelector("#sairSim").onclick=()=>{bg.remove();sairGestao()}}
+$("#profileBox").onclick=abrirPerfil;
+$("#profileBox").onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();abrirPerfil()}};
+async function sairGestao(){
+ try{await auth.signOut()}catch(e){}
+ /* onAuthStateChanged limpa listeners/tela */
+ toast("Você saiu da Gestão")}
+function mostrarLogin(msg){
+ pararListeners();adminAtual=null;
+ limparNotificacoes();pendenciasAnteriores=null;
+ $("#app").hidden=true;$("#loginWrap").hidden=false;
+ $("#loginNota").textContent=msg||"Mesmo login do app — só Henrique e Nicoly."}
+let ultimoAcessoGravado="";
+function entrarGestao(user){
+ adminAtual=user;
+ $("#loginWrap").hidden=true;$("#app").hidden=false;
+ limparNotificacoes();pendenciasAnteriores=null;
+ $("#loginSenha").value="";
+ atualizarAdminUI();iniciarListeners();go("inicio");
+ if(ultimoAcessoGravado!==user.uid){ultimoAcessoGravado=user.uid;
+  col("usuarios").doc(user.uid)
+   .set({email:user.email||"",ultimoAcesso:Date.now()},{merge:true}).catch(()=>{})}
+ toast("Bem-vindo"+(user.email==="nicolybastos09@gmail.com"?"a":"")+", "
+  +(INFO_ADMIN[user.email]||{}).nome)}
+function erroLogin(e){
+ const m={"auth/invalid-email":"E-mail inválido, confere aí.",
+  "auth/wrong-password":"E-mail ou senha incorretos.",
+  "auth/user-not-found":"E-mail ou senha incorretos.",
+  "auth/invalid-credential":"E-mail ou senha incorretos.",
+  "auth/too-many-requests":"Muitas tentativas — espera um pouco e tenta de novo.",
+  "auth/network-request-failed":"Sem conexão — confere a internet e tenta de novo."};
+ toast(m[e&&e.code]||"Não consegui entrar — tenta de novo")}
+let loginEmAndamento=false;
+$("#loginBtn").onclick=async()=>{
+ const email=$("#loginEmail").value.trim().toLowerCase(),senha=$("#loginSenha").value;
+ if(!email||!senha){toast("Preenche e-mail e senha");return}
+ if(loginEmAndamento||!auth)return;loginEmAndamento=true;
+ try{await auth.setPersistence(firebase.auth.Auth.Persistence.LOCAL).catch(()=>{});
+  await auth.signInWithEmailAndPassword(email,senha);
+  /* quem decide se entra é o onAuthStateChanged (só admin) */}
+ catch(e){erroLogin(e)}
+ finally{loginEmAndamento=false}};
+$("#loginSenha").onkeydown=e=>{if(e.key==="Enter")$("#loginBtn").click()};
+$("#googleBtn").onclick=async()=>{
+ if(loginEmAndamento||!auth)return;loginEmAndamento=true;
+ try{
+  if(/Instagram|FBAN|FBAV|TikTok|musical_ly|Line\//i.test(navigator.userAgent||"")){
+   toast("Pra entrar com Google, abra a Gestão no navegador do celular. Aqui dentro o Google bloqueia.");
+   return}
+  const provedor=new firebase.auth.GoogleAuthProvider();
+  await auth.setPersistence(firebase.auth.Auth.Persistence.LOCAL).catch(()=>{});
+  try{await auth.signInWithPopup(provedor)}
+  catch(e){
+   if(e&&(e.code==="auth/popup-blocked"
+      ||e.code==="auth/operation-not-supported-in-this-environment"
+      ||e.code==="auth/cancelled-popup-request")){
+    await auth.signInWithRedirect(provedor);return}
+   throw e}
+ }catch(e){
+  if(e&&e.code==="auth/popup-closed-by-user")toast("Login com Google cancelado");
+  else erroLogin(e)}
+ finally{loginEmAndamento=false}};
+$("#adminPhotoInput").onchange=async e=>{
+ const file=e.target.files&&e.target.files[0];e.target.value="";
+ if(!file||!adminAtual)return;
+ try{const{url}=await arquivoDataUrl(file,380000,false);
+  await api.salvarFotoAdmin(url);mostrarFotoAdmin(url);
+  toast("Foto de perfil atualizada")}
+ catch(err){toast(msgErro(err))}};
+function iniciarAuth(){
+ if(!auth){mostrarLogin("Firebase indisponível neste navegador.");return}
+ auth.getRedirectResult().catch(e=>erroLogin(e));
+ auth.onAuthStateChanged(async user=>{
+  if(!user){mostrarLogin();return}
+  if(!ehAdminDe(user)){
+   const msg=ADMINS.includes(user.email)
+    ?"Confirme o e-mail desta conta administradora antes de entrar."
+    :"Essa conta não é administradora. A Gestão é só de Henrique e Nicoly.";
+   try{await auth.signOut()}catch(e){}
+   mostrarLogin(msg);toast(msg);return}
+  if(adminAtual&&adminAtual.uid===user.uid)return;
+  entrarGestao(user)})}
+function setTheme(light){document.body.classList.toggle("light",light);
+ $("#themeBtn").textContent=light?"☾ Tema escuro":"☀ Tema claro";
+ try{localStorage.setItem("arcus_gestao_tema",light?"claro":"escuro")}catch(e){}}
+$("#themeBtn").onclick=()=>setTheme(!document.body.classList.contains("light"));
+try{setTheme(localStorage.getItem("arcus_gestao_tema")==="claro")}catch(e){}
+$("#rotateBtn").onclick=()=>{const on=document.body.classList.toggle("landscape");
+ $("#rotateBtn").textContent=on?"⟲ Voltar em pé":"⟳ Virar de lado";
+ const m=document.querySelector("main");if(m)m.scrollTop=0};
+function render(){badges();
+ const fn={inicio:pgInicio,obras:pgObras,denuncias:pgDenuncias,relatorios:pgRelatorios,
+  usuarios:pgUsuarios,assinaturas:pgAssinaturas,envios:pgEnvios,pagamentos:pgPagamentos}[S.pagina];
+ $("#content").innerHTML=fn();renderLista()}
+function renderLista(){const el=$("#lista");if(!el)return;
+ for(const k in ANEXOS)delete ANEXOS[k];
+ const fn={obras:listaObras,denuncias:listaDenuncias,relatorios:listaRelatorios,
+  usuarios:listaUsuarios,assinaturas:listaAssinaturas,envios:listaEnvios,pagamentos:listaPagamentos}[S.pagina];
+ if(fn)el.innerHTML=fn();
+ const det=$("#detalhe");if(det&&S.pagina==="pagamentos")det.innerHTML=detalheAutora();
+ badges()}
+
+/* ===== última entrada / anexos / respostas ===== */
+function ultimaVez(ms){if(!ms)return"sem registro";
+ const dias=Math.round((inicioDiaManaus(0)-inicioDiaManaus(0,ms))/DIA);
+ if(dias<=0)return new Date(ms).toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit",timeZone:"America/Manaus"});
+ if(dias===1)return"ontem";
+ if(dias>30)return"+30 dias atrás";
+ return dias+" dias atrás"}
+const ANEXOS={};let anexoSeq=0;
+const urlAnexoSegura=v=>{const u=String(v==null?"":v).trim();
+ return (/^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(u)
+  ||/^data:application\/pdf;base64,[A-Za-z0-9+/=]+$/.test(u))?u:""};
+function anexoHtml(url,nome){
+ if(!url)return"";
+ const seguro=urlAnexoSegura(url);
+ if(!seguro)return '<br><span class="muted">📎 anexo em formato não aceito — bloqueado por segurança</span>';
+ const chave="a"+(++anexoSeq);ANEXOS[chave]={url:seguro,nome:nome||"anexo"};
+ return '<br><button class="btn ghost small" style="margin-top:6px" onclick="verAnexo(\''+chave+'\')">📎 '+esc(nome||"anexo")+'</button>'}
+function verAnexo(chave){const a=ANEXOS[chave];if(!a)return;
+ const bg=document.createElement("div");bg.className="modal-bg";
+ const corpo=a.url.startsWith("data:image")
+  ?'<img src="'+a.url+'" alt="" style="width:100%;border-radius:10px">'
+  :'<div class="empty">📎 '+esc(a.nome)+'<br><a href="'+a.url+'" download="'+esc(a.nome)+'" style="color:#c4b5fd;font-weight:800">Baixar arquivo</a></div>';
+ bg.innerHTML='<div class="modal" style="max-width:560px"><h2>'+esc(a.nome)+'</h2>'+corpo
+ +'<button class="btn ghost" style="width:100%;margin-top:14px" onclick="this.closest(\'.modal-bg\').remove()">Fechar</button></div>';
+ document.body.appendChild(bg);bg.onclick=e=>{if(e.target===bg)bg.remove()}}
+function respostaHtml(r){return r&&r.resposta?'<br><span class="muted"><b>Resposta enviada (Suporte › Respostas):</b> '+esc(r.resposta.texto)+'</span>'+anexoHtml(r.resposta.anexo,r.resposta.anexoNome):""}
+function responder(tipo,id){const bg=document.createElement("div");bg.className="modal-bg";
+ bg.innerHTML='<div class="modal" style="max-width:440px"><h2>Responder</h2>'
+ +'<p class="muted">A resposta cai pra pessoa no app, em <b>Suporte › Respostas</b>. Pode anexar foto/print.</p>'
+ +'<textarea id="respTexto" rows="4" placeholder="Escreve a resposta..." style="width:100%"></textarea>'
+ +'<input type="file" id="respAnexo" accept="image/*,.pdf" style="margin:12px 0">'
+ +'<button class="btn" id="respOk" style="width:100%">Enviar resposta</button>'
+ +'<button class="btn ghost" id="respNo" style="width:100%;margin-top:10px">Cancelar</button></div>';
+ document.body.appendChild(bg);
+ bg.querySelector("#respNo").onclick=()=>bg.remove();
+ bg.querySelector("#respOk").onclick=async ev=>{
+  const texto=bg.querySelector("#respTexto").value.trim();
+  if(!texto){toast("Escreve a resposta");return}
+  ev.currentTarget.disabled=true;
+  try{const f=bg.querySelector("#respAnexo").files[0];
+   const{url,nome}=await arquivoDataUrl(f,600000,true);
+   const resposta={texto,anexo:url,anexoNome:nome};
+   if(tipo==="denuncia")await api.responderDenuncia(id,resposta);
+   else await api.responderRelatorio(id,resposta);
+   bg.remove();toast("Resposta enviada");render()}
+  catch(err){ev.currentTarget.disabled=false;toast(msgErro(err))}}}
+
+/* ===== Painel ===== */
+function pgInicio(){
+ const ativas=DB.usuarios.filter(u=>u.ultimoAcesso>=inicioDiaManaus(-1)
+  &&u.ultimoAcesso<inicioDiaManaus(0)).length;
+ const premium=DB.usuarios.filter(ehPremium).length;
+ const rec=receitaMes(mesManaus(0));
+ return '<div class="cards">'
+ +'<div class="kpi c1"><strong>'+ativas+'</strong><small>Contas ativas</small></div>'
+ +'<div class="kpi c2"><strong>'+premium+'</strong><small>Contas Premium</small></div>'
+ +'<div class="kpi c3"><strong>'+(DB.usuarios.length-premium)+'</strong><small>Contas grátis</small></div>'
+ +'<div class="kpi c4"><strong>'+moneyInteiro(rec.receita)+'</strong><small>Assinaturas de '+nomeMes(mesManaus(0))+' · '+rec.assinantes+' assinante(s)</small></div></div>'
+ +'<p class="muted">Ativas = entraram no dia anterior até 23:59 (Manaus). A conta fecha à meia-noite.</p>'
+ +(Object.values(DB.truncado).some(Boolean)?'<p class="warn-note">Atenção: alguma lista bateu no limite de leitura — os números podem estar incompletos.</p>':"")
+ +'<div class="panel"><h3>Precisa de atenção</h3>'
+ +'<div class="row"><span><b>'+DB.obras.filter(o=>o.status==="analise").length+' obra(s)</b> pra aprovar</span><button class="btn ghost small" onclick="go(\'obras\')">Abrir</button></div>'
+ +'<div class="row"><span><b>'+DB.denuncias.filter(d=>d.status!=="resolvida").length+' denúncia(s)</b> aberta(s)</span><button class="btn ghost small" onclick="go(\'denuncias\')">Abrir</button></div>'
+ +'<div class="row"><span><b>'+DB.relatorios.filter(r=>r.status!=="resolvido").length+' relatório(s)</b> aberto(s)</span><button class="btn ghost small" onclick="go(\'relatorios\')">Abrir</button></div>'
+ +'<div class="row"><span><b>'+DB.enviosAssinatura.filter(e=>e.status==="pendente").length+' pedido(s) Premium</b> aguardando conferência</span><button class="btn ghost small" onclick="go(\'envios\')">Abrir</button></div>'
+ +'</div>'}
+
+/* ===== Obras ===== */
+const STATUS_OBRA={analise:["ANÁLISE","warn"],publicado:["PUBLICADA",""],
+ negado:["NEGADA","bad"],bloqueado:["BLOQUEADA","bad"],rascunho:["RASCUNHO","gray"]};
+function pgObras(){
+ const tabs=[["analise","Em análise"],["publicado","Publicadas"],["negado","Negadas"],["bloqueado","Bloqueadas"],["","Todas"]];
+ return '<h1>Obras</h1><div class="tabs">'+tabs.map(([v,t])=>
+  '<button class="'+(S.obraFiltro===v?"on":"")+'" onclick="S.obraFiltro=\''+v+'\';render()">'+t+'</button>').join("")
+  +'</div><div class="tools">'+buscaHtml("obras","Buscar obra ou @usuario")+'<span></span></div>'
+  +'<div class="panel table-wrap" style="margin-top:0" id="lista"></div>'}
+function listaObras(){
+ const rows=DB.obras.filter(o=>(!S.obraFiltro||o.status===S.obraFiltro)
+   &&casaBusca("obras",o.titulo+" @"+o.autora))
+  .sort((a,b)=>b.atualizadoEm-a.atualizadoEm);
+ if(!rows.length)return '<div class="empty">Nenhuma obra aqui.</div>';
+ return '<table><thead><tr><th>Obra</th><th>Autora</th><th>Área</th><th>Status</th><th></th></tr></thead><tbody>'
+ +rows.map(o=>{const st=STATUS_OBRA[o.status]||[o.status,"gray"];
+  return '<tr><td><b>'+esc(o.titulo)+'</b><br><span class="muted">'+esc(o.genero)+' · '+o.capitulos+' capítulo(s)'+(o.catalogo?' · catálogo':'')+'</span></td>'
+  +'<td>@'+esc(o.autora)+'</td><td>'+(o.area==="gratis"?"Grátis":"Premium")+'</td>'
+  +'<td><span class="tag '+st[1]+'">'+st[0]+'</span></td>'
+  +'<td><div class="actions"><button class="btn ghost small" onclick="lerObra(\''+o.id+'\')">Ler</button>'
+  +(["analise","negado","bloqueado"].includes(o.status)
+    ?'<button class="btn small" onclick="moderarObra(\''+o.id+'\',\'publicado\')">'+(o.status==="analise"?"Aprovar":"Reaprovar")+'</button>':"")
+  +(o.status==="analise"?'<button class="btn ghost small" onclick="moderarObra(\''+o.id+'\',\'negado\')">Negar</button>':"")
+  +(o.status==="publicado"?'<button class="btn ghost small" onclick="moderarObra(\''+o.id+'\',\'bloqueado\')">Tirar do ar</button>':"")
+  +'</div></td></tr>'}).join("")+'</tbody></table>'}
+function htmlTextoCapitulo(texto){
+ let limpo=String(texto||""),imagens=[],nomeCap="";
+ const mNome=limpo.match(/\[(?:nome-capitulo|titulo-capitulo):([^\]]*)\]/);
+ if(mNome)nomeCap=mNome[1].trim();
+ limpo=limpo.replace(/\[imagem:(data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=\s]+?)(?:\|[^\]]*)?\]/g,
+  (m,src)=>{imagens.push(src.replace(/\s/g,""));return""});
+ limpo=limpo.replace(/\[quebras-v2\]\n?/g,"")
+  .replace(/\[(nome-capitulo|titulo-capitulo):[^\]]*\]\n?/g,"")
+  .replace(/\[imagem:[^\]]*\]/g,"")
+  .replace(/[\uE000-\uE00F\uE016-\uE0FF]/g,"");
+ /* marcas do editor: E010/E011 negrito, E012/E013 itálico, E014/E015 sublinhado */
+ let html=esc(limpo)
+  .replace(/\uE010/g,"<strong>").replace(/\uE011/g,"</strong>")
+  .replace(/\uE012/g,"<em>").replace(/\uE013/g,"</em>")
+  .replace(/\uE014/g,"<u>").replace(/\uE015/g,"</u>")
+  .replace(/\*\*([^*]+)\*\*/g,"<strong>$1</strong>");
+ return (nomeCap?'<p style="text-align:center;font-weight:900">'+esc(nomeCap)+"</p>":"")
+  +html+imagens.filter(u=>urlAnexoSegura(u))
+   .map(u=>'<img src="'+u+'" alt="" style="width:100%;border-radius:10px;margin:8px 0">').join("")}
+async function lerObra(id){const o=DB.obras.find(x=>x.id===id);if(!o)return;
+ const bg=document.createElement("div");bg.className="modal-bg";
+ bg.innerHTML='<div class="modal"><h2>'+esc(o.titulo)+'</h2>'
+  +'<p class="muted">@'+esc(o.autora)+' · '+esc(o.genero)+' · '+(o.area==="gratis"?"Grátis":"Premium")
+  +(o.catalogo?" · catálogo":"")+(o.completo?" · completa":"")+'</p>'
+  +(o.moderacaoMotivo?'<p class="muted">Histórico: '+esc(o.moderacaoMotivo)
+    +(o.moderacaoEm?" · "+fmtData(o.moderacaoEm):"")
+    +(o.moderacaoProva?" — "+esc(o.moderacaoProva):"")+'</p>':"")
+  +(o.sinopse?'<p><b>Sinopse:</b> '+esc(o.sinopse)+'</p>':"")
+  +'<div id="lerCaps"><div class="girando"></div></div>'
+  +'<button class="btn ghost" style="width:100%;margin-top:14px" onclick="this.closest(\'.modal-bg\').remove()">Fechar</button></div>';
+ document.body.appendChild(bg);bg.onclick=e=>{if(e.target===bg)bg.remove()};
+ try{const caps=await api.lerCapitulos(o);
+  const caixa=bg.querySelector("#lerCaps");if(!caixa)return;
+  caixa.innerHTML=caps.length?caps.map((c,i)=>"<h3>Capítulo "+(i+1)
+   +(c&&c.nome?" — "+esc(c.nome):"")+'</h3><div class="leitura">'
+   +htmlTextoCapitulo(c&&c.texto)+"</div>").join("")
+   :'<div class="empty">Sem capítulos gravados.</div>'}
+ catch(err){const caixa=bg.querySelector("#lerCaps");
+  if(caixa)caixa.innerHTML='<div class="empty">'+esc(msgErro(err))+'</div>'}}
+function pedirMotivo(acao){return new Promise(resolve=>{
+ const bg=document.createElement("div");bg.className="modal-bg";
+ bg.innerHTML='<div class="modal" style="max-width:420px"><h2>'+acao+' obra</h2>'
+  +'<p class="muted">A justificativa é obrigatória e vai pra autora.</p>'
+  +["Plágio","Cópia","Outros"].map(m=>'<label style="display:flex;gap:10px;align-items:center;padding:11px 4px;font-weight:700;cursor:pointer"><input type="radio" name="mod-motivo" value="'+m+'" style="width:19px;height:19px"> '+m+"</label>").join("")
+  +'<textarea id="mod-prova" rows="3" placeholder="Prova (opcional)" style="margin:10px 0"></textarea>'
+  +'<button class="btn" id="mod-ok" style="width:100%">'+acao+'</button>'
+  +'<button class="btn ghost" id="mod-no" style="width:100%;margin-top:10px">Cancelar</button></div>';
+ document.body.appendChild(bg);
+ bg.querySelector("#mod-no").onclick=()=>{bg.remove();resolve(null)};
+ bg.querySelector("#mod-ok").onclick=()=>{
+  const motivo=(bg.querySelector('input[name="mod-motivo"]:checked')||{}).value||"";
+  if(!motivo){toast("Escolhe o motivo");return}
+  const prova=bg.querySelector("#mod-prova").value.trim();
+  bg.remove();resolve({motivo,prova})}})}
+async function moderarObra(id,status){const o=DB.obras.find(x=>x.id===id);if(!o)return;
+ let dados={status,atualizadoEm:Date.now()};
+ if(status==="publicado"){
+  if(!confirm('Aprovar e publicar "'+o.titulo+'" de @'+o.autora+"?"))return;
+ }else{const extra=await pedirMotivo(status==="negado"?"Negar":"Tirar do ar");
+  if(!extra)return;dados.moderacaoMotivo=extra.motivo;dados.moderacaoProva=extra.prova}
+ await api.moderarObra(id,dados);
+ toast(status==="publicado"?"Obra aprovada e no ar":status==="negado"?"Obra negada":"Obra tirada do ar");
+ render()}
+
+/* ===== Denúncias ===== */
+function pgDenuncias(){
+ const tabs=[["pendente","Pendentes"],["resolvida","Resolvidas"],["","Todas"]];
+ return '<h1>Denúncias</h1><div class="tabs">'+tabs.map(([v,t])=>
+  '<button class="'+(S.denFiltro===v?"on":"")+'" onclick="S.denFiltro=\''+v+'\';render()">'+t+'</button>').join("")
+  +'</div><div class="tools">'+buscaHtml("denuncias","Buscar obra ou motivo")+'<span></span></div>'
+  +'<div class="panel table-wrap" style="margin-top:0" id="lista"></div>'}
+function listaDenuncias(){
+ const rows=DB.denuncias.filter(d=>(!S.denFiltro||d.status===S.denFiltro)
+  &&casaBusca("denuncias",d.livro+" "+d.motivo+" "+d.texto));
+ if(!rows.length)return '<div class="empty">Nenhuma denúncia aqui.</div>';
+ return '<table><thead><tr><th>Obra</th><th>Motivo</th><th>Quem denunciou</th><th>Status</th><th></th></tr></thead><tbody>'
+ +rows.map(d=>'<tr><td><b>'+esc(d.livro)+'</b><br><span class="muted">'+esc(d.texto)+'</span>'+anexoHtml(d.anexo,d.anexoNome)+respostaHtml(d)+'</td>'
+  +'<td>'+esc(d.motivo)+'</td><td>'+esc(d.email)+'<br><span class="muted">'+fmtDataHora(d.criadoEm)+'</span></td>'
+  +'<td><span class="tag '+(d.status==="resolvida"?"":"bad")+'">'+(d.status==="resolvida"?"RESOLVIDA":"PENDENTE")+'</span></td>'
+  +'<td><div class="actions">'
+  +'<button class="btn small" onclick="responder(\'denuncia\',\''+d.id+'\')">Responder</button>'
+  +(d.status!=="resolvida"?'<button class="btn ghost small" onclick="resolverDenuncia(\''+d.id+'\')">Resolver</button>':"")
+  +'<button class="btn ghost small" onclick="apagarDenuncia(\''+d.id+'\')">Apagar</button>'
+  +'</div></td></tr>').join("")+'</tbody></table>'}
+async function resolverDenuncia(id){await api.resolverDenuncia(id);toast("Denúncia resolvida");render()}
+async function apagarDenuncia(id){if(!confirm("Apagar esta denúncia de vez?"))return;
+ await api.apagarDenuncia(id);toast("Denúncia apagada");render()}
+
+/* ===== Relatórios ===== */
+const TIPO_REL={bug:["BUG","warn"],sugestao:["SUGESTÃO","purple"],"conta-bloqueada":["CONTA BLOQUEADA","bad"]};
+function pgRelatorios(){
+ const tabs=[["","Todos"],["bug","Bug"],["sugestao","Sugestão"],["conta-bloqueada","Conta bloqueada"]];
+ return '<h1>Relatórios</h1><div class="tabs">'+tabs.map(([v,t])=>
+  '<button class="'+(S.relTab===v?"on":"")+'" onclick="S.relTab=\''+v+'\';render()">'+t+'</button>').join("")
+  +'</div><div class="tools">'+buscaHtml("relatorios","Buscar relatório ou @usuario")
+  +'<select onchange="S.relStatus=this.value;renderLista()">'
+  +'<option value="">Todos os status</option>'
+  +["novo","aberto","resolvido"].map(s=>'<option value="'+s+'"'+(S.relStatus===s?" selected":"")+">"+s.toUpperCase()+"</option>").join("")
+  +'</select></div><div class="panel table-wrap" style="margin-top:0" id="lista"></div>'}
+function listaRelatorios(){
+ const rows=DB.relatorios.filter(r=>(!S.relTab||r.tipo===S.relTab)
+  &&(!S.relStatus||r.status===S.relStatus)
+  &&casaBusca("relatorios",r.texto+" "+r.nome+" @"+r.usuario));
+ if(!rows.length)return '<div class="empty">Nada aqui.</div>';
+ return '<table><thead><tr><th>Tipo</th><th>Quem enviou</th><th>Texto</th><th>Status</th><th></th></tr></thead><tbody>'
+ +rows.map(r=>{const t=TIPO_REL[r.tipo]||[r.tipo,"gray"];
+  return '<tr><td><span class="tag '+t[1]+'">'+t[0]+'</span></td>'
+  +'<td>'+esc(r.nome)+'<br><span class="muted">@'+esc(r.usuario)+' · '+fmtDataHora(r.criadoEm)+'</span></td>'
+  +'<td>'+esc(r.texto)+anexoHtml(r.print,r.anexoNome)+respostaHtml(r)+'</td>'
+  +'<td>'+esc(r.status.toUpperCase())+'</td>'
+  +'<td><div class="actions">'
+  +(r.tipo==="conta-bloqueada"?'<button class="btn ghost small" onclick="verConta(\''+(r.uid||"")+'\')">Ver conta</button>':"")
+  +'<button class="btn small" onclick="responder(\'relatorio\',\''+r.id+'\')">Responder</button>'
+  +(r.status!=="resolvido"?'<button class="btn ghost small" onclick="resolverRelatorio(\''+r.id+'\')">Resolver</button>':"")
+  +'</div></td></tr>'}).join("")+'</tbody></table>'}
+async function resolverRelatorio(id){await api.resolverRelatorio(id);toast("Relatório resolvido");render()}
+function verConta(uid){S.detalheUser=uid;go("usuarios")}
+
+/* ===== Usuários ===== */
+function pgUsuarios(){
+ return '<h1>Usuários</h1><div class="tools">'+buscaHtml("usuarios","Buscar nome ou @usuario")
+ +'<select onchange="S.userFiltro=this.value;renderLista()">'
+ +'<option value="">Todos</option>'
+ +[["premium","PREMIUM"],["gratis","GRÁTIS"],["ativa","ATIVA"],["bloqueada","BLOQUEADA"]]
+  .map(([v,t])=>'<option value="'+v+'"'+(S.userFiltro===v?" selected":"")+">"+t+"</option>").join("")
+ +'</select></div><div class="panel table-wrap" style="margin-top:0" id="lista"></div>'
+ +'<div id="userDetail"></div>'}
+function listaUsuarios(){
+ const rows=DB.usuarios.filter(u=>{
+  const prem=ehPremium(u);
+  if(S.userFiltro==="premium"&&!prem)return false;
+  if(S.userFiltro==="gratis"&&prem)return false;
+  if(S.userFiltro==="ativa"&&u.bloqueio)return false;
+  if(S.userFiltro==="bloqueada"&&!u.bloqueio)return false;
+  return casaBusca("usuarios",u.nome+" @"+u.usuario+" "+u.email)});
+ if(!rows.length)return '<div class="empty">Nenhuma conta encontrada.</div>';
+ return '<table><thead><tr><th>Conta</th><th>Criada em</th><th>Última vez que entrou</th><th>Plano</th><th></th></tr></thead><tbody>'
+ +rows.map(u=>{const c=codigoDaConta(u),prem=ehPremium(u);
+  return '<tr><td><b>'+esc(u.nome)+'</b><br><span class="muted">@'+esc(u.usuario)+'</span>'+(u.bloqueio?'<br><span class="tag bad">BLOQUEADA</span>':"")+'</td>'
+  +'<td>'+fmtData(u.criadoEm)+'</td><td>'+ultimaVez(u.ultimoAcesso)+'</td>'
+  +'<td><span class="tag '+(prem?"purple":"gray")+'">'+(prem?"PREMIUM":"GRÁTIS")+'</span>'
+  +(prem&&c?'<br><span class="muted">até '+fmtData(vencCodigo(c))+'</span>':"")+'</td>'
+  +'<td><div class="dots"><button aria-label="Opções da conta" onclick="toggleMenu(\''+u.uid+'\')">⋯</button>'
+  +(S.menuAberto===u.uid?'<div class="menu">'
+    +'<button onclick="detalhesUser(\''+u.uid+'\')">Detalhes</button>'
+    +(ADMINS.includes(u.email)?'<button disabled style="opacity:.55;cursor:default">Conta administradora 👑</button>'
+      :(prem?'<button onclick="revogarPremium(\''+u.uid+'\')">Revogar Premium</button>'
+          :'<button onclick="ativarPremium(\''+u.uid+'\',10)">Ativar Premium</button>'))
+    +(ADMINS.includes(u.email)?"":u.bloqueio?'<button onclick="bloquear(\''+u.uid+'\',\'\')">Desbloquear</button>'
+      :'<button onclick="bloquear(\''+u.uid+'\',\'temporario\')">Bloquear temporário</button>'
+       +'<button onclick="bloquear(\''+u.uid+'\',\'permanente\')">Bloquear permanente</button>')
+    +'</div>':"")
+  +'</div></td></tr>'}).join("")+'</tbody></table>'}
+function toggleMenu(uid){S.menuAberto=S.menuAberto===uid?"":uid;renderLista()}
+function detalhesUser(uid){S.menuAberto="";renderLista();
+ const u=userPorUid(uid);if(!u)return;
+ const c=codigoDaConta(u),prem=ehPremium(u);
+ const obras=DB.obras.filter(o=>o.autorUid===uid).length;
+ $("#userDetail").innerHTML='<div class="panel"><h3>Detalhes da conta</h3>'
+  +'<b>'+esc(u.nome)+'</b> <span class="muted">@'+esc(u.usuario)+'</span>'
+  +'<div class="detail-grid">'
+  +'<div class="field"><span>E-mail</span>'+esc(u.email)+'</div>'
+  +'<div class="field"><span>Criada em</span>'+fmtData(u.criadoEm)+'</div>'
+  +'<div class="field"><span>Último login</span>'+fmtDataHora(u.ultimoAcesso)+'</div>'
+  +'<div class="field"><span>Plano</span>'+(prem?"PREMIUM":"GRÁTIS")
+  +(prem&&c?" · até "+fmtData(vencCodigo(c)):"")+'</div>'
+  +'<div class="field"><span>Status</span>'+(u.bloqueio?"BLOQUEADA ("+esc(u.bloqueio)+")":"ATIVA")+'</div>'
+  +'<div class="field"><span>Obras</span>'+obras+'</div></div></div>';
+ $("#userDetail").scrollIntoView({behavior:"smooth"})}
+async function bloquear(uid,tipo){S.menuAberto="";
+ let dias=0;
+ if(tipo==="temporario"){const r=prompt("Bloquear por quantos dias? (1 a 90)","7");
+  if(r===null)return;dias=Math.min(90,Math.max(1,parseInt(r)||0));
+  if(!dias){toast("Prazo inválido");return}}
+ if(!confirm(tipo?"Bloquear esta conta "+tipo+(dias?" por "+dias+" dia(s)":"")+"? As obras dela saem do ar."
+   :"Desbloquear esta conta?"))return;
+ await api.bloquear(uid,tipo,dias);
+ toast(tipo?"Conta bloqueada":"Conta desbloqueada");render()}
+
+/* ===== Assinaturas ===== */
+async function ativarPremium(uid,valor){S.menuAberto="";
+ const dias=await api.ativarPremium(uid,valor);
+ toast("Premium ativado até "+fmtData(Date.now()+dias*DIA));render()}
+async function revogarPremium(uid){S.menuAberto="";
+ if(!confirm("Revogar o Premium desta conta? Ela volta pra grátis na hora."))return;
+ const estornar=confirm("Estornar também a receita? OK = valor sai do bolo das autoras (reembolso). Cancelar = receita histórica continua no bolo.");
+ await api.revogarPremium(uid,estornar);
+ toast("Premium revogado — conta voltou pra grátis");render()}
+function assinaturas(){return DB.codigos.filter(c=>c.usadoPor&&c.usadoEm&&!c.revogado)
+ .map(c=>({...c,venc:vencCodigo(c),user:userPorUid(c.usadoPor)}))
+ .filter(c=>c.user&&c.user.codigo===c.id)}
+function pgAssinaturas(){
+ const tabs=[["ativas","Ativas"],["proximas","Próximas de vencer"],["vencidas","Vencidas"]];
+ return '<div class="head-row"><h1>Assinaturas</h1>'
+ +'<button class="btn" onclick="toggleCriar()">+ Criar assinatura</button></div>'
+ +'<div class="panel" id="createPanel" style="margin-top:0;display:none">'
+ +'<p class="muted" style="margin-top:0">Busque o @, confirme a conta e ative direto. Vale até a mesma data do mês seguinte.</p>'
+ +'<div class="tools" style="margin-bottom:0"><input id="premiumSearch" placeholder="Buscar @usuario">'
+ +'<button class="btn" onclick="buscarConta()">Buscar conta</button></div>'
+ +'<div id="premiumResult"></div></div>'
+ +'<div class="tabs" style="margin-top:16px">'+tabs.map(([v,t])=>
+   '<button class="'+(S.subTab===v?"on":"")+'" onclick="S.subTab=\''+v+'\';render()">'+t+'</button>').join("")+'</div>'
+ +'<div class="tools">'+buscaHtml("assinaturas","Buscar nome ou @usuario")
+ +'<select onchange="S.subOrder=this.value;renderLista()">'
+ +'<option value="asc"'+(S.subOrder==="asc"?" selected":"")+'>Data: mais antiga primeiro</option>'
+ +'<option value="desc"'+(S.subOrder==="desc"?" selected":"")+'>Data: mais nova primeiro</option></select></div>'
+ +'<div class="panel table-wrap" style="margin-top:0" id="lista"></div>'}
+function toggleCriar(){const p=$("#createPanel");
+ p.style.display=p.style.display==="none"?"":"none";
+ if(p.style.display!=="none")$("#premiumSearch").focus()}
+function buscarConta(){const q=norm($("#premiumSearch").value).replace(/^@/,"").trim();
+ const u=DB.usuarios.find(x=>norm(x.usuario)===q||norm(x.nome)===q)
+  ||DB.usuarios.find(x=>norm(x.usuario).includes(q)&&q);
+ const box=$("#premiumResult");
+ if(!u){box.innerHTML='<div class="empty">Conta não encontrada.</div>';return}
+ S.premiumUser=u.uid;renderPremiumResult()}
+function renderPremiumResult(){const u=userPorUid(S.premiumUser);
+ const box=$("#premiumResult");if(!u||!box)return;
+ const c=codigoDaConta(u),prem=ehPremium(u);
+ box.innerHTML='<div class="math"><b>Confira a conta</b><br>'+esc(u.nome)+' · @'+esc(u.usuario)
+  +'<br>'+esc(u.email)+'<br>Plano atual: <b>'+(prem?"PREMIUM":"GRÁTIS")+'</b>'
+  +(prem&&c?" · até "+fmtData(vencCodigo(c)):"")+'</div>'
+  +(prem?'<div class="actions"><button class="btn" onclick="renovarPremium(\''+u.uid+'\')">Renovar por 1 mês</button>'
+    +'<button class="btn ghost" onclick="editarAssinatura(\''+u.uid+'\')">Editar assinatura</button>'
+    +'<button class="btn ghost" onclick="revogarPremium(\''+u.uid+'\')">Revogar Premium</button></div>'
+   :'<div class="form-grid">'
+    +'<label>Valor (R$)<input id="subValue" type="number" min="0" step="0.01" value="10"></label>'
+    +'<label>Ativação<input type="text" value="'+fmtData(Date.now())+'" disabled></label>'
+    +'<label>Vencimento<input type="text" value="'+fmtData(addMonth(new Date()).getTime())+'" disabled></label></div>'
+    +'<button class="btn" onclick="ativarDaBusca(\''+u.uid+'\')">Ativar Premium</button>')}
+async function ativarDaBusca(uid){const v=parseFloat($("#subValue").value);
+ if(!(v>=0)){toast("Confira o valor da assinatura");return}
+ await ativarPremium(uid,v)}
+async function renovarPremium(uid){S.menuAberto="";
+ const u=userPorUid(uid);const valor=10;
+ const ate=await api.renovarPremium(uid,valor);
+ toast("Assinatura renovada até "+fmtData(ate));render()}
+function listaAssinaturas(){
+ let rows=assinaturas().filter(c=>casaBusca("assinaturas",c.user.nome+" @"+c.user.usuario));
+ if(S.subTab==="ativas")rows=rows.filter(c=>c.venc>Date.now())
+  .sort((a,b)=>S.subOrder==="asc"?a.usadoEm-b.usadoEm:b.usadoEm-a.usadoEm);
+ else if(S.subTab==="proximas")rows=rows.filter(c=>c.venc>Date.now()&&c.venc<=Date.now()+7*DIA)
+  .sort((a,b)=>a.venc-b.venc);
+ else rows=rows.filter(c=>c.venc<=Date.now()).sort((a,b)=>b.venc-a.venc);
+ if(!rows.length)return '<div class="empty">Nada neste filtro.</div>';
+ return '<table><thead><tr><th>Conta</th><th>Valor</th><th>Ativação</th><th>Vencimento</th><th>Status</th><th></th></tr></thead><tbody>'
+ +rows.map(c=>{const dias=Math.ceil((c.venc-Date.now())/DIA);
+  const st=dias<0?["VENCIDA HÁ "+Math.abs(dias)+"D","bad"]
+   :dias===0?["VENCE HOJE","bad"]:dias===1?["VENCE AMANHÃ","warn"]
+   :["VENCE EM "+dias+"D",dias<=7?"warn":""];
+  return '<tr><td><b>'+esc(c.user.nome)+'</b><br><span class="muted">@'+esc(c.user.usuario)+'</span></td>'
+  +'<td><b>'+money(c.valor==null?10*(c.receitaDias||c.dias)/30:c.valor)+'</b></td><td>'+fmtData(c.usadoEm)+'</td><td>'+fmtData(c.venc)+'</td>'
+  +'<td><span class="tag '+st[1]+'">'+st[0]+'</span></td>'
+  +'<td><div class="actions">'
+  +(c.venc<=Date.now()?'<button class="btn small whats" onclick="whatsRenovar(\''+c.user.uid+'\')">WhatsApp</button>':"")
+  +'<div class="dots"><button aria-label="Opções da assinatura" onclick="toggleMenu(\'sub:'+c.id+'\')">⋯</button>'
+  +(S.menuAberto==="sub:"+c.id?'<div class="menu">'
+    +'<button onclick="renovarPremium(\''+c.user.uid+'\')">Renovar por 1 mês</button>'
+    +'<button onclick="editarAssinatura(\''+c.user.uid+'\')">Editar assinatura</button>'
+    +'<button onclick="revogarPremium(\''+c.user.uid+'\')">Revogar Premium</button></div>':"")
+  +'</div></div></td></tr>'}).join("")+'</tbody></table>'}
+function editarAssinatura(uid){S.menuAberto="";const u=userPorUid(uid),c=codigoDaConta(u);if(!u||!c)return;
+ const venc=vencCodigo(c),iso=new Date(venc).toISOString().slice(0,10);
+ const bg=document.createElement("div");bg.className="modal-bg";
+ bg.innerHTML='<div class="modal" style="max-width:420px"><h2>Editar assinatura</h2>'
+ +'<p class="muted">'+esc(u.nome)+' · @'+esc(u.usuario)+'<br>Ativação: '+fmtData(c.usadoEm)+'</p>'
+ +'<label>Data de vencimento<input type="date" id="editVenc" value="'+iso+'" style="width:100%;margin-top:8px"></label>'
+ +'<button class="btn" id="editOk" style="width:100%;margin-top:14px">Salvar vencimento</button>'
+ +'<button class="btn ghost" id="editNo" style="width:100%;margin-top:10px">Cancelar</button></div>';
+ document.body.appendChild(bg);
+ bg.querySelector("#editNo").onclick=()=>bg.remove();
+ bg.querySelector("#editOk").onclick=async()=>{
+  const v=bg.querySelector("#editVenc").value;
+  if(!v){toast("Escolhe a data de vencimento");return}
+  const ate=await api.editarAssinatura(uid,new Date(v+"T23:59:59").getTime());
+  bg.remove();toast("Vencimento atualizado pra "+fmtData(ate));render()}}
+function whatsRenovar(uid){const u=userPorUid(uid);
+ const msg="Oi! Sua assinatura Premium do Arcus venceu e ainda não foi renovada. Quer renovar pra continuar lendo sem interrupção?";
+ const tel=String(u.whatsapp||"").replace(/\D/g,"");
+ if(tel)window.open("https://wa.me/"+(tel.length<=11?"55"+tel:tel)+"?text="+encodeURIComponent(msg),"_blank");
+ else{navigator.clipboard&&navigator.clipboard.writeText(msg).catch(()=>{});
+  toast("Sem WhatsApp cadastrado — mensagem copiada")}}
+
+/* ===== Pedidos Premium (suporte dentro do app) ===== */
+function pgEnvios(){
+ const tabs=[["pendente","Pendentes"],["ativado","Ativados"],["","Todos"]];
+ return '<h1>Pedidos Premium</h1>'
+ +'<p class="muted">Pedidos vindos do Suporte no app, com comprovante. Confere no extrato e ativa direto na conta que enviou.</p>'
+ +'<div class="tabs">'+tabs.map(([v,t])=>
+   '<button class="'+(S.envioTab===v?"on":"")+'" onclick="S.envioTab=\''+v+'\';render()">'+t+'</button>').join("")+'</div>'
+ +'<div class="tools">'+buscaHtml("envios","Buscar nome ou @usuario")+'<span></span></div>'
+ +'<div class="panel table-wrap" style="margin-top:0" id="lista"></div>'}
+function vencimentoEnvio(e){
+ if(e.vencimentoEm)return e.vencimentoEm;
+ if(e.status!=="ativado")return 0;
+ const c=codigoDaConta(userPorUid(e.uid));
+ return c?vencCodigo(c):0}
+function listaEnvios(){
+ const rows=DB.enviosAssinatura.filter(e=>(!S.envioTab||e.status===S.envioTab)
+  &&casaBusca("envios",e.nome+" @"+e.usuario+" "+e.email))
+  .sort((a,b)=>b.criadoEm-a.criadoEm);
+ if(!rows.length)return '<div class="empty">Nenhum pedido aqui.</div>';
+ const st={pendente:["AGUARDANDO","warn"],ativado:["ATIVADO",""],recusado:["RECUSADO","bad"]};
+ return '<table><thead><tr><th>Quem enviou</th><th>Valor</th><th>Comprovante</th><th>Enviado</th><th>Status</th><th>Vencimento</th><th></th></tr></thead><tbody>'
+ +rows.map(e=>{const venc=vencimentoEnvio(e);
+  return '<tr><td><b>'+esc(e.nome)+'</b>'+(e.tipo==="renovacao"?' <span class="tag purple">RENOVAÇÃO</span>':"")+'<br><span class="muted">@'+esc(e.usuario)+' · '+esc(e.email)+'</span>'+respostaHtml(e)+'</td>'
+  +'<td><b>'+money(e.valor)+'</b></td><td>'+(anexoHtml(e.comprovante,e.comprovanteNome)||"sem anexo")+'</td>'
+  +'<td>'+fmtDataHora(e.criadoEm)+'</td>'
+  +'<td><span class="tag '+(st[e.status]||["","gray"])[1]+'">'+(st[e.status]||[e.status])[0]+'</span></td>'
+  +'<td>'+(venc?'<b>'+fmtDataManaus(venc)+'</b>':'<span class="muted">—</span>')+'</td>'
+  +'<td><div class="actions">'
+  +(e.status==="pendente"
+    ?'<button class="btn small" onclick="ativarEnvio(\''+e.id+'\')">Recebido, ativar Premium</button>'
+     +'<button class="btn ghost small" onclick="recusarEnvio(\''+e.id+'\')">Recusar</button>':"")
+  +'</div></td></tr>'}).join("")+'</tbody></table>'}
+function ativarEnvio(id){const e=DB.enviosAssinatura.find(x=>x.id===id);if(!e)return;
+ const conta=userPorUid(e.uid),codAtual=codigoDaConta(conta);
+ const vencAtual=codAtual&&vencCodigo(codAtual)>Date.now()?vencCodigo(codAtual):0;
+ const base=vencAtual||Date.now();
+ const padrao=addMonth(new Date(base)).getTime();
+ const isoPadrao=new Date(padrao-4*3600000).toISOString().slice(0,10);
+ const bg=document.createElement("div");bg.className="modal-bg";
+ bg.innerHTML='<div class="modal" style="max-width:460px"><h2>Ativar Premium</h2>'
+ +'<p class="muted">Confirmou <b>'+money(e.valor)+'</b> no extrato?<br>Conta: <b>'+esc(e.nome)+'</b> · @'+esc(e.usuario)+'</p>'
+ +'<label style="display:flex;gap:10px;align-items:flex-start;padding:12px 4px;cursor:pointer">'
+ +'<input type="radio" name="envio-periodo" value="mes" checked style="width:19px;height:19px;margin-top:2px">'
+ +'<span><b>Padrão — 1 mês'+(vencAtual?' (soma no vencimento atual)':'')+'</b><br><span class="muted">Vence em '+fmtDataManaus(padrao)+'</span></span></label>'
+ +'<label style="display:flex;gap:10px;align-items:flex-start;padding:12px 4px;cursor:pointer">'
+ +'<input type="radio" name="envio-periodo" value="dias" style="width:19px;height:19px;margin-top:2px">'
+ +'<span style="flex:1"><b>Quantidade de dias</b>'
+ +'<input type="number" id="envioDias" min="1" max="366" step="1" value="30" style="margin-top:8px"></span></label>'
+ +'<label style="display:flex;gap:10px;align-items:flex-start;padding:12px 4px;cursor:pointer">'
+ +'<input type="radio" name="envio-periodo" value="data" style="width:19px;height:19px;margin-top:2px">'
+ +'<span style="flex:1"><b>Data de vencimento</b>'
+ +'<input type="date" id="envioData" value="'+isoPadrao+'" style="margin-top:8px"></span></label>'
+ +'<p id="envioResumo" style="font-weight:750"></p>'
+ +'<button class="btn" id="envioOk" style="width:100%;margin-top:8px">Recebido, ativar Premium</button>'
+ +'<button class="btn ghost" id="envioNo" style="width:100%;margin-top:10px">Cancelar</button></div>';
+ document.body.appendChild(bg);
+ const radios=[...bg.querySelectorAll('input[name="envio-periodo"]')];
+ const diasInput=bg.querySelector("#envioDias"),dataInput=bg.querySelector("#envioData");
+ const resumo=bg.querySelector("#envioResumo");
+ function vencimentoEscolhido(){
+  const tipo=(radios.find(r=>r.checked)||{}).value||"mes";
+  if(tipo==="dias"){
+   const dias=Number(diasInput.value);
+   if(!Number.isInteger(dias)||dias<1||dias>366)return 0;
+   return base+dias*DIA}
+  if(tipo==="data"){
+   if(!dataInput.value)return 0;
+   return new Date(dataInput.value+"T23:59:59-04:00").getTime()}
+  return padrao}
+ function atualizarResumo(){
+  const venc=vencimentoEscolhido();
+  resumo.textContent=venc&&venc>Date.now()
+   ?"Vencimento: "+fmtDataManaus(venc)
+   :"Escolhe um período válido, com vencimento no futuro."}
+ radios.forEach(r=>r.onchange=atualizarResumo);
+ diasInput.oninput=()=>{radios.find(r=>r.value==="dias").checked=true;atualizarResumo()};
+ dataInput.oninput=()=>{radios.find(r=>r.value==="data").checked=true;atualizarResumo()};
+ atualizarResumo();
+ bg.querySelector("#envioNo").onclick=()=>bg.remove();
+ bg.querySelector("#envioOk").onclick=async ev=>{
+  const venc=vencimentoEscolhido();
+  if(!venc||venc<=Date.now()){toast("Escolhe um vencimento válido");atualizarResumo();return}
+  ev.currentTarget.disabled=true;
+  const ate=await api.ativarEnvio(id,venc);
+  bg.remove();S.envioTab="ativado";
+  toast("Premium ativado na conta @"+e.usuario+" até "+fmtDataManaus(ate));render()}}
+function recusarEnvio(id){const e=DB.enviosAssinatura.find(x=>x.id===id);if(!e)return;
+ const bg=document.createElement("div");bg.className="modal-bg";
+ bg.innerHTML='<div class="modal" style="max-width:440px"><h2>Recusar pedido Premium</h2>'
+ +'<p class="muted">Conta: <b>'+esc(e.nome)+'</b> · @'+esc(e.usuario)+'<br>'
+ +'A resposta cai pra pessoa no app, em <b>Suporte › Respostas</b>. Pode anexar foto/print.</p>'
+ +'<textarea id="recusaTexto" rows="4" style="width:100%">Por favor, verifique seu banco, pois o Pix não caiu. Se já pagou, manda um novo comprovante pelo Suporte.</textarea>'
+ +'<input type="file" id="recusaAnexo" accept="image/*,.pdf" style="margin:12px 0">'
+ +'<button class="btn" id="recusaOk" style="width:100%">Recusar e enviar resposta</button>'
+ +'<button class="btn ghost" id="recusaNo" style="width:100%;margin-top:10px">Cancelar</button></div>';
+ document.body.appendChild(bg);
+ bg.querySelector("#recusaNo").onclick=()=>bg.remove();
+ bg.querySelector("#recusaOk").onclick=async ev=>{
+  const texto=bg.querySelector("#recusaTexto").value.trim();
+  if(!texto){toast("Escreve a resposta");return}
+  ev.currentTarget.disabled=true;
+  try{const f=bg.querySelector("#recusaAnexo").files[0];
+   const{url,nome}=await arquivoDataUrl(f,600000,true);
+   await api.recusarEnvio(id,{texto,anexo:url,anexoNome:nome});
+   bg.remove();S.envioTab="";
+   toast("Pedido recusado — resposta em Suporte › Respostas");render()}
+  catch(err){ev.currentTarget.disabled=false;toast(msgErro(err))}}}
+
+/* ===== Pagamentos ===== */
+function calculoMes(mes){
+ const rec=receitaMes(mes);
+ const co=DB.carryovers[mesAnterior(mes)];
+ const carryover=co&&(!co.consumidoEmMes||co.consumidoEmMes===mes)?co.bolo:0;
+ const bolo=rec.receita*0.6+carryover,arcus=rec.receita*0.4;
+ const porAutora={};
+ DB.leituras.filter(x=>x.mes===mes&&x.paginas>0).forEach(x=>{
+  const a=porAutora[x.autorUid]||(porAutora[x.autorUid]={autorUid:x.autorUid,autora:x.autora,paginas:0});
+  a.paginas+=x.paginas});
+ const linhas=Object.values(porAutora).sort((a,b)=>b.paginas-a.paginas);
+ const totalPag=linhas.reduce((s,x)=>s+x.paginas,0);
+ linhas.forEach(x=>x.valor=totalPag?bolo*x.paginas/totalPag:0);
+ return{mes,receita:rec.receita,assinantes:rec.assinantes,bolo,arcus,linhas,totalPag,
+  carryover,carryoverDe:carryover?mesAnterior(mes):""}}
+function pgPagamentos(){
+ const calc=calculoMes(S.payMes);
+ const tabs=[["pendentes","Pendentes"],["pagos","Pagos"],["todos","Todos"]];
+ return '<h1>Pagamentos</h1>'
+ +'<div class="tools"><select onchange="S.payMes=this.value;render()">'
+ +[mesManaus(-1),mesManaus(0)].map(m=>'<option value="'+m+'"'+(S.payMes===m?" selected":"")+">"
+   +nomeMes(m)+(m===mesManaus(0)?" (em andamento)":"")+"</option>").join("")
+ +'</select>'+buscaHtml("pagamentos","Buscar autora ou @usuario")+'</div>'
+ +'<div class="cards">'
+ +'<div class="kpi c1"><strong>'+money(calc.receita)+'</strong><small>Total do mês · '+calc.assinantes+' assinante(s)</small></div>'
+ +'<div class="kpi c3"><strong>'+money(calc.bolo)+'</strong><small>Valor das autoras · 60%</small></div>'
+ +'<div class="kpi c2"><strong>'+money(calc.arcus)+'</strong><small>Valor do Arcus · 40%</small></div></div>'
+ +'<p class="muted">Cálculo em tempo real pelas páginas lidas · pagamento dia 5 até 23:59.'
+ +(calc.carryover?' Inclui '+money(calc.carryover)+' retidos de '+nomeMes(calc.carryoverDe)+'.':'')+'</p>'
+ +(S.payMes<mesManaus(0)
+   ?'<button class="btn" style="margin-bottom:14px" onclick="fecharMes()">Fechar '+nomeMes(S.payMes)+' e gerar pagamentos</button>':"")
+ +'<div class="tabs">'+tabs.map(([v,t])=>
+   '<button class="'+(S.payTab===v?"on":"")+'" onclick="S.payTab=\''+v+'\';render()">'+t+'</button>').join("")+'</div>'
+ +'<div class="grid2"><div class="panel" style="margin-top:0" id="lista"></div>'
+ +'<div class="panel" style="margin-top:0" id="detalhe"></div></div>'}
+function linhasPagamento(){
+ const calc=calculoMes(S.payMes);
+ return calc.linhas.map(x=>{
+  const gerado=DB.pagamentos.find(p=>p.mes===S.payMes&&p.autorUid===x.autorUid);
+  const conta=userPorUid(x.autorUid)||{};
+  return{...x,nome:conta.nome||"usuario",autora:conta.usuario||x.autora,
+   gerado,pago:!!(gerado&&gerado.pago),
+   valorFinal:gerado?Number(gerado.valor):x.valor}})}
+function listaPagamentos(){
+ let rows=linhasPagamento().filter(x=>casaBusca("pagamentos",x.nome+" @"+x.autora));
+ if(S.payTab==="pendentes")rows=rows.filter(x=>!x.pago);
+ if(S.payTab==="pagos")rows=rows.filter(x=>x.pago);
+ const pagosAntigos=S.payTab!=="pendentes"
+  ?DB.pagamentos.filter(p=>p.pago&&p.mes!==S.payMes):[];
+ if(!rows.length&&!pagosAntigos.length)
+  return '<div class="empty">'+(S.payTab==="pendentes"?"Nenhum pendente. 🎉":"Nada aqui.")+'</div>';
+ return '<div class="table-wrap"><table><thead><tr><th>Autora</th><th>Páginas</th><th>Valor</th><th></th></tr></thead><tbody>'
+ +rows.map(x=>'<tr><td><b>'+esc(x.nome)+'</b><br><span class="muted">@'+esc(x.autora)+'</span></td>'
+  +'<td>'+x.paginas.toLocaleString("pt-BR")+'</td><td><b>'+money(x.valorFinal)+'</b></td>'
+  +'<td>'+(x.pago?'<span class="tag">PAGO</span>'
+    :'<button class="btn small" onclick="selecionarAutora(\''+x.autorUid+'\')">Seguir para pagamento →</button>')
+  +'</td></tr>').join("")
+ +pagosAntigos.map(p=>'<tr><td><b>'+esc((userPorUid(p.autorUid)||{}).nome||"usuario")+'</b><br><span class="muted">@'+esc(p.autora)+' · '+nomeMes(p.mes)+'</span></td>'
+  +'<td>'+Number(p.paginas).toLocaleString("pt-BR")+'</td><td><b>'+money(p.valor)+'</b></td>'
+  +'<td><span class="tag">PAGO</span></td></tr>').join("")
+ +'</tbody></table></div>'}
+function selecionarAutora(uid){S.autorSel=uid;renderLista();
+ const d=$("#detalhe");if(d)d.scrollIntoView({behavior:"smooth"})}
+function detalheAutora(){
+ const calc=calculoMes(S.payMes);
+ const x=linhasPagamento().find(l=>l.autorUid===S.autorSel&&!l.pago)
+  ||linhasPagamento().find(l=>!l.pago);
+ if(!x)return '<h3>Detalhe da autora</h3><div class="empty">Todas já receberam neste mês.</div>';
+ S.autorSel=x.autorUid;
+ const u=userPorUid(x.autorUid)||{};
+ const pct=calc.totalPag?x.paginas/calc.totalPag*100:0;
+ const obras=DB.obras.filter(o=>o.autorUid===x.autorUid&&o.status==="publicado");
+ return '<h3>Detalhe da autora</h3><b>'+esc(x.nome)+'</b> <span class="muted">@'+esc(x.autora)+'</span>'
+ +'<div class="math">Páginas no mês: <b>'+x.paginas.toLocaleString("pt-BR")+'</b>'
+ +(obras.length?'<br>Obras: '+obras.map(o=>esc(o.titulo)).join(", "):"")
+ +'<br>'+x.paginas.toLocaleString("pt-BR")+' ÷ '+calc.totalPag.toLocaleString("pt-BR")
+ +' = <b>'+pct.toFixed(1).replace(".",",")+'%</b>'
+ +'<br>'+money(calc.bolo)+' × '+pct.toFixed(1).replace(".",",")+'% = <b>'+money(x.valorFinal)+'</b></div>'
+ +'<div class="field"><span>Banco</span>'+esc(u.pixBanco||"não cadastrado")+'</div>'
+ +'<div class="field"><span>Nome completo</span>'+esc(u.pixNomeCompleto||"não cadastrado")+'</div>'
+ +'<div class="field"><span>Chave Pix</span>'+esc(u.pix||"não cadastrada")+'</div>'
+ +(u.whatsapp?'<div class="field"><span>WhatsApp</span>'+esc(u.whatsapp)+'</div>':"")
+ +'<button class="btn ghost" onclick="copiarPix(\''+x.autorUid+'\')">Copiar chave Pix</button>'
+ +(x.gerado
+  ?'<div class="receipt"><b>Comprovante do Pix</b><br><span class="muted" id="compNome">'
+   +(x.gerado.comprovante?"Anexado":"Anexe pra liberar a baixa.")+'</span>'
+   +'<input type="file" id="compFile" accept="image/png,image/jpeg,image/webp" style="margin-top:9px" onchange="anexarComprovante(this)">'
+   +(x.gerado.comprovante?anexoHtml(x.gerado.comprovante,"comprovante")+"":"")+'</div>'
+   +'<button class="btn" id="baixaBtn" '+(x.gerado.comprovante?"":"disabled")
+   +' onclick="darBaixa()">Dar baixa como pago · '+money(x.valorFinal)+'</button>'
+  :'<p class="muted" style="margin-top:14px">Fecha o mês pra gerar o pagamento e liberar a baixa.</p>')}
+function copiarPix(uid){const u=userPorUid(uid);
+ if(u&&u.pix&&navigator.clipboard)navigator.clipboard.writeText(u.pix).catch(()=>{});
+ toast(u&&u.pix?"Chave Pix copiada":"Autora sem chave Pix cadastrada")}
+let comprovanteTemp="";
+async function anexarComprovante(input){const f=input.files&&input.files[0];if(!f)return;
+ try{const{url,nome}=await arquivoDataUrl(f,650000,false);
+  comprovanteTemp=url;$("#compNome").textContent="Anexado: "+nome;
+  $("#baixaBtn").disabled=false;toast("Comprovante anexado")}
+ catch(err){input.value="";toast(msgErro(err))}}
+async function fecharMes(){
+ const calc=calculoMes(S.payMes);
+ if((!calc.linhas.length||!calc.totalPag)&&!(calc.bolo>0)){
+  toast("Sem páginas lidas e bolo zerado neste mês");return}
+ if(!confirm("Fechar "+nomeMes(S.payMes)+" e gerar os pagamentos? Pagamento dia 5 até 23:59. Quem já foi pago não é alterado."))return;
+ const r=await api.fecharMes(S.payMes,calc);
+ toast(r&&r.carryover
+  ?"Bolo de "+money(calc.bolo)+" sem página lida: retido pro mês seguinte"
+  :"Pagamentos de "+nomeMes(S.payMes)+" gerados");render()}
+async function darBaixa(){
+ const x=linhasPagamento().find(l=>l.autorUid===S.autorSel);
+ if(!x||!x.gerado)return;
+ if(!confirm("Confirmar o pagamento de "+money(x.valorFinal)+" e dar baixa? A autora será notificada."))return;
+ await api.baixarPagamento(x.gerado.id,comprovanteTemp||x.gerado.comprovante);
+ comprovanteTemp="";
+ toast("Baixa feita — autora em Pagos e notificada");render()}
+
+iniciarAuth();
+/* números do painel se atualizam sozinhos (listeners já chamam render) */
+setInterval(()=>{if(adminAtual&&S.pagina==="inicio"&&!document.querySelector(".modal-bg")&&$('#loginWrap').hidden)render()},30000);
+</script></body></html>

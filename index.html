@@ -9,7 +9,7 @@
 <meta name="theme-color" content="#17102b">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.googleusercontent.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://www.gstatic.com https://arcus-a8967.firebaseapp.com https://apis.google.com; frame-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; child-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; object-src 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com">
-<script>window.ARCUS_VERSAO = "2026-12-18 17:27";</script>
+<script>window.ARCUS_VERSAO = "2026-12-18 23:30";</script>
 <script>
 /* ===== lote1 XSS: validacao/escape de tudo que vem do Firestore/usuario ===== */
 function escTextoArcus(v){ return String(v==null?"":v).replace(/[&<>"']/g,function(c){
@@ -244,7 +244,6 @@ button[aria-expanded="true"] .seta-gestao{transform:rotate(90deg)}
 .personagem{text-align:center;cursor:pointer}
 .personagem .avatar{width:82px;height:82px;font-size:34px;margin:0 auto 6px}
 @media(max-width:380px){.grade{gap:10px}.capa b{font-size:13.5px}.logo{font-size:44px}}
-
 #leitor-tela{border-radius:20px;padding:4px 10px;background-size:cover;background-position:center;transition:all .3s}
 #leitor-tela.cheia{position:fixed;inset:0;z-index:60;border-radius:0;padding:14px 8px 10px;overflow-y:auto;background:linear-gradient(180deg,#241547,#17102b);min-height:100dvh}
 #leitor-tela.cheia .pagina-livro{height:calc(100dvh - 165px)}
@@ -1860,33 +1859,247 @@ async function virarPaginaInterna(dir){
   desenharPagina();
   prefetchProximoCapitulo();
 }
-/* ============ ASSINAR ============ */
-function telaAssinar(){
+/* ============ SUPORTE (substitui a Gestao interna do app;
+   a Gestao de verdade vira site separado, so admin) ============ */
+/* CONFIG Pix do Premium: preencher com a chave da Nicoly quando
+   ela passar (nunca inventar). PIX_NICOLY_QR: imagem do QR dela
+   em data:image/...; vazio = placeholder "em configuracao". */
+let PIX_NICOLY = "";
+let PIX_NICOLY_QR = "";
+let anexoSuporte = {premium:null, denuncia:null, bug:null, sugestao:null};
+let enviandoSuporte = false;
+function telaAssinar(){ desenharSuporte("premium"); }
+function telaSuporte(secao){ desenharSuporte(secao || ""); }
+function itemSuporte(secao, titulo, detalhe){
+  return `<button class="item" style="width:100%;text-align:left" onclick="telaSuporte('${secao}')">
+    <div style="flex:1"><h4>${titulo}</h4><p>${detalhe}</p></div>
+    <span style="font-size:20px;color:var(--muted)">›</span></button>`;
+}
+function campoAnexoSuporte(chave, rotulo){
+  const a = anexoSuporte[chave];
+  return `<div class="campo"><label>${rotulo}</label>
+    <input type="file" accept="image/*" onchange="lerAnexoSuporte(this,'${chave}')">
+    <p class="muted" id="suporte-anexo-${chave}" style="font-size:12.5px;margin:6px 0 0">${a ? "Anexo: "+esc(a.nome)+" (vai junto no envio)" : "Print ou foto (a imagem é reduzida antes de enviar)."}</p></div>`;
+}
+function desenharSuporte(secao){
   document.getElementById("topo").style.display = "none";
-  const contaAssinante=(typeof meuUsuario!=="undefined"&&meuUsuario?"@"+meuUsuario:"")
-    +((typeof usuarioAtual!=="undefined"&&usuarioAtual&&usuarioAtual.email)
-      ?" ("+usuarioAtual.email+")":"");
-  const zapAssinar="https://wa.me/5592995010643?text="+encodeURIComponent(
-    "Oi! Quero assinar o Arcus Premium (R$10/mês). Minha conta é "
-    +(contaAssinante||"a que estou usando no app")
-    +". Me passa a chave Pix pra eu pagar e mandar o comprovante?");
+  if(secao === "premium") return telaSuportePremium();
+  if(secao === "denuncia" || secao === "bug" || secao === "sugestao")
+    return telaSuporteTexto(secao);
+  if(secao === "respostas") return telaSuporteRespostas();
   mostrar(`
-    <button class="voltar" onclick="irPara(aba)">← Voltar</button>
+    <button class="voltar" onclick="telaPerfil()">← Meu perfil</button>
+    <h2 style="margin-top:0">Suporte</h2>
+    <div class="lista">
+      ${itemSuporte("premium", plano==="premium" ? "Renovar Premium" : "Adquirir Premium",
+        "Pix de R$10 por 1 mês, com comprovante pelo app")}
+      ${itemSuporte("denuncia", "Denúncia", "Contar um problema pra moderação, com anexo")}
+      ${itemSuporte("bug", "Relatar bug", "Algo quebrou? Conta aqui, com print se tiver")}
+      ${itemSuporte("sugestao", "Sugestão", "Ideia pra melhorar o Arcus")}
+      ${itemSuporte("respostas", "Respostas", "Respostas da moderação aos seus pedidos")}
+    </div>`);
+}
+function telaSuportePremium(){
+  const jaPremium = plano==="premium" && premiumAte > Date.now();
+  const qr = PIX_NICOLY_QR && provaUrlSegura(PIX_NICOLY_QR)
+    ? `<img src="${provaUrlSegura(PIX_NICOLY_QR)}" alt="QR Code Pix" style="width:220px;height:220px;object-fit:contain;background:#fff;border-radius:16px;padding:10px;box-sizing:border-box">`
+    : `<div style="width:220px;height:220px;margin:0 auto;border:2px dashed var(--muted);border-radius:16px;display:flex;align-items:center;justify-content:center;text-align:center;padding:18px;box-sizing:border-box;background:repeating-conic-gradient(rgba(255,255,255,.06) 0% 25%,transparent 0% 50%) 0 0/28px 28px"><p class="muted" style="margin:0;line-height:1.5">QR Code<br><b>em configuração</b></p></div>`;
+  mostrar(`
+    <button class="voltar" onclick="telaSuporte()">← Suporte</button>
     <div class="paywall" style="margin-top:0">
       <h3>Arcus Premium</h3>
       <p>Todos os livros desbloqueados, com comentários, estante e capítulos abertos guardados neste aparelho. <b>Onde escritores(as) e leitores(as) são valorizados(as) do jeito certo.</b></p>
       <div class="preco">R$10<span style="font-size:16px;font-weight:600">/mês</span></div>
-      <a class="btn branco" style="display:block;margin-top:14px;text-decoration:none" target="_blank" rel="noopener" href="${zapAssinar}">Assinar agora pelo WhatsApp</a>
       <p style="font-size:12.5px;opacity:.85">Cancele quando quiser. A área grátis continua sua para sempre.</p>
     </div>
+    <div class="card" style="margin-top:16px;text-align:center">
+      <h4 style="margin:0 0 6px">${jaPremium ? "Renovar por Pix" : "Pagar por Pix"}</h4>
+      <p class="muted" style="margin:0 0 14px;line-height:1.55;font-size:14px">Paga <b style="color:var(--text)">R$10</b> ${jaPremium ? "pra renovar por mais 1 mês (soma no vencimento atual)" : "por 1 mês de Premium"} no QR ou na chave abaixo, anexa o comprovante e envia. A moderação confere e ativa na sua conta @${esc(meuUsuario||"usuario")}.</p>
+      ${qr}
+      <p class="muted" style="margin:14px 0 4px;font-size:13px">Chave Pix</p>
+      <p style="margin:0;font-weight:800;overflow-wrap:anywhere">${PIX_NICOLY ? esc(PIX_NICOLY) : "chave em configuração"}</p>
+      ${PIX_NICOLY ? `<button class="btn sec" style="margin-top:12px" onclick="copiarChavePixSuporte()">Copiar chave Pix</button>` : ""}
+    </div>
     <div class="card" style="margin-top:16px">
-      <h4 style="margin:0 0 6px">Pagamento via Pix</h4>
-      <p class="muted" style="margin:0 0 12px;line-height:1.55;font-size:14px">Chama a moderação no WhatsApp que a gente te passa a chave Pix, você paga, manda o comprovante por lá mesmo e sua conta ${escTextoArcus(contaAssinante)} é ativada.</p>
-      <a class="btn" style="display:block;text-align:center;text-decoration:none" target="_blank" rel="noopener" href="${zapAssinar}">WhatsApp da moderação</a>
+      ${campoAnexoSuporte("premium", "Comprovante do Pix (obrigatório)")}
+      <button class="btn" style="width:100%" onclick="enviarSuportePremium(this)">${jaPremium ? "Enviar comprovante da renovação" : "Enviar comprovante e pedir Premium"}</button>
+    </div>`);
+}
+function copiarChavePixSuporte(){
+  if(!PIX_NICOLY){ toast("Chave Pix em configuração"); return; }
+  if(navigator.clipboard && navigator.clipboard.writeText)
+    navigator.clipboard.writeText(PIX_NICOLY)
+      .then(()=>toast("Chave Pix copiada")).catch(()=>toast("Não consegui copiar — copia na mão"));
+  else toast("Não consegui copiar — copia na mão");
+}
+function telaSuporteTexto(tipo){
+  const conf = {
+    denuncia:["Denúncia","Conta o que aconteceu. Vai direto pra moderação e ninguém mais vê.",
+      "Descreve com detalhes: quem, qual obra/perfil, quando..."],
+    bug:["Relatar bug","Conta o que quebrou e onde. Print ajuda muito a consertar.",
+      "Ex.: apertei em tal botão e aconteceu isso..."],
+    sugestao:["Sugestão","Ideia pra melhorar o Arcus? Manda aqui.",
+      "Escreve sua ideia..."]
+  }[tipo];
+  mostrar(`
+    <button class="voltar" onclick="telaSuporte()">← Suporte</button>
+    <h2 style="margin-top:0">${conf[0]}</h2>
+    <p class="muted" style="line-height:1.55;font-size:14.5px">${conf[1]}</p>
+    <div class="card">
+      <div class="campo"><label>Texto</label>
+        <textarea id="suporte-texto" rows="5" placeholder="${conf[2]}"></textarea></div>
+      ${campoAnexoSuporte(tipo, "Anexo (print ou foto, opcional)")}
+      <button class="btn" style="width:100%" onclick="enviarSuporteTexto('${tipo}',this)">Enviar para a moderação</button>
     </div>
-    <div style="display:none">
-    </div>
-  `);
+    ${tipo==="denuncia" ? '<p class="aviso">Denúncia falsa ou de má-fé pode suspender a sua conta.</p>' : ""}`);
+}
+/* imagem comprimida igual a prova de denuncia, teto menor porque
+   na denuncia o anexo vai tambem no campo prova (doc < 1MiB) */
+function lerAnexoSuporte(input, chave){
+  const arq = input.files && input.files[0];
+  anexoSuporte[chave] = null;
+  const info = document.getElementById("suporte-anexo-"+chave);
+  if(!arq) return;
+  const nome = String(arq.name||"anexo").slice(0,120);
+  if(!arq.type || arq.type.indexOf("image/")!==0){
+    toast("Anexo só pode ser imagem (print ou foto)"); input.value=""; return; }
+  const uidLeitura = usuarioAtual ? usuarioAtual.uid : "";
+  const img = new Image();
+  img.onload = ()=>{
+    const desenha = (lado, q)=>{
+      const escala = Math.min(1, lado/Math.max(img.width, img.height));
+      const cv = document.createElement("canvas");
+      cv.width = Math.max(1, Math.round(img.width*escala));
+      cv.height = Math.max(1, Math.round(img.height*escala));
+      cv.getContext("2d").drawImage(img,0,0,cv.width,cv.height);
+      return cv.toDataURL("image/jpeg", q);
+    };
+    let url = desenha(1000, 0.72);
+    if(url.length > 380000) url = desenha(1000, 0.5);
+    if(url.length > 380000) url = desenha(700, 0.5);
+    URL.revokeObjectURL(img.src);
+    if(url.length > 380000){ toast("Essa imagem ficou grande demais pra anexar. Tenta um print menor"); input.value=""; return; }
+    if((usuarioAtual?usuarioAtual.uid:"") !== uidLeitura) return;
+    anexoSuporte[chave] = {dataUrl:url, nome};
+    if(info) info.textContent = "Anexo: "+nome+" (vai junto no envio)";
+  };
+  img.onerror = ()=>{ toast("Não consegui abrir essa imagem"); input.value=""; };
+  img.src = URL.createObjectURL(arq);
+}
+function dadosContaSuporte(){
+  return {uid:usuarioAtual.uid, nome:meuNome||"", usuario:meuUsuario||"",
+    email:usuarioAtual.email||""};
+}
+async function enviarSuportePremium(btn){
+  if(enviandoSuporte) return;
+  if(!usuarioAtual || !db){ toast("Entre na sua conta primeiro"); return; }
+  if(!anexoSuporte.premium){ toast("Anexa o comprovante do Pix primeiro"); return; }
+  enviandoSuporte = true; if(btn) btn.disabled = true;
+  const jaPremium = plano==="premium" && premiumAte > Date.now();
+  try{
+    await db.collection("suportePedidos").add({...dadosContaSuporte(),
+      tipo: jaPremium ? "renovacao" : "premium", valor:10,
+      comprovante:anexoSuporte.premium.dataUrl,
+      comprovanteNome:anexoSuporte.premium.nome,
+      status:"pendente",
+      criadoEm:firebase.firestore.FieldValue.serverTimestamp()});
+  }catch(e){ enviandoSuporte=false; if(btn) btn.disabled=false;
+    toast("Não consegui enviar. Tenta de novo"); return; }
+  enviandoSuporte = false; anexoSuporte.premium = null;
+  mostrar(`
+    <div class="card" style="text-align:center;padding:34px 22px;margin-top:30px">
+      <div class="avatar" style="background:var(--grad);width:72px;height:72px;font-size:32px;margin:0 auto">✓</div>
+      <h3 style="margin:16px 0 6px;font-size:22px">Comprovante enviado</h3>
+      <p class="muted" style="line-height:1.6">A moderação vai conferir o Pix de R$10 e ${jaPremium ? "renovar" : "ativar"} o Premium na sua conta. A resposta cai em Suporte → Respostas.</p>
+      <button class="btn" style="margin-top:14px" onclick="telaSuporte('respostas')">Ver respostas</button>
+      <button class="btn sec" style="margin-top:10px" onclick="telaSuporte()">Voltar ao Suporte</button>
+    </div>`);
+}
+async function enviarSuporteTexto(tipo, btn){
+  if(enviandoSuporte) return;
+  if(!usuarioAtual || !db){ toast("Entre na sua conta primeiro"); return; }
+  const campo = document.getElementById("suporte-texto");
+  const texto = campo ? campo.value.trim() : "";
+  if(!texto){ toast("Escreve o texto primeiro"); return; }
+  enviandoSuporte = true; if(btn) btn.disabled = true;
+  const anexo = anexoSuporte[tipo];
+  try{
+    if(tipo === "denuncia"){
+      /* mesma forma da denuncia de obra + anexo/nome/usuario */
+      await db.collection("denuncias").add({...dadosContaSuporte(),
+        obraId:"", livro:"", autora:"", motivo:"suporte",
+        texto:texto.slice(0,2000),
+        prova:anexo ? anexo.dataUrl : "", provaNome:anexo ? anexo.nome : "",
+        anexo:anexo ? anexo.dataUrl : "", anexoNome:anexo ? anexo.nome : "",
+        status:"pendente",
+        criadoEm:firebase.firestore.FieldValue.serverTimestamp()});
+    }else{
+      await db.collection("relatorios").add({...dadosContaSuporte(),
+        tipo, texto:texto.slice(0,2000),
+        anexo:anexo ? anexo.dataUrl : "", anexoNome:anexo ? anexo.nome : "",
+        status:"pendente",
+        criadoEm:firebase.firestore.FieldValue.serverTimestamp()});
+    }
+  }catch(e){ enviandoSuporte=false; if(btn) btn.disabled=false;
+    toast("Não consegui enviar. Tenta de novo"); return; }
+  enviandoSuporte = false; anexoSuporte[tipo] = null;
+  const rotulo = tipo==="denuncia" ? "Denúncia enviada"
+    : tipo==="bug" ? "Bug relatado" : "Sugestão enviada";
+  mostrar(`
+    <div class="card" style="text-align:center;padding:34px 22px;margin-top:30px">
+      <div class="avatar" style="background:var(--grad);width:72px;height:72px;font-size:32px;margin:0 auto">✓</div>
+      <h3 style="margin:16px 0 6px;font-size:22px">${rotulo}</h3>
+      <p class="muted" style="line-height:1.6">A moderação recebeu. A resposta cai em Suporte → Respostas.</p>
+      <button class="btn" style="margin-top:14px" onclick="telaSuporte('respostas')">Ver respostas</button>
+      <button class="btn sec" style="margin-top:10px" onclick="telaSuporte()">Voltar ao Suporte</button>
+    </div>`);
+}
+async function telaSuporteRespostas(){
+  mostrar(`<button class="voltar" onclick="telaSuporte()">← Suporte</button>
+    <h2 style="margin-top:0">Respostas</h2>
+    <div class="lista" id="suporte-respostas"><p class="muted">Carregando…</p></div>`);
+  const el = document.getElementById("suporte-respostas");
+  if(!usuarioAtual || !db){ if(el) el.innerHTML='<p class="muted">Entre na sua conta primeiro.</p>'; return; }
+  const uid = usuarioAtual.uid;
+  const busca = async colecao=>{
+    try{
+      const snap = await db.collection(colecao).where("uid","==",uid)
+        .orderBy("criadoEm","desc").limit(20).get();
+      return snap.docs.map(d=>({id:d.id, colecao, ...(d.data()||{})}));
+    }catch(e){
+      try{
+        const snap = await db.collection(colecao).where("uid","==",uid).limit(20).get();
+        return snap.docs.map(d=>({id:d.id, colecao, ...(d.data()||{})}));
+      }catch(e2){ return []; }
+    }
+  };
+  const [pedidos, relatorios, denuncias] = await Promise.all(
+    [busca("suportePedidos"), busca("relatorios"), busca("denuncias")]);
+  if(!el || !document.getElementById("suporte-respostas")) return;
+  const quando = x=> x.criadoEm && x.criadoEm.toMillis ? x.criadoEm.toMillis() : 0;
+  const tudo = [...pedidos, ...relatorios, ...denuncias]
+    .sort((a,b)=>quando(b)-quando(a));
+  const rotulos = {premium:"Pedido de Premium", renovacao:"Renovação Premium",
+    bug:"Relato de bug", sugestao:"Sugestão"};
+  const statusTxt = st=> st==="pendente" ? "Pendente — a moderação está analisando"
+    : st==="ativado" || st==="ativada" ? "Premium ativado ✓"
+    : st==="recusado" || st==="recusada" ? "Recusado"
+    : st==="resolvida" || st==="resolvido" ? "Resolvido ✓" : esc(st||"pendente");
+  el.innerHTML = tudo.length ? tudo.map(x=>{
+    const titulo = x.colecao==="denuncias"
+      ? "Denúncia" + (x.livro ? " — "+esc(x.livro) : "")
+      : (rotulos[x.tipo] || "Pedido ao suporte");
+    const resposta = x.resposta || x.respostaTexto || "";
+    const anexoResp = provaUrlSegura(x.respostaAnexo || x.respostaImagem || "");
+    const data = quando(x) ? new Date(quando(x)).toLocaleDateString("pt-BR") : "";
+    return `<div class="item"><div style="flex:1;min-width:0">
+      <h4>${titulo}</h4>
+      <p>${statusTxt(x.status)}${data ? " · "+data : ""}</p>
+      ${x.texto ? `<p class="muted" style="overflow-wrap:anywhere">${esc(String(x.texto).slice(0,300))}</p>` : ""}
+      ${resposta ? `<p style="overflow-wrap:anywhere"><b>Moderação:</b> ${esc(resposta)}</p>` : ""}
+      ${anexoResp ? `<img src="${anexoResp}" alt="Anexo da moderação" style="width:100%;max-width:340px;border-radius:12px;margin-top:8px;display:block">` : ""}
+    </div></div>`;
+  }).join("") : '<p class="muted">Você ainda não mandou nada pro suporte. Quando mandar, a resposta da moderação aparece aqui.</p>';
 }
 
 /* ============ LIVROS (gratis / Premium) ============ */
@@ -2712,18 +2925,17 @@ async function telaPerfil(){
         <button class="switch ${leituraOfflineLigada() ? "ligado" : ""}" onclick="alternarPrefOffline()"></button></div>
     </div>
 
-    ${ehAdmin ? `
-    <h2>Administração</h2>
-    <button class="item" style="width:100%;text-align:left" onclick="telaGestao()">
-      <div style="flex:1"><h4>Gestão do Arcus</h4><p>Assinantes, usuários, denúncias e códigos Premium</p></div>
-      <span class="badge" id="badge-gestao-obras" hidden title="Obras aguardando aprovação"></span>
-      <span style="font-size:20px;color:var(--muted)">›</span>
-    </button>` : ""}
     <h2>Suporte</h2>
+    <div class="lista">
+    <button class="item" style="width:100%;text-align:left" onclick="telaSuporte()">
+      <div style="flex:1"><h4>Suporte</h4><p>Premium por Pix, denúncia, bug, sugestão e respostas da moderação</p></div>
+      <span style="font-size:20px;color:var(--muted)">›</span>
+    </button>
     <button class="item" style="width:100%;text-align:left" onclick="telaMinhasDenuncias()">
       <div style="flex:1"><h4>Minhas denúncias</h4><p>Acompanha o andamento das denúncias que você enviou</p></div>
       <span style="font-size:20px;color:var(--muted)">›</span>
     </button>
+    </div>
     <a class="item" style="text-decoration:none;color:var(--text)" target="_blank" rel="noopener noreferrer" href="https://wa.me/5592995010643?text=Oi!%20Preciso%20de%20ajuda%20com%20o%20Arcus">
       <div style="flex:1"><h4>Falar com a moderação</h4><p>Chama no WhatsApp que a gente responde</p></div>
       <span style="font-size:20px;color:var(--muted)">›</span>
@@ -2734,7 +2946,6 @@ async function telaPerfil(){
     <button class="btn sec" style="width:100%;margin-top:10px;color:#fca5a5" onclick="sairConta()">Sair da conta</button>
     <p class="aviso">Conta, perfil, estante, progresso e rascunhos ficam salvos na nuvem.</p>
   `);
-  if(ehAdmin && window.atualizarBolinhaGestao) atualizarBolinhaGestao();
 }
 /* Detalhes da conta: paginas lidas, livros completos e obras lancadas.
    Saiu do balao do perfil (limpo, estilo Instagram) pra pagina propria. */
@@ -7025,7 +7236,7 @@ virarPagina = async dir => {
     telaAtual.capitulo = capituloAtual; telaAtual.pagina = paginaAtual; salvarTela();
   }
 };
-["telaEditarPerfil","telaGestao","telaAssinar","telaBusca","telaNotificacoes","telaNovaObra",
+["telaEditarPerfil","telaGestao","telaAssinar","telaSuporte","telaBusca","telaNotificacoes","telaNovaObra",
  "telaListaSeguindo","telaListaSeguidores","telaPagamentosEstudio","verTudoObras"].forEach(nome => {
   if(typeof window[nome] !== "function") return;
   const antes = window[nome];
@@ -10156,7 +10367,7 @@ telaPerfilAutora = async nick => {
     registrarNav13("aba:"+nome,[nome]);
   };
   ["telaLivro","telaPerfilAutora","telaLeitor","telaObra","telaEditorCapitulo",
-   "telaComentarios","telaBusca","telaAssinar","telaGestao","telaEditarPerfil",
+   "telaComentarios","telaBusca","telaAssinar","telaSuporte","telaGestao","telaEditarPerfil",
    "telaGestaoContas","telaGestaoObras","revisar",
    "telaNovaObra","telaNotificacoes","telaListaSeguindo","telaListaSeguidores",
    "telaPagamentosEstudio","verTudoObras","telaDenuncia","telaPersonagens",
