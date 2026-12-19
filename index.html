@@ -9,7 +9,7 @@
 <meta name="theme-color" content="#17102b">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.googleusercontent.com; connect-src 'self' https://*.workers.dev https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://www.gstatic.com https://arcus-a8967.firebaseapp.com https://apis.google.com; frame-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; child-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; object-src 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com">
-<script>window.ARCUS_VERSAO = "2026-12-19 14:10";</script>
+<script>window.ARCUS_VERSAO = "2026-12-19 14:20";</script>
 <script>
 /* ===== lote1 XSS: validacao/escape de tudo que vem do Firestore/usuario ===== */
 function escTextoArcus(v){ return String(v==null?"":v).replace(/[&<>"']/g,function(c){
@@ -1116,7 +1116,7 @@ async function carregarPerfil(u){
         /* codigo legado malformado: nao quebra a abertura nem
            concede na tela o que a regra nega; suporte corrige */
         if(!window.__avisoCodigoLegado){ window.__avisoCodigoLegado=true;
-          setTimeout(()=>toast("Seu código Premium precisa de ajuste da moderação. Fala com o suporte no WhatsApp."),600); }
+          setTimeout(()=>toast("Sua assinatura Premium precisa de ajuste da moderação. Fala com o suporte."),600); }
       }
       if(c && c.usadoPor===u.uid){
         premiumJaAssinou = true;
@@ -3425,14 +3425,12 @@ async function telaPerfil(){
       </div>
       ${plano==="premium" ? "" : `<button class="btn" style="margin-top:10px;width:100%" onclick="telaAssinar()">Assinar por R$10/mês</button>`}
     </div>
-    <h2>${plano==="premium" ? "Renovar Premium" : "Ativar Premium"}</h2>
+    <h2>${plano==="premium" ? "Renovar Premium" : "Premium"}</h2>
     <div class="card">
       <p class="muted" style="margin:0 0 12px;line-height:1.55;font-size:14px">${plano==="premium"
-        ? "Recebeu outro código? Insira aqui: os dias que ainda restam somam com os do código novo, você não perde nenhum dia."
-        : "Pagou pelo Pix e recebeu um código da moderação? Insira aqui para desbloquear todos os livros."}</p>
-      <div class="campo"><label>Seu código de ativação</label>
-        <input id="codigo-ativacao" placeholder="Ex.: ARCUS-XXXX" style="text-transform:uppercase"></div>
-      <button class="btn" style="width:100%" onclick="ativarPremium()">${plano==="premium" ? "Renovar somando os dias" : "Ativar plano Premium"}</button>
+        ? "Renove pelo Suporte: pague o Pix, envie o comprovante e a moderação ativa direto na sua conta, somando 1 mês ao vencimento atual."
+        : "Assine pelo Suporte: pague o Pix, envie o comprovante e a moderação ativa o Premium direto na sua conta."}</p>
+      <button class="btn" style="width:100%" onclick="telaAssinar()">${plano==="premium" ? "Renovar pelo Suporte" : "Assinar pelo Suporte"}</button>
     </div>
 
     <h2>Notificações</h2>
@@ -3573,92 +3571,6 @@ async function excluirMinhaConta(){
     toast("Conta excluída");
     location.reload();
   }catch(e){ toast("Não consegui excluir agora — confere a senha/conexão e tenta de novo"); }
-}
-async function ativarPremium(){
-  if(window.__ativandoPremium) return; /* duplo clique nao ativa 2 codigos */
-  window.__ativandoPremium=true;
-  try{ return await ativarPremiumInterna(); }
-  finally{ window.__ativandoPremium=false; }
-}
-async function ativarPremiumInterna(){
-  try{
-    const trava=JSON.parse(localStorage.getItem("arcus_codigo_tentativas")||"{}");
-    if(trava.ate&&trava.ate>Date.now()){
-      toast("Muitas tentativas de código. Espera alguns minutos e tenta de novo"); return; }
-  }catch(e){}
-  const campo=document.getElementById("codigo-ativacao");
-  const codigo = campo.value.trim().toUpperCase();
-  if(!/^ARCUS-[A-Z0-9]{8,12}$/.test(codigo)){ toast("Código inválido. Confere e digita de novo"); return; }
-  if(!usuarioAtual){ toast("Entre na sua conta primeiro"); return; }
-  if(!contaConfirmadaArcus()){
-    toast("Confirme seu e-mail antes de ativar o código — reenvie em Perfil → Configurações"); return; }
-  const uid = usuarioAtual.uid, ref = db.collection("codigos").doc(codigo);
-  let somou=0, anteriorSumiu=false;
-  let restanteOutroTipo=false;
-  try{
-    await db.runTransaction(async t=>{
-      const c = await t.get(ref);
-      if(!c.exists || c.data().usadoPor || c.data().revogado) throw new Error("usado");
-      const uRef=db.collection("usuarios").doc(uid);
-      const u=await t.get(uRef);
-      const anterior=u.exists?(u.data().codigo||""):"";
-      let restante=0;
-      if(anterior && anterior!==codigo){
-        const a=await t.get(db.collection("codigos").doc(anterior));
-        if(!a.exists) anteriorSumiu=true;
-        const dadosAnt=a.exists?(a.data()||{}):{};
-        const tipoAnt=(dadosAnt.valor===undefined||dadosAnt.valor===null||Number(dadosAnt.valor)>0)?"pago":"cortesia";
-        const tipoNovo=(c.data().valor===undefined||c.data().valor===null||Number(c.data().valor)>0)?"pago":"cortesia";
-        if(tipoAnt!==tipoNovo){
-          restanteOutroTipo=true;
-          const fimAnt=a.exists&&a.data().usadoEm?a.data().usadoEm.toMillis()+(Number(a.data().dias)||0)*86400000:0;
-          if(fimAnt>Date.now()&&window.__confirmouTrocaTipoCodigo!==codigo)
-            throw new Error("tipo-diferente");
-        }
-        if(a.exists && a.data().usadoPor===uid && a.data().usadoEm && !a.data().revogado && tipoAnt===tipoNovo){
-          const fim=a.data().usadoEm.toMillis()+(Number(a.data().dias)||0)*86400000;
-          /* fracao de dia nao se perde: arredonda pra cima
-             (regra permite restante+1) */
-          restante=Math.max(0,Math.ceil((fim-Date.now())/86400000));
-        }
-      }
-      somou=restante;
-      const diasBase=Math.max(1,Number(c.data().dias)||30);
-      if(diasBase+restante>366) throw new Error("soma-grande");
-      /* receitaDias = dias pagos deste codigo (bolo); dias = validade
-         total com o restante somado, pra ninguem perder dia ja pago */
-      t.update(ref, {usadoPor:uid, usadoEm:firebase.firestore.FieldValue.serverTimestamp(),
-        dias:diasBase+restante, receitaDias:diasBase});
-      let aparelhoId="";
-      try{ aparelhoId=localStorage.getItem("arcus_aparelho_id")||"";
-        if(!aparelhoId){ aparelhoId="ap-"+Date.now().toString(36)
-          +Math.random().toString(36).slice(2,10);
-          localStorage.setItem("arcus_aparelho_id",aparelhoId); } }catch(e){}
-      if(u.exists) t.set(uRef, {codigo, aparelhoPremium:aparelhoId}, {merge:true});
-      else t.set(uRef, {email:usuarioAtual.email||"",nome:meuNome||"usuario",
-        usuario:meuUsuario||"usuario",plano:"gratis",codigo,
-        aparelhoPremium:aparelhoId,ultimoAcesso:Date.now()});
-    });
-    await carregarPerfil(usuarioAtual); telaPerfil();
-    toast((somou>0 ? "Premium renovado! Somei os "+somou+" dias que ainda restavam" : "Premium ativado!")
-      +(restanteOutroTipo?" (dias restantes do outro tipo — cortesia/pago — não somam)":"")
-      +(anteriorSumiu?" (o código anterior não foi encontrado no banco; se restavam dias, fala com o suporte)":""));
-  }catch(e){
-    if(e.message!=="tipo-diferente"&&e.message!=="soma-grande") try{
-      const trava=JSON.parse(localStorage.getItem("arcus_codigo_tentativas")||"{}");
-      trava.n=(trava.n||0)+1;
-      if(trava.n>=5){ trava.ate=Date.now()+10*60*1000; trava.n=0; }
-      localStorage.setItem("arcus_codigo_tentativas",JSON.stringify(trava));
-    }catch(_){}
-    if(e.message==="tipo-diferente"){
-      if(confirm("Você ainda tem dias de outro tipo (cortesia/pago) que não somam com este código e seriam perdidos. Ativar mesmo assim?")){
-        window.__confirmouTrocaTipoCodigo=codigo; return ativarPremiumInterna();
-      }
-      toast("Ativação cancelada — código não foi usado"); return;
-    }
-    toast(e.message==="usado" ? "Código inexistente, já usado ou revogado"
-      : e.message==="soma-grande" ? "Você já tem dias demais acumulados — ativa este código quando faltar menos de um ano"
-      : "Não consegui ativar. Tenta de novo"); }
 }
 function trocarFonteApp(f){
   fonteApp = f;
@@ -3846,7 +3758,7 @@ async function carregarGestao(forcar){
   if(!ehAdmin) return;
   if(gestaoEmVoo) return gestaoEmVoo;
   if(!forcar&&Date.now()-gestaoCarregadaEm<30000
-     &&document.getElementById("g-codigos")) return;
+     &&document.getElementById("g-denuncias")) return;
   if(forcar) window.__gestaoForcar=true;
   gestaoEmVoo=carregarGestaoReal().finally(()=>{ gestaoEmVoo=null;
     gestaoCarregadaEm=Date.now(); });
@@ -4065,8 +3977,6 @@ function telaGestao(){
   mostrar(`
     <button class="voltar" onclick="telaPerfil()">← Perfil</button>
     <h2 style="margin-top:0">Gestão do Arcus</h2>
-    <h2>Códigos e Premium criados</h2>
-    <div class="lista" id="g-codigos">${cacheHtmlGestao.codigos || '<div class="girando" style="margin:10px auto"></div>'}</div>
     <h2>Denúncias recebidas</h2>
     <div class="lista" id="g-denuncias">${cacheHtmlGestao.denuncias}</div>
     <button class="item" style="width:100%;text-align:left;margin-top:22px" onclick="telaGestaoContas()">
@@ -4076,108 +3986,11 @@ function telaGestao(){
     <h2>Pagamentos do mês</h2>
     <p class="muted" style="font-size:13.5px;line-height:1.55">O Arcus calcula sozinho: 60% das assinaturas são das autoras, divididos pelas páginas lidas de cada uma no mês (dia 1 ao último dia); 40% ficam com a plataforma. O pagamento é feito a partir do dia 5 do mês seguinte, com baixa e comprovante. Só você e a Nicoly veem este ranking.</p>
     <div class="lista" id="g-pagamentos">${cacheHtmlGestao.pagamentos || '<div class="girando" style="margin:10px auto"></div>'}</div>
-    <h2>Criar novo usuário Premium</h2>
-    <div class="card">
-      <div class="campo"><label>Nome da pessoa</label><input id="novo-usuario-nome" placeholder="Ex.: usuario"></div>
-      <div class="campo"><label>E-mail ou WhatsApp</label><input id="novo-usuario-contato" placeholder="Ex.: (92) 99999-9999"></div>
-      <div class="campo"><label>Validade do plano (dias)</label>
-        <input id="novo-usuario-dias" type="number" value="30" min="1" max="30">
-        <p class="muted" style="font-size:12.5px;margin:6px 0 0">Padrão 30 dias. Edite à vontade — para um teste, por exemplo, coloque 7.</p>
-      </div>
-      <div class="campo"><label>Valor pago (R$)</label>
-        <input id="novo-usuario-valor" type="number" value="10" min="0" step="0.01">
-        <p class="muted" style="font-size:12.5px;margin:6px 0 0">É esse valor que entra no bolo das autoras. Cortesia ou teste: coloque 0.</p>
-      </div>
-      <button class="btn" style="width:100%" onclick="criarUsuarioPremium()">Criar usuário e gerar mensagem</button>
-      <div id="mensagem-pronta"></div>
-    </div>
-
-    <h2>Código Premium avulso</h2>
-    <div class="card">
-      <p class="muted" style="margin:0 0 12px;line-height:1.55;font-size:14px">Só o código, sem cadastrar a pessoa.</p>
-      <div class="campo"><label>Validade (dias)</label><input id="codigo-avulso-dias" type="number" value="30" min="1" max="30"></div>
-      <div class="campo"><label>Valor pago (R$)</label><input id="codigo-avulso-valor" type="number" value="10" min="0" step="0.01">
-      <p class="muted" style="font-size:12.5px;margin:6px 0 0">Cortesia ou teste: coloque 0 para não entrar no bolo das autoras.</p></div>
-      <div id="codigo-gerado"></div>
-      <button class="btn sec" style="width:100%" onclick="gerarCodigoPremium()">Gerar código Premium</button>
-    </div>
-
     <h2>Obras aguardando análise</h2>
     <p class="muted" style="font-size:13.5px;line-height:1.55">Obra Premium só sobe depois da análise da moderação (Henrique e Nicoly). Sem análise, ela continua aguardando — nada é aprovado sozinho.</p>
     <p class="muted" style="font-size:14px;line-height:1.55">Nenhuma obra aguardando análise.</p>
   `);
   carregarGestao();
-}
-async function criarUsuarioPremium(){
-  const nome = document.getElementById("novo-usuario-nome").value.trim();
-  const contato = document.getElementById("novo-usuario-contato").value.trim();
-  const dias = document.getElementById("novo-usuario-dias").value || 30;
-  if(!nome){ toast("Coloca o nome da pessoa primeiro"); return; }
-  const validade = Math.min(30, Math.max(1, parseInt(dias)||30));
-  const valorTxt=document.getElementById("novo-usuario-valor").value.trim();
-  if(valorTxt===""){
-    if(!confirm("Valor vazio vira cortesia/teste (R$ 0, não entra no bolo). Continuar assim?")) return;
-  }
-  const valor = Math.min(100, Math.max(0, parseFloat(valorTxt.replace(",","."))||0));
-  const codigo = await salvarCodigo(validade, nome, contato, valor); if(!codigo) return;
-  const hoje = new Date();
-  const vencimento = new Date(hoje.getTime() + validade*24*60*60*1000);
-  const fmt = d => d.toLocaleDateString("pt-BR");
-  const mensagem = "Oi, " + nome + "! Parabéns por ter adquirido o plano Premium do Arcus. Seja bem-vindo(a)! Que a sua jornada de leitura e/ou escrita seja extraordinária — desejamos tudo de bom.\n\nSeu código de ativação é:\n*" + codigo + "*\n\nData da aquisição: " + fmt(hoje) + "\nValidade: " + validade + " dias a partir da ativação\nVencimento: " + fmt(vencimento) + " (ativando hoje)\n\nÉ só entrar no Arcus, ir em Perfil e inserir o código em Ativar Premium:\nhttps://henryshop.github.io/Arcus/\n\nBoa leitura!";
-  document.getElementById("mensagem-pronta").innerHTML =
-    '<div class="campo" style="margin-top:16px"><label>Mensagem pronta para ' + esc(nome) + (contato ? " (" + esc(contato) + ")" : "") + '</label>' +
-    '<textarea id="texto-mensagem" rows="11" readonly></textarea></div>' +
-    '<button class="btn" style="width:100%" onclick="copiarMensagem()">Copiar mensagem</button>';
-  document.getElementById("texto-mensagem").value = mensagem;
-  toast("Código salvo e mensagem gerada");
-  carregarGestao(true);
-}
-async function copiarMensagem(){
-  const campo = document.getElementById("texto-mensagem");
-  campo.select();
-  let ok=false;
-  try{ if(navigator.clipboard){ await navigator.clipboard.writeText(campo.value); ok=true; } }
-  catch(e){}
-  if(!ok){ try{ ok=document.execCommand("copy"); }catch(e){} }
-  toast(ok?"Mensagem copiada":"Não consegui copiar — seleciona o texto e copia na mão");
-}
-async function salvarCodigo(dias, nome, contato, valor){
-  dias=Math.min(30,Math.max(1,parseInt(dias)||30));
-  valor=Math.min(100,Math.max(0,Number(valor)||0));
-  const letras = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
-  let codigo="";
-  try{
-    for(let tent=0;tent<5&&!codigo;tent++){
-      const cand="ARCUS-" + Array.from(crypto.getRandomValues(new Uint8Array(12)), n=>letras[n%letras.length]).join("");
-      try{
-        await db.runTransaction(async tx=>{
-          const ref=db.collection("codigos").doc(cand);
-          if((await tx.get(ref)).exists) throw new Error("codigo-colidiu");
-          tx.set(ref,{dias, valor, usadoPor:null, usadoEm:null,
-            criadoEm:firebase.firestore.FieldValue.serverTimestamp()});
-        });
-        codigo=cand;
-      }catch(e){ if(!e||e.message!=="codigo-colidiu") throw e; }
-    }
-    if(!codigo) throw new Error("codigo-colidiu");
-    if(nome||contato) await db.collection("codigosPrivado").doc(codigo)
-      .set({nome:nome||"", contato:contato||""});
-    await registrarAuditoriaAdmin("codigo-criado","ARCUS-••••"+codigo.slice(-4),dias+" dias · R$ "+valor);
-    return codigo;
-  }catch(e){ toast("Não salvou. Entre com a conta de admin e confira as regras"); return null; }
-}
-async function gerarCodigoPremium(){
-  const dias = Math.min(30, Math.max(1, parseInt(document.getElementById("codigo-avulso-dias").value)||30));
-  const valorTxtAvulso=document.getElementById("codigo-avulso-valor").value.trim();
-  if(valorTxtAvulso===""){
-    if(!confirm("Valor vazio vira cortesia/teste (R$ 0, não entra no bolo). Continuar assim?")) return;
-  }
-  const valor = Math.min(100, Math.max(0, parseFloat(valorTxtAvulso.replace(",","."))||0));
-  const codigo = await salvarCodigo(dias, "", "", valor); if(!codigo) return;
-  document.getElementById("codigo-gerado").innerHTML =
-    '<div class="card" style="text-align:center;margin-bottom:12px"><b style="font-size:20px">' + codigo + '</b><p class="muted" style="margin:4px 0 0;font-size:13px">Válido por '+dias+' dias a partir da ativação</p></div>';
-  toast("Código gerado");
-  carregarGestao(true);
 }
 function telaRecuperarSenha(){
   document.getElementById("topo").style.display = "none";
