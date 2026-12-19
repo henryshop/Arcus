@@ -9,7 +9,7 @@
 <meta name="theme-color" content="#17102b">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.googleusercontent.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://www.gstatic.com https://arcus-a8967.firebaseapp.com https://apis.google.com; frame-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; child-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; object-src 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com">
-<script>window.ARCUS_VERSAO = "2026-12-19 00:05";</script>
+<script>window.ARCUS_VERSAO = "2026-12-19 00:12";</script>
 <script>
 /* ===== lote1 XSS: validacao/escape de tudo que vem do Firestore/usuario ===== */
 function escTextoArcus(v){ return String(v==null?"":v).replace(/[&<>"']/g,function(c){
@@ -12124,8 +12124,13 @@ telaPerfilAutora = async nick => {
   }
 
   /* lote1 selecao: botao tres pontinhos junto a selecao + menu
-     Copiar/Recortar/Selecionar tudo (so a pagina atual: e a
-     pagina que a pessoa esta vendo -- decisao do Henrique) */
+     Abrir teclado/Copiar/Recortar/Selecionar tudo (so a pagina
+     atual: e a pagina que a pessoa esta vendo -- decisao do
+     Henrique). Selecionar segurando desce o teclado (a tela
+     expande pra selecionar a pagina toda), mas apagar so um
+     pedaco do paragrafo pede o teclado de volta SEM perder a
+     selecao: Abrir teclado refoca o campo oculto com a mesma
+     selecao no modelo e no textarea. */
   let menuSelecaoAberto=false, selecaoTudoEditor=null, posicaoMenuSelecaoEditor=null;
   function tudoSelecionadoEditor(){
     const sel=selecaoEditor();
@@ -12170,6 +12175,21 @@ telaPerfilAutora = async nick => {
     menuSelecaoAberto=false;
     const sel=selecaoEditor();
     const contextoSel={obra:obraEditorAtual,cap:capituloEditorAtual};
+    if(acao==="teclado"){
+      /* sincrono dentro do toque: focar depois de um await perde
+         o gesto e o Chrome Android nao sobe o teclado. A selecao
+         nao muda (selIni/selFim intactos); sincronizarOculto
+         poe a mesma selecao no textarea focado, entao o apagar
+         do teclado tira so o trecho selecionado. Ja focado mas
+         com o teclado descido (voltar do sistema): blur+focus
+         no mesmo gesto e o que faz ele subir de novo. */
+      mostrarAlcaEditor=sel.fim>sel.ini;
+      const taTeclado=campoOcultoEditor();
+      if(taTeclado&&document.activeElement===taTeclado&&!tecladoAbertoEditor)
+        taTeclado.blur();
+      sincronizarOculto(true); desenharFolhaEditor();
+      return;
+    }
     if(acao==="tudo"){
       /* selecionar tudo = so a pagina atual, nunca o capitulo
          inteiro: copiar/recortar/B-I-U/digitar agem na pagina */
@@ -12246,7 +12266,7 @@ telaPerfilAutora = async nick => {
       menu.style.cssText="position:absolute;left:0;top:44px;min-width:190px;background:#241547;"
         +"border:1px solid rgba(167,139,250,.55);border-radius:14px;padding:6px;"
         +"box-shadow:0 16px 34px rgba(0,0,0,.45);display:none";
-      [["copiar","Copiar"],["recortar","Recortar"],["tudo","Selecionar tudo"]].forEach(par=>{
+      [["teclado","Abrir teclado"],["copiar","Copiar"],["recortar","Recortar"],["tudo","Selecionar tudo"]].forEach(par=>{
         const item=document.createElement("button");
         item.type="button"; item.textContent=par[1];
         item.style.cssText="display:block;width:100%;text-align:left;background:none;border:none;"
@@ -12318,8 +12338,8 @@ telaPerfilAutora = async nick => {
       const folhaRect=folha.getBoundingClientRect();
       const topoWrap=parseFloat(wrap.style.top)||0;
       const fundoVisivel=vvMenu?vvMenu.height:window.innerHeight;
-      menu.style.top=(folhaRect.top+topoWrap+48+160>fundoVisivel
-        ?"-156px":"48px");
+      menu.style.top=(folhaRect.top+topoWrap+48+192>fundoVisivel
+        ?"-188px":"48px");
       const esqWrap=parseFloat(wrap.style.left)||0;
       menu.style.left=(esqWrap+196>largCaixa?"-158px":"0"); }
   }
