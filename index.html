@@ -9,7 +9,7 @@
 <meta name="theme-color" content="#17102b">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.googleusercontent.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://www.gstatic.com https://arcus-a8967.firebaseapp.com https://apis.google.com; frame-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; child-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; object-src 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com">
-<script>window.ARCUS_VERSAO = "2026-12-19 00:55";</script>
+<script>window.ARCUS_VERSAO = "2026-12-19 01:05";</script>
 <script>
 /* ===== lote1 XSS: validacao/escape de tudo que vem do Firestore/usuario ===== */
 function escTextoArcus(v){ return String(v==null?"":v).replace(/[&<>"']/g,function(c){
@@ -344,17 +344,23 @@ let dentroDoApp = false;
 /* ===== FIREBASE ARCUS ===== */
 let auth=null, db=null;
 try{
-firebase.initializeApp({
+/* app nomeado: a sessao do Arcus fica isolada do app Firebase
+   padrao na mesma origem. A Gestao antiga (cache/aba aberta)
+   usava o padrao e o signOut de conta nao-admin dela derrubava
+   a conta logada aqui; a Gestao atual ja usa "arcus-gestao".
+   Persistencia LOCAL e o padrao do Auth web: pedir de novo na
+   abertura, sem esperar, so criava corrida com a restauracao;
+   os caminhos de login pedem e esperam antes de entrar. */
+const appArcus = firebase.initializeApp({
   apiKey: "AIzaSyDCWx72kTS70LkC23t7qCSQtuZmO9wE5pk",
   authDomain: "arcus-a8967.firebaseapp.com",
   projectId: "arcus-a8967",
   storageBucket: "arcus-a8967.firebasestorage.app",
   messagingSenderId: "347206849774",
   appId: "1:347206849774:web:b19b125abde5e7eaa0cfff"
-});
-auth = firebase.auth();
-try{ auth.setPersistence(firebase.auth.Auth.Persistence.LOCAL).catch(function(){}); }catch(e){}
-db = firebase.firestore();
+}, "arcus-app");
+auth = appArcus.auth();
+db = appArcus.firestore();
 try{ db.enablePersistence({synchronizeTabs:true}).catch(function(){}); }catch(e){}
 }catch(e){ console.log("Firebase indisponivel", e); }
 const ADMINS = ["henryfigueira539@gmail.com", "nicolybastos09@gmail.com"];
@@ -689,13 +695,13 @@ if(auth) auth.onAuthStateChanged(async u=>{
        boot; deslogado de verdade (sair apaga a pista) cai no
        login na hora, e quem ja estava dentro idem. */
     if(!dentroDoApp && !sessaoRestaurada && temSessaoSalvaArcus()
-       && Date.now()-bootAuthEm<6000){
+       && Date.now()-bootAuthEm<15000){
       clearTimeout(timerLoginBoot);
       timerLoginBoot=setTimeout(()=>{
         if(!usuarioAtual && !dentroDoApp){
           sessaoRestaurada = true; telaLogin();
         }
-      }, Math.max(0,6000-(Date.now()-bootAuthEm)));
+      }, Math.max(0,15000-(Date.now()-bootAuthEm)));
       return;
     }
     /* null transitorio com app aberto (reload/update/token)
@@ -706,7 +712,7 @@ if(auth) auth.onAuthStateChanged(async u=>{
         if(!usuarioAtual && dentroDoApp && !window.__arcusSaindo){
           dentroDoApp=false; sessaoRestaurada=true; telaLogin();
         }
-      },6000);
+      },15000);
       return;
     }
     if(dentroDoApp || !sessaoRestaurada){ dentroDoApp = false; sessaoRestaurada = true; telaLogin(); }
@@ -732,7 +738,7 @@ if(auth) auth.onAuthStateChanged(async u=>{
     meuNome = cache.nome; meuUsuario = cache.usuario; premiumAte = cache.premiumAte; premiumOrigem = cache.premiumOrigem || (ehAdmin?"admin":""); minhaFoto = cache.foto || ""; minhaBio = normalizarBio(cache.bio||""); if(cache.banner) meuBanner = cache.banner;
     /* cache nao concede Premium sem prazo nem ignora bloqueio
        conhecido: Premium de cache so com validade futura */
-    plano = ehAdmin || (cache.plano==="premium" && premiumAte && premiumAte>Date.now() && cache.premiumConfirmadoEm && Date.now()-cache.premiumConfirmadoEm<24*3600*1000) ? "premium" : "gratis";
+    plano = ehAdmin || (cache.plano==="premium" && (!premiumAte || premiumAte>Date.now()) && cache.premiumConfirmadoEm && Date.now()-cache.premiumConfirmadoEm<24*3600*1000) ? "premium" : "gratis";
     if(cache.bloqueio && !ehAdmin){ bloqueioConta=cache.bloqueio; telaContaBloqueada(); }
     else if(!dentroDoApp) entrarApp();
   }
@@ -843,6 +849,7 @@ const app = document.getElementById("app");
 let geracaoPerfil=0;
 async function carregarPerfil(u){
   const minhaGeracaoPerfil=++geracaoPerfil;
+  const planoAntesPerfil=plano;
   ehAdmin = ehAdminDe(u); if(ehAdmin) plano = "premium";
   if(!meuNome || meuNome==="Leitor(a)") meuNome = u.displayName || "Leitor(a)";
   try{
@@ -948,9 +955,17 @@ async function carregarPerfil(u){
          && diasCodigo>=1 && diasCodigo<=366){
         const fim = usadoEmMs + diasCodigo*86400000;
         if(fim > Date.now()){
-          /* codigo vale em 1 aparelho: outro aparelho nao concede */
+          premiumAte=fim;
+          /* codigo ativado no app vale em 1 aparelho; ativacao
+             direta da Gestao (plano premium / origem gestao)
+             vale na conta, em qualquer aparelho -- a trava do
+             aparelho antigo derrubava o Premium que a Nicoly
+             ativou no Pedido (ativacao antiga nao limpava o
+             aparelho nem gravava plano) */
           let aparelhoLocal=""; try{ aparelhoLocal=localStorage.getItem("arcus_aparelho_id")||""; }catch(e){}
-          if(!ehAdmin && d.aparelhoPremium && aparelhoLocal!==d.aparelhoPremium){
+          if(!ehAdmin && d.plano!=="premium" && d.premiumOrigem!=="gestao"
+             && c.origem!=="gestao"
+             && d.aparelhoPremium && aparelhoLocal!==d.aparelhoPremium){
             plano="gratis"; premiumAte=0; premiumOrigem="";
             if(!window.__avisoAparelhoPremium){ window.__avisoAparelhoPremium=true;
               setTimeout(()=>toast("Este Premium está ativo em outro aparelho. Fala com o suporte pra trocar de aparelho."),600); }
@@ -990,6 +1005,11 @@ async function carregarPerfil(u){
     /* bloqueio/plano que so chegaram depois do cache (race de 4s)
        valem na hora, sem esperar a proxima abertura */
     if(usuarioAtual && usuarioAtual.uid===u.uid && bloqueioConta && !ehAdmin) telaContaBloqueada();
+    /* leitura que terminou depois da corrida de 4s do login:
+       plano mudou tarde, tela repinta sem sair/entrar */
+    else if(usuarioAtual && usuarioAtual.uid===u.uid && dentroDoApp
+       && planoAntesPerfil!==plano && window.__aposCarregarDados)
+      __aposCarregarDados();
   }catch(e){}
 }
 let nuvemTimer = null;
@@ -2125,7 +2145,7 @@ async function sessaoSuporte(){
        e Respostas dizia "Entre na sua conta" logado. */
     const temPista=(typeof usuarioAtual!=="undefined"&&usuarioAtual&&usuarioAtual.uid)
       ||(function(){try{return !!localStorage.getItem("arcus_ultima_conta")}catch(e){return false}})();
-    const espera=temPista?6000:800;
+    const espera=temPista?15000:800;
     u=await new Promise(res=>{
       let fim=false,off=null;
       const done=v=>{if(!fim){fim=true;clearInterval(iv);
@@ -2137,8 +2157,8 @@ async function sessaoSuporte(){
   }
   if(!u) return null;
   usuarioAtual=u;
-  if(!db&&typeof firebase!=="undefined"&&firebase.firestore){
-    try{db=firebase.firestore()}catch(e){}
+  if(!db&&auth&&auth.app&&auth.app.firestore){
+    try{db=auth.app.firestore()}catch(e){}
   }
   return db?u:null;
 }
@@ -16479,7 +16499,7 @@ telaPerfilAutora = async nick => {
       premiumAte=perfil.premiumAte||0;
       /* Premium offline so com confirmacao recente (24h, igual ao cache online):
          revogado nao le pago pra sempre do cache */
-      plano=(perfil.plano==="premium"&&premiumAte&&premiumAte>Date.now()
+      plano=(perfil.plano==="premium"&&(!premiumAte||premiumAte>Date.now())
         &&perfil.premiumConfirmadoEm
         &&Date.now()-perfil.premiumConfirmadoEm<24*3600*1000)?"premium":"gratis";
       if(typeof carregarLocal==="function") carregarLocal(uid);
@@ -20616,7 +20636,7 @@ function arcusPodePersistirContagem(leituraCompleta){
       var nomeApp="arcusOficialVinculo";
       var app2=null;
       try{ app2=firebase.app(nomeApp); }
-      catch(e){ app2=firebase.initializeApp(firebase.app().options,nomeApp); }
+      catch(e){ app2=firebase.initializeApp(auth.app.options,nomeApp); }
       var cred=await app2.auth().createUserWithEmailAndPassword(email,senha);
       oficialCache.emailVinculado=email;
       oficialCache.authUid=cred.user.uid;

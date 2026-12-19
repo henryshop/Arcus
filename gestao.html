@@ -280,7 +280,7 @@ const NORM={
  codigos:(id,d)=>({id,dias:Number(d.dias)||0,receitaDias:d.receitaDias==null?null:Number(d.receitaDias),
   valor:d.valor===undefined||d.valor===null?null:Number(d.valor),
   usadoPor:d.usadoPor||null,usadoEm:tsMs(d.usadoEm),criadoEm:tsMs(d.criadoEm),
-  vencimentoEm:tsMs(d.vencimentoEm),revogado:!!d.revogado,
+  vencimentoEm:tsMs(d.vencimentoEm),revogado:!!d.revogado,origem:d.origem||"",
   receitaEstornada:!!d.receitaEstornada}),
  obras:(id,d)=>({id,titulo:d.titulo||"Sem título",autora:d.autora||"",autorUid:d.autorUid||"",
   area:d.area==="gratis"?"gratis":"paga",genero:d.genero||"",status:d.status||"rascunho",
@@ -313,7 +313,30 @@ const NORM={
   status:d.status||(d.pago?"pago":"aguardando"),pagoEm:tsMs(d.pagoEm),
   fechadoEm:tsMs(d.fechadoEm),comprovante:d.comprovante||"",pix:d.pix||""})};
 let canceladores=[],ouvindo=false,renderAgendado=0;
+let reparandoAtivacoes=false;
+async function repararAtivacoesGestao(){
+ /* ativacao antiga (antes do plano/aparelho na Gestao) gravou
+    so o codigo: conta com codigo valido da Gestao e plano
+    gratis vira premium na conta, aparelho limpo. So repara
+    quem aponta pro codigo valido dela; revogado/vencido nao. */
+ if(reparandoAtivacoes||!adminAtual||!DB.usuarios.length||!DB.codigos.length)return;
+ const alvos=DB.codigos.filter(c=>c.usadoPor&&!c.revogado&&vencCodigo(c)>Date.now())
+  .map(c=>({c,u:DB.usuarios.find(u=>u.uid===c.usadoPor)}))
+  .filter(x=>x.u&&x.u.codigo===x.c.id&&x.u.plano!=="premium");
+ if(!alvos.length)return;
+ reparandoAtivacoes=true;
+ try{const lote=db.batch();
+  alvos.forEach(({c,u})=>{
+   lote.set(col("usuarios").doc(u.uid),
+    {plano:"premium",aparelhoPremium:"",premiumOrigem:"gestao"},{merge:true});
+   if(c.origem!=="gestao")
+    lote.set(col("codigos").doc(c.id),{origem:"gestao"},{merge:true})});
+  await lote.commit();
+  alvos.forEach(({u})=>auditoria("ativacao-reparada",u.uid,"plano premium + aparelho limpo"));
+ }catch(e){console.log("reparo ativacao",e)}
+ finally{reparandoAtivacoes=false}}
 function aoMudarDados(){
+ repararAtivacoesGestao();
  badges();atualizarAdminUI();
  clearTimeout(renderAgendado);
  renderAgendado=setTimeout(()=>{
@@ -479,7 +502,7 @@ const api={
   try{
    const lote=db.batch();
    lote.update(col("codigos").doc(codigo),{usadoPor:uid,usadoEm:servidor(),
-    dias,receitaDias:dias,vencimentoEm:venc});
+    dias,receitaDias:dias,vencimentoEm:venc,origem:"gestao"});
    /* aparelhoPremium limpo: ativação direta vale no aparelho da pessoa;
       ela trava de novo quando ativar um código pelo app */
    lote.set(col("usuarios").doc(uid),{codigo,aparelhoPremium:"",plano:"premium",premiumOrigem:"gestao"},{merge:true});
