@@ -297,6 +297,7 @@ const NORM={
   catalogo:!!d.catalogo,completo:!!d.completo,paginasCaps:Array.isArray(d.paginasCaps)?d.paginasCaps:[],
   criadoEm:tsMs(d.criadoEm),atualizadoEm:tsMs(d.atualizadoEm),
   moderacaoMotivo:d.moderacaoMotivo||"",moderacaoProva:d.moderacaoProva||"",
+  moderacaoAnexo:d.moderacaoAnexo||"",moderacaoAnexoNome:d.moderacaoAnexoNome||"",
   moderacaoEm:tsMs(d.moderacaoEm),bloqueadoEm:tsMs(d.bloqueadoEm),
   suspensa:!!d.suspensaPorBloqueioConta,textos:[]}),
  denuncias:(id,d)=>({id,uid:d.uid||"",email:d.email||"",obraId:d.obraId||"",
@@ -415,8 +416,9 @@ const api={
   const obra=DB.obras.find(o=>o.id===id);
   if(obra&&obra.catalogo)throw new Error("Obra do catálogo se gerencia pelo catálogo, não pela moderação comum");
   const gravar={status:dados.status,atualizadoEm:Date.now()};
-  if(dados.status==="publicado"){gravar.bloqueadoEm=0;gravar.moderacaoMotivo="";gravar.moderacaoProva=""}
+  if(dados.status==="publicado"){gravar.bloqueadoEm=0;gravar.moderacaoMotivo="";gravar.moderacaoProva="";gravar.moderacaoAnexo="";gravar.moderacaoAnexoNome=""}
   else{gravar.moderacaoMotivo=dados.moderacaoMotivo||"";gravar.moderacaoProva=dados.moderacaoProva||"";
+   gravar.moderacaoAnexo=dados.moderacaoAnexo||"";gravar.moderacaoAnexoNome=dados.moderacaoAnexoNome||"";
    gravar.moderacaoEm=Date.now();if(dados.status==="bloqueado")gravar.bloqueadoEm=Date.now()}
   let mudou="";
   await db.runTransaction(async tx=>{
@@ -444,6 +446,7 @@ const api={
     estado:{publicado:"aprovada",negado:"negada",bloqueado:"bloqueada"}[dados.status],
     obraId:String(id),titulo:obra.titulo,capa:obra.capa||"",
     motivo:gravar.moderacaoMotivo||"",prova:gravar.moderacaoProva||"",
+    anexo:gravar.moderacaoAnexo||"",anexoNome:gravar.moderacaoAnexoNome||"",
     texto:TEXTOS_MOD[dados.status](obra.titulo)});
    if(!ok)toast("Feito, mas a notificação não chegou à autora")}},
  async lerCapitulos(obra){
@@ -1239,7 +1242,7 @@ async function lerObra(id){const o=DB.obras.find(x=>x.id===id);if(!o)return;
   +'<p class="muted">Direitos da obra: <b>'+(o.direitosObra==="original"?"Original da autora — todos os direitos reservados":o.direitosObra==="sem-autoria"?"Não reivindica autoria — permissão/domínio público":"Não informado (obra antiga)")+'</b></p>'
   +(o.moderacaoMotivo?'<p class="muted">Histórico: '+esc(o.moderacaoMotivo)
     +(o.moderacaoEm?" · "+fmtData(o.moderacaoEm):"")
-    +(o.moderacaoProva?" — "+esc(o.moderacaoProva):"")+'</p>':"")
+    +(o.moderacaoProva?" — "+esc(o.moderacaoProva):"")+'</p>'+anexoHtml(o.moderacaoAnexo,o.moderacaoAnexoNome):"")
   +(o.sinopse?'<p><b>Sinopse:</b> '+esc(o.sinopse)+'</p>':"")
   +'<div id="lerCaps"><div class="girando"></div></div>'
   +'<button class="btn ghost" style="width:100%;margin-top:14px" onclick="this.closest(\'.modal-bg\').remove()">Fechar</button></div>';
@@ -1257,22 +1260,29 @@ function pedirMotivo(acao){return new Promise(resolve=>{
  bg.innerHTML='<div class="modal" style="max-width:420px"><h2>'+acao+' obra</h2>'
   +'<p class="muted">A justificativa é obrigatória e vai pra autora.</p>'
   +["Plágio","Cópia","Outros"].map(m=>'<label style="display:flex;gap:10px;align-items:center;padding:11px 4px;font-weight:700;cursor:pointer"><input type="radio" name="mod-motivo" value="'+m+'" style="width:19px;height:19px"> '+m+"</label>").join("")
-  +'<textarea id="mod-prova" rows="3" placeholder="Prova (opcional)" style="margin:10px 0"></textarea>'
+  +'<textarea id="mod-prova" rows="3" placeholder="Prova escrita/link (opcional)" style="margin:10px 0"></textarea>'
+  +'<label class="muted" style="display:block;font-weight:700">Anexo (opcional — foto/print ou PDF)</label>'
+  +'<input type="file" id="mod-anexo" accept="image/*,.pdf" style="margin:8px 0 12px">'
   +'<button class="btn" id="mod-ok" style="width:100%">'+acao+'</button>'
   +'<button class="btn ghost" id="mod-no" style="width:100%;margin-top:10px">Cancelar</button></div>';
  document.body.appendChild(bg);
  bg.querySelector("#mod-no").onclick=()=>{bg.remove();resolve(null)};
- bg.querySelector("#mod-ok").onclick=()=>{
+ bg.querySelector("#mod-ok").onclick=async ev=>{
   const motivo=(bg.querySelector('input[name="mod-motivo"]:checked')||{}).value||"";
   if(!motivo){toast("Escolhe o motivo");return}
   const prova=bg.querySelector("#mod-prova").value.trim();
-  bg.remove();resolve({motivo,prova})}})}
+  ev.currentTarget.disabled=true;
+  try{const f=bg.querySelector("#mod-anexo").files[0];
+   const{url,nome}=await arquivoDataUrl(f,600000,true);
+   bg.remove();resolve({motivo,prova,anexo:url,anexoNome:nome})}
+  catch(err){ev.currentTarget.disabled=false;toast(msgErro(err))}}})}
 async function moderarObra(id,status){const o=DB.obras.find(x=>x.id===id);if(!o)return;
  let dados={status,atualizadoEm:Date.now()};
  if(status==="publicado"){
   if(!confirm('Aprovar e publicar "'+o.titulo+'" de @'+o.autora+"?"))return;
  }else{const extra=await pedirMotivo(status==="negado"?"Negar":"Tirar do ar");
-  if(!extra)return;dados.moderacaoMotivo=extra.motivo;dados.moderacaoProva=extra.prova}
+  if(!extra)return;dados.moderacaoMotivo=extra.motivo;dados.moderacaoProva=extra.prova;
+  dados.moderacaoAnexo=extra.anexo||"";dados.moderacaoAnexoNome=extra.anexoNome||""}
  await api.moderarObra(id,dados);
  toast(status==="publicado"?"Obra aprovada e no ar":status==="negado"?"Obra negada":"Obra tirada do ar");
  render()}

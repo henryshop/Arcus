@@ -9,7 +9,7 @@
 <meta name="theme-color" content="#17102b">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.googleusercontent.com; connect-src 'self' https://*.workers.dev https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://www.gstatic.com https://arcus-a8967.firebaseapp.com https://apis.google.com; frame-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; child-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; object-src 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com">
-<script>window.ARCUS_VERSAO = "2026-12-19 12:50";</script>
+<script>window.ARCUS_VERSAO = "2026-12-19 13:40";</script>
 <script>
 /* ===== lote1 XSS: validacao/escape de tudo que vem do Firestore/usuario ===== */
 function escTextoArcus(v){ return String(v==null?"":v).replace(/[&<>"']/g,function(c){
@@ -448,6 +448,116 @@ async function gerarUsuarioUnicoArcus(email,nome,uid){
 }
 window.__arcusContaTeste={baseUsuarioArcus:baseUsuarioArcus,nomeProprioArcus:nomeProprioArcus,
   gerarUsuarioUnicoArcus:gerarUsuarioUnicoArcus};
+
+/* Data de nascimento obrigatoria: o app calcula a idade sozinho.
+   Menor usa o Arcus normal, mas nao le nem publica +18. A data
+   fica so em usuarios (privado), nunca no perfil publico. */
+let dataNascimentoConta="", maioridadeConta=false, nascimentoConhecido=false;
+let nascimentoPendenteGoogle=null, destinoAposNascimento="gratis";
+function validarDataNascimentoArcus(valor,hoje){
+  const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(String(valor||""));
+  if(!m) return {ok:false,maior:false,idade:0};
+  const ano=+m[1],mes=+m[2],dia=+m[3],agora=hoje||new Date();
+  const data=new Date(ano,mes-1,dia);
+  if(data.getFullYear()!==ano||data.getMonth()!==mes-1||data.getDate()!==dia)
+    return {ok:false,maior:false,idade:0};
+  let idade=agora.getFullYear()-ano;
+  if(agora.getMonth()<mes-1||(agora.getMonth()===mes-1&&agora.getDate()<dia)) idade--;
+  if(idade<0||idade>120) return {ok:false,maior:false,idade:0};
+  return {ok:true,maior:idade>=18,idade};
+}
+function aplicarDataNascimentoArcus(d,uid){
+  const v=validarDataNascimentoArcus(d&&d.dataNascimento);
+  nascimentoConhecido=v.ok;
+  dataNascimentoConta=v.ok?String(d.dataNascimento):"";
+  maioridadeConta=v.ok&&v.maior;
+  try{
+    const id=uid||(usuarioAtual&&usuarioAtual.uid)||"";
+    if(id&&maioridadeConta) localStorage.setItem("arcus_maior18_"+id,"1");
+    else if(id) localStorage.removeItem("arcus_maior18_"+id);
+  }catch(e){}
+  return v;
+}
+function telaDataNascimentoObrigatoria(){
+  dentroDoApp=false;
+  document.getElementById("topo").style.display="none";
+  document.getElementById("nav").style.display="none";
+  mostrar(`
+    <h2 style="margin-top:24px">Qual é a sua data de nascimento?</h2>
+    <p class="muted" style="line-height:1.6">Ela é obrigatória pra entrar no Arcus. O aplicativo calcula sua idade automaticamente: quem tem menos de 18 anos usa o Arcus normalmente, mas não lê nem publica conteúdo +18. Sua data fica privada na sua conta e não aparece no perfil.</p>
+    <div class="card">
+      <div class="campo"><label>Data de nascimento</label>
+      <input id="conta-nascimento" type="date" autocomplete="bday" required></div>
+      <button class="btn" style="width:100%" onclick="salvarDataNascimentoObrigatoria()">Continuar</button>
+      <button class="btn sec" style="width:100%;margin-top:10px" onclick="sairConta()">Sair da conta</button>
+    </div>`);
+}
+async function salvarDataNascimentoObrigatoria(){
+  const valor=(document.getElementById("conta-nascimento")||{}).value||"";
+  const v=validarDataNascimentoArcus(valor);
+  if(!v.ok){ toast("Informa uma data de nascimento válida"); return; }
+  const pendente=nascimentoPendenteGoogle;
+  const user=pendente?pendente.user:usuarioAtual;
+  if(!user){ toast("Entre na conta primeiro"); telaLogin(); return; }
+  try{
+    if(pendente){
+      usuarioAtual=user;
+      if(window.__arcusPrepararConta) __arcusPrepararConta(user.uid);
+      await garantirDocGoogleArcus(user,valor);
+      nascimentoPendenteGoogle=null;
+    }else{
+      await db.collection("usuarios").doc(user.uid)
+        .set({dataNascimento:valor,maioridade18:v.maior},{merge:true});
+    }
+    aplicarDataNascimentoArcus({dataNascimento:valor},user.uid);
+    await carregarPerfil(user);
+    aplicarDataNascimentoArcus({dataNascimento:valor},user.uid);
+    toast(v.maior?"Data salva. Conteúdo +18 liberado pra sua conta"
+      :"Data salva. Conteúdo +18 fica bloqueado até você completar 18 anos");
+    entrarApp();
+    if(destinoAposNascimento==="premium") telaAssinar();
+  }catch(e){ toast("Não consegui salvar sua data de nascimento — confira a internet e tenta de novo"); }
+}
+async function exigirDataNascimentoArcus(user,destino){
+  if(!user) return false;
+  if(ehAdminDe(user)) return true;
+  if(nascimentoConhecido&&usuarioAtual&&usuarioAtual.uid===user.uid) return true;
+  try{
+    const snap=await db.collection("usuarios").doc(user.uid).get({source:"server"});
+    const d=snap.exists?(snap.data()||{}):{};
+    const v=aplicarDataNascimentoArcus(d,user.uid);
+    if(v.ok){
+      if(d.maioridade18!==v.maior)
+        db.collection("usuarios").doc(user.uid)
+          .set({maioridade18:v.maior},{merge:true}).catch(()=>{});
+      return true;
+    }
+  }catch(e){
+    /* offline/sem servidor: nao expulsa quem ja estava dentro;
+       +18 continua barrado ate a data ser conhecida */
+    if(dentroDoApp) return true;
+  }
+  destinoAposNascimento=destino||"gratis";
+  if(!nascimentoPendenteGoogle&&(user.providerData||[])
+      .some(x=>x&&x.providerId==="google.com"))
+    nascimentoPendenteGoogle={user};
+  telaDataNascimentoObrigatoria();
+  return false;
+}
+async function podeConteudo18Arcus(acao){
+  if(ehAdmin) return true;
+  if(!usuarioAtual){ toast("Entre na conta primeiro"); return false; }
+  if(!nascimentoConhecido){
+    const ok=await exigirDataNascimentoArcus(usuarioAtual,"gratis");
+    if(!ok) return false;
+  }
+  if(!maioridadeConta){
+    toast("Conteúdo +18 é só pra maiores de 18 anos. Sua conta não pode "+acao+".");
+    return false;
+  }
+  return true;
+}
+window.__arcusNascimentoTeste={validarDataNascimentoArcus,aplicarDataNascimentoArcus};
 async function criarContaEmail(destino){
   if(loginEmAndamento) return;
   const email = document.getElementById("conta-email").value.trim();
@@ -456,6 +566,9 @@ async function criarContaEmail(destino){
   const nomeDigitado = (document.getElementById("conta-nome")||{}).value?.trim() || "";
   const usuarioDigitado = ((document.getElementById("conta-usuario")||{}).value||"")
     .trim().replace(/^@/,"").toLowerCase();
+  const nascimentoDigitado=(document.getElementById("conta-nascimento")||{}).value||"";
+  const nascimentoValidado=validarDataNascimentoArcus(nascimentoDigitado);
+  if(!nascimentoValidado.ok){ toast("Informa sua data de nascimento"); return; }
   if(senha !== confirma){ toast("As senhas não conferem"); return; }
   if(senha.length<8){ toast("Senha nova: usa pelo menos 8 caracteres"); return; }
   if(nomeDigitado && /[✓✔☑]/.test(nomeDigitado)){ toast("No nome não use símbolo de verificado"); return; }
@@ -477,12 +590,14 @@ async function criarContaEmail(destino){
       || await gerarUsuarioUnicoArcus(email, nomeDigitado, cred.user.uid);
     await db.collection("usuarios").doc(cred.user.uid).set({
       email, nome: meuNome, usuario: meuUsuario, plano: "gratis",
+      dataNascimento:nascimentoDigitado, maioridade18:nascimentoValidado.maior,
       criadoEm: firebase.firestore.FieldValue.serverTimestamp(),
       ultimoAcesso: Date.now()
     }, {merge:true});
     let confirmacaoEnviada = false;
     try{ await cred.user.sendEmailVerification(); confirmacaoEnviada = true; }catch(e2){}
     usuarioAtual = cred.user;
+    aplicarDataNascimentoArcus({dataNascimento:nascimentoDigitado},cred.user.uid);
     const perfilOk = await publicarPerfilPublico();
     toast(confirmacaoEnviada
       ? "Conta criada! Confirme o e-mail (veja a caixa de entrada e o spam) para ativar seu perfil, comentar e seguir"
@@ -510,7 +625,7 @@ function travarBotoesLogin(travar){
    editado ao sair e entrar de novo. Doc so nasce com o
    servidor confirmando que nao existe, e a criacao e em
    transacao (se outra entrada criou no meio, nao sobrescreve). */
-async function garantirDocGoogleArcus(user){
+async function garantirDocGoogleArcus(user,nascimento){
   const ref=db.collection("usuarios").doc(user.uid);
   let snap;
   try{ snap=await ref.get({source:"server"}); }
@@ -528,8 +643,11 @@ async function garantirDocGoogleArcus(user){
       meuNome=atual.nome||nomeProprioArcus(user.email,user.displayName);
       meuUsuario=atual.usuario;
       if(typeof atual.bio==="string") minhaBio=normalizarBio(atual.bio);
+      const nasc=validarDataNascimentoArcus(nascimento);
       await ref.set({email:user.email||"",nome:meuNome,usuario:meuUsuario,
-        plano:"gratis",criadoEm:firebase.firestore.FieldValue.serverTimestamp(),
+        plano:"gratis",dataNascimento:nasc.ok?nascimento:"",
+        maioridade18:nasc.ok?nasc.maior:false,
+        criadoEm:firebase.firestore.FieldValue.serverTimestamp(),
         ultimoAcesso:Date.now()},{merge:true});
       usuarioAtual=user;
       await publicarPerfilPublico();
@@ -542,8 +660,11 @@ async function garantirDocGoogleArcus(user){
   await db.runTransaction(async tx=>{
     const atualSnap=await tx.get(ref);
     if(atualSnap.exists) return;
+    const nasc=validarDataNascimentoArcus(nascimento);
     tx.set(ref,{email:user.email||"",nome:meuNome,usuario:meuUsuario,
-      plano:"gratis",criadoEm:firebase.firestore.FieldValue.serverTimestamp(),
+      plano:"gratis",dataNascimento:nasc.ok?nascimento:"",
+      maioridade18:nasc.ok?nasc.maior:false,
+      criadoEm:firebase.firestore.FieldValue.serverTimestamp(),
       ultimoAcesso:Date.now()});
     criou=true;
   });
@@ -587,6 +708,18 @@ async function entrarGoogle(destino){
       localStorage.removeItem("arcus_google_destino"); }catch(e){}
     usuarioAtual = cred.user;
     if(window.__arcusPrepararConta) __arcusPrepararConta(cred.user.uid);
+    if(!ehAdminDe(cred.user)){
+      let docGoogle=null;
+      try{ const sg=await db.collection("usuarios").doc(cred.user.uid).get({source:"server"});
+        docGoogle=sg.exists?(sg.data()||{}):null; }catch(e){}
+      if(!docGoogle||!validarDataNascimentoArcus(docGoogle.dataNascimento).ok){
+        nascimentoPendenteGoogle={user:cred.user};
+        destinoAposNascimento=destino||"gratis";
+        telaDataNascimentoObrigatoria();
+        return;
+      }
+      aplicarDataNascimentoArcus(docGoogle,cred.user.uid);
+    }
     await garantirDocGoogleArcus(cred.user);
     await carregarPerfil(cred.user);
     entrarApp(); if(destino==="premium") telaAssinar();
@@ -675,6 +808,8 @@ function temSessaoSalvaArcus(){
 }
 let bloqueioConta = "";
 let premiumOrigem = ""; /* assinatura | cortesia | admin | '' */
+let premiumJaAssinou = false; /* historico real, nao acesso admin */
+let premiumRevogado = false;
 let escutaBloqueioUid = "", cancelarEscutaBloqueio = null;
 let geracaoAuth=0;
 if(auth) auth.onAuthStateChanged(async u=>{
@@ -728,19 +863,24 @@ if(auth) auth.onAuthStateChanged(async u=>{
       .set({email:u.email || "", ultimoAcesso:Date.now()}, {merge:true}).catch(()=>{});
   }
   /* troca de conta sem reload: nada da anterior fica na tela */
-  minhaFoto=""; meuNome="Leitor(a)"; meuUsuario="leitor";
+  minhaFoto=""; meuNome="Leitor(a)"; meuUsuario="leitor"; dataNascimentoConta=""; maioridadeConta=false; nascimentoConhecido=false;
+  premiumAte=0; premiumOrigem=""; premiumJaAssinou=false; premiumRevogado=false;
   try{ meuBanner=""; minhaBio=""; }catch(e){}
   window.__arcusContaOficial=false; window.__souArcusOficial=false;
   carregarLocal(u.uid);
   let cache = null;
   try{ cache = JSON.parse(localStorage.getItem("arcus_perfil_"+u.uid)); }catch(e){}
   if(cache){
-    meuNome = cache.nome; meuUsuario = cache.usuario; premiumAte = cache.premiumAte; premiumOrigem = cache.premiumOrigem || (ehAdmin?"admin":""); minhaFoto = cache.foto || ""; minhaBio = normalizarBio(cache.bio||""); if(cache.banner) meuBanner = cache.banner;
+    meuNome = cache.nome; meuUsuario = cache.usuario; premiumAte = cache.premiumAte||0; premiumOrigem = cache.premiumOrigem || (ehAdmin?"admin":"");
+    premiumJaAssinou = !!cache.premiumJaAssinou || premiumAte>0 || ["assinatura","gestao"].includes(cache.premiumOrigem);
+    premiumRevogado = !!cache.premiumRevogado;
+    minhaFoto = cache.foto || ""; minhaBio = normalizarBio(cache.bio||""); if(cache.banner) meuBanner = cache.banner;
     /* cache nao concede Premium sem prazo nem ignora bloqueio
        conhecido: Premium de cache so com validade futura */
     plano = ehAdmin || (cache.plano==="premium" && (!premiumAte || premiumAte>Date.now()) && cache.premiumConfirmadoEm && Date.now()-cache.premiumConfirmadoEm<24*3600*1000) ? "premium" : "gratis";
     if(cache.bloqueio && !ehAdmin){ bloqueioConta=cache.bloqueio; telaContaBloqueada(); }
-    else if(!dentroDoApp) entrarApp();
+    else if(!dentroDoApp&&(ehAdmin||validarDataNascimentoArcus(cache.dataNascimento).ok)){
+      aplicarDataNascimentoArcus(cache,u.uid); entrarApp(); }
   }
   /* bloqueio ao vivo: se a moderacao bloquear com o app aberto,
      a sessao sai da tela na hora (e volta se desbloquear) */
@@ -780,6 +920,7 @@ if(auth) auth.onAuthStateChanged(async u=>{
   if(minhaGeracao!==geracaoAuth) return; /* resultado velho nao pinta */
   if(!usuarioAtual || usuarioAtual.uid!==u.uid) return;
   if(bloqueioConta && !ehAdmin){ telaContaBloqueada(); return; }
+  if(!ehAdmin&&!(await exigirDataNascimentoArcus(u,"gratis"))) return;
   if(!dentroDoApp) entrarApp(); else if(antes!==plano && window.__aposCarregarDados) __aposCarregarDados();
   /* indicacao de cadastro por e-mail confirma depois da verificacao */
   try{ if(u.emailVerified&&window.__arcusLimiteTeste
@@ -805,13 +946,14 @@ function gravarPrefArcus(nome,valor){
 function mostrarConteudo18(){
   if(!prefArcus("mostrar18",false)) return false;
   if(typeof ehAdmin!=="undefined"&&ehAdmin) return true;
-  try{ return !!(usuarioAtual
+  try{ return !!(usuarioAtual&&maioridadeConta
     &&localStorage.getItem("arcus_maior18_"+usuarioAtual.uid)==="1"); }
   catch(e){ return false; }
 }
 function visivel18Arcus(l){ return !l || l.genero!=="+18" || mostrarConteudo18(); }
 function leituraOfflineLigada(){ return prefArcus("offline",true); }
 async function alternarPref18(){
+  if(!mostrarConteudo18()&&!(await podeConteudo18Arcus("ver conteúdo +18"))) return;
   const novo=!mostrarConteudo18();
   gravarPrefArcus("mostrar18",novo);
   toast(novo?"Conteúdo +18 visível":"Conteúdo +18 escondido das listas");
@@ -863,8 +1005,7 @@ async function carregarPerfil(u){
       d=(await db.collection("usuarios").doc(u.uid).get()).data()||{};
     }
     if(usuarioAtual && usuarioAtual.uid!==u.uid) return; /* conta trocou no meio */
-    try{ if(d.maioridade18===true) localStorage.setItem("arcus_maior18_"+u.uid,"1");
-      else localStorage.removeItem("arcus_maior18_"+u.uid); }catch(e){}
+    aplicarDataNascimentoArcus(d,u.uid);
     bloqueioConta = ehAdmin ? "" : (d.bloqueio==="temporario"&&d.bloqueioAte
       &&Date.now()>d.bloqueioAte ? "" : (d.bloqueio || ""));
     if(leituraServidor && (!d.nome || !d.usuario || d.usuario==="leitor")){
@@ -932,6 +1073,14 @@ async function carregarPerfil(u){
     if(d.progresso) LIVROS.forEach(l=>{ if(d.progresso[l.id]) l.lidas = Math.max(l.lidas||0, d.progresso[l.id]); });
     if(minhaGeracaoPerfil!==geracaoPerfil) return; /* leitura velha nao apaga Premium novo */
     plano = ehAdmin || d.plano==="premium" ? "premium" : "gratis"; premiumAte = 0;
+    /* historico de assinatura e separado do acesso: admin le
+       tudo sem nunca ter assinado, entao no Suporte ele ve
+       Adquirir; quem ja assinou (ativo, vencido ou revogado)
+       ve Renovar. premiumOrigem=gestao fica no doc mesmo apos
+       revogar, e o cache guarda o historico neste aparelho. */
+    premiumJaAssinou = premiumJaAssinou || !!d.codigo
+      || d.premiumOrigem==="gestao" || (!ehAdmin && d.plano==="premium");
+    premiumRevogado = false;
     /* origem do Premium: so assinatura paga entra no bolo das
        autoras. Admin e cortesia (codigo valor 0 ou plano manual
        sem codigo pago) leem tudo mas NAO contam pagina paga. */
@@ -951,11 +1100,19 @@ async function carregarPerfil(u){
         if(!window.__avisoCodigoLegado){ window.__avisoCodigoLegado=true;
           setTimeout(()=>toast("Seu código Premium precisa de ajuste da moderação. Fala com o suporte no WhatsApp."),600); }
       }
-      if(c && c.usadoPor===u.uid && usadoEmMs>0 && !c.revogado
+      if(c && c.usadoPor===u.uid){
+        premiumJaAssinou = true;
+        premiumRevogado = !!c.revogado;
+        if(!ehAdmin) premiumOrigem = (c.valor===undefined||c.valor===null||Number(c.valor)>0)
+          ? "assinatura" : "cortesia";
+      }
+      if(c && c.usadoPor===u.uid && usadoEmMs>0
          && diasCodigo>=1 && diasCodigo<=366){
         const fim = usadoEmMs + diasCodigo*86400000;
-        if(fim > Date.now()){
-          premiumAte=fim;
+        /* vencimento fica guardado mesmo vencido/revogado:
+           e ele que alimenta Renovar e o aviso do Inicio */
+        premiumAte=fim;
+        if(fim > Date.now() && !c.revogado){
           /* codigo ativado no app vale em 1 aparelho; ativacao
              direta da Gestao (plano premium / origem gestao)
              vale na conta, em qualquer aparelho -- a trava do
@@ -966,7 +1123,7 @@ async function carregarPerfil(u){
           if(!ehAdmin && d.plano!=="premium" && d.premiumOrigem!=="gestao"
              && c.origem!=="gestao"
              && d.aparelhoPremium && aparelhoLocal!==d.aparelhoPremium){
-            plano="gratis"; premiumAte=0; premiumOrigem="";
+            plano="gratis"; /* mantem premiumAte/origem: assinou, so esta em outro aparelho */
             if(!window.__avisoAparelhoPremium){ window.__avisoAparelhoPremium=true;
               setTimeout(()=>toast("Este Premium está ativo em outro aparelho. Fala com o suporte pra trocar de aparelho."),600); }
           }else{
@@ -974,6 +1131,10 @@ async function carregarPerfil(u){
           if(!ehAdmin) premiumOrigem = (c.valor===undefined||c.valor===null||Number(c.valor)>0)
             ? "assinatura" : "cortesia";
           }
+        }else if(!ehAdmin){
+          /* vencido/revogado confirmado: volta a gratis na tela,
+             sem apagar historico nem vencimento */
+          plano="gratis";
         }
       }
     }
@@ -993,7 +1154,7 @@ async function carregarPerfil(u){
       }catch(e){}
     }
     try{ const cacheFotoAnt=JSON.parse(localStorage.getItem("arcus_perfil_"+u.uid)||"{}");
-      localStorage.setItem("arcus_perfil_"+u.uid, JSON.stringify({nome:meuNome, usuario:meuUsuario, plano, premiumAte, premiumOrigem, premiumConfirmadoEm:Date.now(), foto:minhaFoto||cacheFotoAnt.foto||"", bio:minhaBio||"", banner:(typeof meuBanner!=="undefined"&&meuBanner)||cacheFotoAnt.banner||"", bloqueio:bloqueioConta||""}));
+      localStorage.setItem("arcus_perfil_"+u.uid, JSON.stringify({nome:meuNome, usuario:meuUsuario, plano, premiumAte, premiumOrigem, premiumJaAssinou, premiumRevogado, premiumConfirmadoEm:Date.now(), foto:minhaFoto||cacheFotoAnt.foto||"", bio:minhaBio||"", banner:(typeof meuBanner!=="undefined"&&meuBanner)||cacheFotoAnt.banner||"", bloqueio:bloqueioConta||"", dataNascimento:dataNascimentoConta||cacheFotoAnt.dataNascimento||""}));
     }catch(e){}
     /* documento completo: sem isto a Gestao mostrava "Sem nome" sem
        email -- mas so grava se algo realmente mudou */
@@ -1308,7 +1469,7 @@ function telaInicio(){
   ), filtroInicio.ordem);
   if(filtroInicio.ordem==="alta") buscarEmAlta();
   mostrar(`
-    ${plano==="premium" ? "" : `
+    ${htmlAvisoPremiumInicio() || (plano==="premium" ? "" : `
     <div class="destaque" style="padding:14px 18px;display:flex;align-items:center;gap:14px">
       <div style="flex:1;min-width:0">
         <small>Arcus Premium · R$10/mês</small>
@@ -1316,7 +1477,7 @@ function telaInicio(){
         <p style="margin:0;font-size:13px">Tenha acesso completo aos seus livros e sagas preferidas.</p>
       </div>
       <button class="btn branco" style="flex:0 0 auto" onclick="telaAssinar()">Assinar</button>
-    </div>`}
+    </div>`)}
     <div class="linha" style="margin-top:22px">
       <h2 style="margin:0">${tituloFiltro(filtroInicio, true)}</h2>
       <button class="btn sec" style="padding:9px 16px" onclick="abrirFiltro('inicio')">Filtro</button>
@@ -2015,6 +2176,43 @@ function itemSuporte(secao, titulo, detalhe){
     <div style="flex:1"><h4>${titulo}</h4><p>${detalhe}</p></div>
     <span style="font-size:20px;color:var(--muted)">›</span></button>`;
 }
+/* premium-renovacao:inicio */
+function estadoPremiumArcus(agora){
+  agora = agora || Date.now();
+  const ativo = !ehAdmin && plano==="premium" && premiumAte>agora;
+  const jaAssinou = !!premiumJaAssinou || premiumAte>0 || !!premiumRevogado
+    || premiumOrigem==="assinatura" || premiumOrigem==="gestao"
+    || (!ehAdmin && plano==="premium");
+  const vencido = !ehAdmin && jaAssinou
+    && (!!premiumRevogado || (premiumAte>0 && premiumAte<=agora));
+  const dias = ativo ? Math.ceil((premiumAte-agora)/86400000) : 0;
+  return {ativo, jaAssinou, vencido, dias,
+    rotulo: jaAssinou ? "Renovar Premium" : "Adquirir Premium"};
+}
+function htmlAvisoPremiumInicio(){
+  if(ehAdmin) return "";
+  const e = estadoPremiumArcus();
+  if(e.vencido) return `
+    <button class="destaque" style="width:100%;text-align:left;padding:14px 18px;display:flex;align-items:center;gap:14px;border:none;cursor:pointer" onclick="telaSuporte('premium')">
+      <div style="flex:1;min-width:0">
+        <small>Arcus Premium</small>
+        <h3 style="font-size:18px;margin:4px 0 2px">Sua assinatura venceu</h3>
+        <p style="margin:0;font-size:13px">Renove agora e libere seus livros novamente.</p>
+      </div>
+      <span class="btn branco" style="flex:0 0 auto">Renovar</span>
+    </button>`;
+  if(e.ativo && e.dias<=7) return `
+    <button class="destaque" style="width:100%;text-align:left;padding:14px 18px;display:flex;align-items:center;gap:14px;border:none;cursor:pointer" onclick="telaSuporte('premium')">
+      <div style="flex:1;min-width:0">
+        <small>Arcus Premium</small>
+        <h3 style="font-size:18px;margin:4px 0 2px">${e.dias===1 ? "Falta 1 dia" : "Faltam "+e.dias+" dias"} pra sua assinatura acabar</h3>
+        <p style="margin:0;font-size:13px">Renove aqui e continue com todos os livros liberados.</p>
+      </div>
+      <span class="btn branco" style="flex:0 0 auto">Renovar</span>
+    </button>`;
+  return "";
+}
+/* premium-renovacao:fim */
 function campoAnexoSuporte(chave, rotulo){
   const a = anexoSuporte[chave];
   return `<div class="campo"><label>${rotulo}</label>
@@ -2032,7 +2230,7 @@ function desenharSuporte(secao){
     <button class="voltar" onclick="telaPerfil()">← Meu perfil</button>
     <h2 style="margin-top:0">Suporte</h2>
     <div class="lista">
-      ${itemSuporte("premium", plano==="premium" ? "Renovar Premium" : "Adquirir Premium",
+      ${itemSuporte("premium", estadoPremiumArcus().rotulo,
         "Pix de R$10 por 1 mês, com comprovante pelo app")}
       ${itemSuporte("denuncia", "Denúncia", "Contar um problema pra moderação, com anexo")}
       ${itemSuporte("bug", "Relatar bug", "Algo quebrou? Conta aqui, com print se tiver")}
@@ -2041,7 +2239,19 @@ function desenharSuporte(secao){
       ${itemSuporte("duvidas", "Dúvidas frequentes", "Instalar, publicar, Premium, pagamento, direitos e mais")}
     </div>`);
 }
-const FAQ_SUPORTE=[["Como instalo o Arcus?", "Android (Chrome): abre o link do app, toca em ⋮ e em Instalar app.\niPhone (Safari): abre o link do app, toca em Compartilhar e em Adicionar à Tela de Início."], ["Como publico uma obra?", "No Estúdio, cria a obra e os capítulos e envia pra análise da moderação."], ["Grátis × Premium?", "Grátis qualquer pessoa lê. Premium: 1º capítulo grátis e o resto pra assinantes."], ["Como assino Premium?", "R$10 por 1 mês via Pix no Suporte; envia o comprovante e a moderação ativa após conferir."], ["Como a autora recebe?", "60% das assinaturas, dividido conforme páginas lidas por assinantes Premium. Pagamento dia 5, até 23:59."], ["Regras da obra Premium?", "Obra original; fanfic de pessoa real não monetiza."], ["Fanfic pode?", "Pode na área grátis. O texto é da autora, mas personagem/pessoa real não vira dela."], ["Quem tem os direitos?", "A autora. O Arcus só tem permissão pra exibir a obra no app."], ["E se plagiarem minha obra?", "Denuncia pelo Suporte, com print/link se tiver. A moderação analisa e pode tirar do ar."], ["Limite grátis?", "3 contos por dia, +1 por indicação de conta nova naquele dia. Conta ao passar da metade e renova à meia-noite de Manaus."], ["Como denuncio?", "Na obra ou no Suporte › Denúncia, explicando e anexando print se tiver."]];
+const FAQ_SUPORTE=[
+["Como instalo o Arcus?", "O Arcus abre pelo link do app e pode ficar na tela inicial do celular, igual a um aplicativo comum.\n\nAndroid (Chrome): abre o link do Arcus, toca nos três pontinhos ⋮ do navegador e depois em “Instalar app” ou “Adicionar à tela inicial”. Confirma a instalação e o ícone do Arcus aparece na tela do celular.\n\niPhone (Safari): abre o link do Arcus, toca em Compartilhar e depois em “Adicionar à Tela de Início”. Confirma e o ícone aparece na tela inicial.\n\nDepois de instalado, é só tocar no ícone para abrir direto, sem precisar procurar o link de novo."],
+["Como publico uma obra?", "Publicar no Arcus é grátis. Entra na tua conta, abre o Estúdio e cria uma obra nova. Lá tu coloca título, capa, sinopse e as informações da obra, escreve ou organiza os capítulos e escolhe se ela vai ser grátis ou Premium.\n\nAntes de enviar, o Arcus pede a declaração de direitos da obra: se é uma obra original tua, com todos os direitos reservados, ou se tu não reivindica autoria porque tem permissão para publicar ou porque o material é de domínio público. Sem permissão, texto de outra pessoa não pode ser publicado, nem na área grátis.\n\nQuando estiver pronta, envia a obra para análise da moderação. Ela não entra no ar na hora: primeiro a moderação confere se está tudo certo. Se for aprovada, aparece para as leitoras. Se for recusada, volta para ti editar, corrigir o problema e enviar de novo."],
+["Qual é a diferença entre obra grátis e obra Premium?", "Na obra grátis, qualquer pessoa com conta no Arcus pode ler os capítulos publicados sem pagar assinatura. É uma boa forma de mostrar teu trabalho, ganhar leitoras e divulgar histórias curtas ou fanfics permitidas.\n\nNa obra Premium, o primeiro capítulo é grátis para a leitora conhecer a história. Depois disso, os capítulos seguintes ficam liberados para quem tem assinatura Premium ativa. É assim que a obra pode gerar pagamento para a autora: a assinatura das leitoras forma o valor que é dividido entre as autoras conforme as páginas lidas.\n\nResumindo: grátis é leitura liberada para todo mundo; Premium tem o começo aberto e o restante para assinantes."],
+["Como assino o Premium?", "A assinatura Premium custa R$10 por 1 mês. Para assinar, entra na tua conta, abre Suporte e toca em “Adquirir Premium”. Na tela aparece o QR Code e a chave Pix para pagamento. Tu também pode copiar a chave Pix se preferir pagar pelo aplicativo do teu banco.\n\nDepois de pagar, anexa o comprovante na mesma tela e envia o pedido. A moderação confere se o Pix caiu e ativa o Premium direto na conta que enviou o comprovante. A resposta aparece em Suporte › Respostas.\n\nSe o pagamento não for localizado, a moderação pode responder pedindo para conferir o banco ou enviar um novo comprovante. Por isso, confere o valor e a chave antes de confirmar o Pix."],
+["Como a autora recebe pelo Premium?", "A autora recebe 60% do valor das assinaturas Premium. Os outros 40% ficam para o Arcus manter a plataforma funcionando.\n\nOs 60% das autoras não vão todos para uma pessoa só: eles são divididos conforme as páginas lidas por assinantes Premium. Então, quanto mais páginas das tuas obras Premium forem lidas por assinantes, maior tende a ser a tua parte naquele mês. Ler a própria obra não conta para pagamento.\n\nO pagamento é feito no dia 5, até 23:59, para as autoras com valor a receber. Para receber sem atraso, mantém teus dados de recebimento atualizados no app, com chave Pix, banco, nome completo e WhatsApp conferidos."],
+["Quais são as regras para uma obra Premium?", "Obra Premium precisa ser obra original da autora ou ter permissão clara para publicação comercial. Não pode copiar texto de outra pessoa, fingir autoria nem publicar material protegido como se fosse teu.\n\nFanfic de pessoa real não pode monetizar: esse tipo de história fica só na área grátis. Também não pode usar a obra Premium para golpe, spam, conteúdo proibido ou qualquer coisa que coloque leitoras e outras autoras em risco.\n\nAntes de publicar, tu declara os direitos da obra. Se a moderação encontrar problema, a obra pode ser recusada, tirada do ar ou voltar para correção."],
+["Fanfic pode no Arcus?", "Pode, seguindo as regras. Fanfic de pessoa real só pode ficar na área grátis, sem monetizar, porque envolve imagem e identidade de pessoas de verdade.\n\nO texto original que tu escreveu continua sendo teu: tu tem direito sobre as tuas palavras, cenas e criação própria. Mas personagem, universo, marca ou pessoa real que já existiam não viram teus só porque tu escreveu uma fanfic.\n\nTambém não vale copiar capítulo, trecho grande ou história inteira de outra autora. Fanfic precisa ser escrita por ti e respeitar os limites da plataforma."],
+["Quem tem os direitos da obra?", "A autora mantém os direitos da própria obra. Publicar no Arcus não transfere a obra para a plataforma e não faz o Arcus virar dono do livro.\n\nO Arcus recebe apenas permissão para exibir a obra dentro do app, mostrar capa e sinopse, permitir a leitura e fazer a divisão de pagamento quando ela for Premium. Se tu escolheu “todos os direitos reservados”, outras pessoas não têm autorização para copiar, repostar ou usar tua obra sem tua permissão.\n\nIsso vale para obra grátis e Premium: ser grátis para ler não significa que qualquer pessoa pode pegar o texto e publicar como dela."],
+["E se plagiarem minha obra?", "Se tu encontrar tua obra copiada no Arcus ou em outro lugar, guarda provas: link, print, data da tua publicação e qualquer registro que mostre que o texto já era teu antes. Depois faz uma denúncia pelo Suporte e explica o caso com calma, anexando print ou link se tiver.\n\nA moderação analisa a denúncia e pode tirar a obra copiada do ar, pedir correção ou tomar outra medida conforme o caso. Quanto mais prova tu enviar, mais fácil fica conferir quem publicou primeiro e o que foi copiado.\n\nPlágio também pode acontecer fora do Arcus. Nesse caso, tu pode denunciar na outra plataforma usando teus direitos de autora e as provas da publicação original."],
+["Como funciona o limite de contos grátis?", "Quem usa o plano grátis pode ler até 3 contos grátis por dia. Se uma conta nova entrar pela tua indicação naquele dia, tu ganha +1 conto grátis no mesmo dia.\n\nAbrir um conto e desistir no começo não gasta tua vaga. O conto só conta quando tu passa da metade dele. Assim, dá para começar, ver se gostou e mudar de ideia antes da metade sem perder o limite.\n\nO limite renova à meia-noite de Manaus. Quem tem Premium ativo não fica preso a esse limite de contos grátis."],
+["Por que o Arcus pede minha data de nascimento?", "A data de nascimento é obrigatória no cadastro e na primeira entrada com Google. O Arcus usa essa data para calcular tua idade automaticamente, sem tu precisar declarar só “sou maior de idade”.\n\nQuem tem menos de 18 anos pode usar o Arcus normalmente para ler e publicar obras que não sejam +18. Conteúdo +18 fica bloqueado para menores: não aparece liberado para leitura e também não pode ser publicado por conta de menor.\n\nA data fica guardada de forma privada na tua conta e não aparece no teu perfil público. Depois de gravada, ela não pode ser trocada pelo app, para ninguém mudar a idade só para liberar conteúdo +18."],
+["Como faço uma denúncia?", "Tu pode denunciar pela obra, quando a opção estiver disponível, ou pelo Suporte › Denúncia. Escreve o que aconteceu, qual obra ou conta está envolvida e por que aquilo é um problema. Se tiver print, foto ou link, anexa junto para ajudar a moderação a entender o caso.\n\nDenúncia serve para plágio, conteúdo proibido, golpe, assédio, obra publicada sem permissão e outros problemas sérios. Não usa denúncia só porque não gostou da história.\n\nDepois de enviar, a resposta da moderação aparece em Suporte › Respostas. Se precisar de mais prova, a moderação pode responder pedindo mais informações."]];
 function telaSuporteDuvidas(){
   mostrar(`
     <button class="voltar" onclick="telaSuporte()">← Suporte</button>
@@ -2053,7 +2263,8 @@ function telaSuporteDuvidas(){
       </details>`).join("")}</div>`);
 }
 function telaSuportePremium(){
-  const jaPremium = plano==="premium" && premiumAte > Date.now();
+  const estadoPremium = estadoPremiumArcus();
+  const jaPremium = estadoPremium.jaAssinou;
   const qr = PIX_NICOLY_QR && provaUrlSegura(PIX_NICOLY_QR)
     ? `<img src="${provaUrlSegura(PIX_NICOLY_QR)}" alt="QR Code Pix" style="width:220px;height:220px;object-fit:contain;background:#fff;border-radius:16px;padding:10px;box-sizing:border-box">`
     : `<div style="width:220px;height:220px;margin:0 auto;border:2px dashed var(--muted);border-radius:16px;display:flex;align-items:center;justify-content:center;text-align:center;padding:18px;box-sizing:border-box;background:repeating-conic-gradient(rgba(255,255,255,.06) 0% 25%,transparent 0% 50%) 0 0/28px 28px"><p class="muted" style="margin:0;line-height:1.5">QR Code<br><b>em configuração</b></p></div>`;
@@ -2067,7 +2278,7 @@ function telaSuportePremium(){
     </div>
     <div class="card" style="margin-top:16px;text-align:center">
       <h4 style="margin:0 0 6px">${jaPremium ? "Renovar por Pix" : "Pagar por Pix"}</h4>
-      <p class="muted" style="margin:0 0 14px;line-height:1.55;font-size:14px">Paga <b style="color:var(--text)">R$10</b> ${jaPremium ? "pra renovar por mais 1 mês (soma no vencimento atual)" : "por 1 mês de Premium"} no QR ou na chave abaixo, anexa o comprovante e envia. A moderação confere e ativa na sua conta @${esc(meuUsuario||"usuario")}.</p>
+      <p class="muted" style="margin:0 0 14px;line-height:1.55;font-size:14px">Paga <b style="color:var(--text)">R$10</b> ${estadoPremium.ativo ? "pra renovar por mais 1 mês (soma no vencimento atual)" : jaPremium ? "pra renovar por mais 1 mês" : "por 1 mês de Premium"} no QR ou na chave abaixo, anexa o comprovante e envia. A moderação confere e ativa na sua conta @${esc(meuUsuario||"usuario")}.</p>
       ${qr}
       <p class="muted" style="margin:14px 0 4px;font-size:13px">Chave Pix</p>
       <p style="margin:0;font-weight:800;overflow-wrap:anywhere">${PIX_NICOLY ? esc(PIX_NICOLY) : "chave em configuração"}</p>
@@ -2200,7 +2411,7 @@ async function enviarSuportePremium(btn){
   if(!conta){ toast("Entre na sua conta primeiro"); return; }
   if(!anexoSuporte.premium){ toast("Anexa o comprovante do Pix primeiro"); return; }
   enviandoSuporte = true; if(btn) btn.disabled = true;
-  const jaPremium = plano==="premium" && premiumAte > Date.now();
+  const jaPremium = estadoPremiumArcus().jaAssinou;
   try{
     const refPedido=await db.collection("suportePedidos").add({...dadosContaSuporte(conta),
       tipo: jaPremium ? "renovacao" : "premium", valor:10,
@@ -3061,7 +3272,7 @@ async function salvarPerfil(){
   meuNome=nomeFinal; meuUsuario=usuarioFinal; minhaBio=bioNova;
   try{ const cacheAnt=JSON.parse(localStorage.getItem("arcus_perfil_"+uidSalvar)||"{}");
     localStorage.setItem("arcus_perfil_"+uidSalvar,
-    JSON.stringify({nome:meuNome,usuario:meuUsuario,plano,premiumAte,premiumOrigem:cacheAnt.premiumOrigem||"",premiumConfirmadoEm:cacheAnt.premiumConfirmadoEm||0,bloqueio:cacheAnt.bloqueio||"",foto:minhaFoto||cacheAnt.foto||"",bio:minhaBio,banner:(typeof meuBanner!=="undefined"&&meuBanner)||cacheAnt.banner||""})); }catch(e){}
+    JSON.stringify({nome:meuNome,usuario:meuUsuario,plano,premiumAte,premiumOrigem:cacheAnt.premiumOrigem||"",premiumJaAssinou:!!cacheAnt.premiumJaAssinou||premiumJaAssinou,premiumRevogado:!!cacheAnt.premiumRevogado||premiumRevogado,premiumConfirmadoEm:cacheAnt.premiumConfirmadoEm||0,bloqueio:cacheAnt.bloqueio||"",foto:minhaFoto||cacheAnt.foto||"",bio:minhaBio,banner:(typeof meuBanner!=="undefined"&&meuBanner)||cacheAnt.banner||""})); }catch(e){}
   toast("Perfil atualizado");
   telaPerfil();
 }
@@ -3130,7 +3341,7 @@ async function telaPerfil(){
             <button class="${fonteApp===f ? "sel" : ""}" style="font-family:'${f}',serif;flex:1 1 30%" onclick="trocarFonteApp('${f}')">${f.split(" ")[0]}</button>`).join("")}
         </div>
       </div>
-      <div class="item"><div style="flex:1"><h4>Conteúdo +18</h4><p>Desligado esconde obras +18 das listas e da busca. Ler +18 pede confirmação de maioridade na conta</p></div>
+      <div class="item"><div style="flex:1"><h4>Conteúdo +18</h4><p>Desligado esconde obras +18 das listas e da busca. Só aparece pra quem tem 18 anos ou mais pela data de nascimento da conta</p></div>
         <button class="switch ${mostrarConteudo18() ? "ligado" : ""}" onclick="alternarPref18()"></button></div>
       <div class="item"><div style="flex:1"><h4>Leitura offline</h4><p>Ligado guarda os capítulos que você abrir neste aparelho. Desligado apaga os guardados e não baixa novos</p></div>
         <button class="switch ${leituraOfflineLigada() ? "ligado" : ""}" onclick="alternarPrefOffline()"></button></div>
@@ -3956,6 +4167,8 @@ function telaConta(destino){
       <div class="campo"><label>Nome (como aparece no perfil)</label><input id="conta-nome" placeholder="Seu nome"></div>
       <div class="campo"><label>Usuário (@)</label><input id="conta-usuario" placeholder="usuario">
         <p class="muted" style="font-size:12.5px;margin:6px 0 0">É por ele que as pessoas te encontram. Se deixar vazio, a gente gera um pra você trocar depois.</p></div>
+      <div class="campo"><label>Data de nascimento</label><input id="conta-nascimento" type="date" autocomplete="bday" required>
+        <p class="muted" style="font-size:12.5px;margin:6px 0 0">Obrigatória. O Arcus calcula sua idade automaticamente e bloqueia conteúdo +18 pra menores. Não aparece no perfil.</p></div>
       <div class="campo"><label>E-mail</label><input id="conta-email" type="email" autocomplete="email" placeholder="seu@email.com"></div>
       <div class="campo"><label>Senha</label><input id="conta-senha" type="password" autocomplete="new-password" minlength="8" placeholder="Mínimo 8 caracteres"></div>
       <div class="campo"><label>Confirmar senha</label><input id="conta-confirma" type="password" autocomplete="new-password" minlength="8" placeholder="Repita a senha"></div>
@@ -4024,6 +4237,18 @@ if(auth){
     }catch(e){}
     const ref=db.collection("usuarios").doc(cred.user.uid);
     if(window.__arcusPrepararConta) __arcusPrepararConta(cred.user.uid);
+    if(!ehAdminDe(cred.user)){
+      let docGoogle=null;
+      try{ const sg=await db.collection("usuarios").doc(cred.user.uid).get({source:"server"});
+        docGoogle=sg.exists?(sg.data()||{}):null; }catch(e){}
+      if(!docGoogle||!validarDataNascimentoArcus(docGoogle.dataNascimento).ok){
+        nascimentoPendenteGoogle={user:cred.user};
+        destinoAposNascimento=destino||"gratis";
+        telaDataNascimentoObrigatoria();
+        return;
+      }
+      aplicarDataNascimentoArcus(docGoogle,cred.user.uid);
+    }
     const eraNovo=await garantirDocGoogleArcus(cred.user);
     await carregarPerfil(cred.user);
     /* indicacao confirma tambem no redirect (PWA instalado) */
@@ -4245,29 +4470,8 @@ telaLeitor = async id => {
   const aberturaBaixa = window.__aberturaLeitorArcus||0;
   const l = LIVROS.find(x=>x.id===id);
   if(l && l.genero==="+18"){
+    if(!(await podeConteudo18Arcus("ler conteúdo +18"))) return;
     if(!mostrarConteudo18()){ toast("Conteúdo +18 está escondido nas suas Configurações"); return; }
-    let maior=false;
-    try{ maior=localStorage.getItem("arcus_maior18_"+(usuarioAtual?usuarioAtual.uid:""))==="1"; }catch(e){}
-    if(!maior && !ehAdmin && db && usuarioAtual){
-      /* maioridade ja declarada na conta vale em qualquer aparelho */
-      try{ const d=(await db.collection("usuarios").doc(usuarioAtual.uid).get()).data()||{};
-        if(d.maioridade18===true){ maior=true;
-          try{ localStorage.setItem("arcus_maior18_"+usuarioAtual.uid,"1"); }catch(e){} }
-      }catch(e){}
-    }
-    if(!maior && !ehAdmin){
-      if(typeof contaConfirmadaArcus==="function" && !contaConfirmadaArcus()){
-        toast("Confirme seu e-mail primeiro (Perfil → Configurações) pra liberar conteúdo +18"); return; }
-      if(!confirm("Conteúdo adulto. Você declara ter 18 anos ou mais?")) return;
-      try{
-        if(db&&usuarioAtual) await db.collection("usuarios").doc(usuarioAtual.uid)
-          .set({maioridade18:true},{merge:true});
-      }catch(e){
-        toast("Não consegui gravar sua confirmação de maioridade — confira a internet e tenta de novo");
-        return;
-      }
-      try{ localStorage.setItem("arcus_maior18_"+(usuarioAtual?usuarioAtual.uid:""),"1"); }catch(e){}
-    }
   }
   if(l.nuvem){
     /* capitulos sob demanda: abre so o 1 e o da posicao salva;
@@ -4297,6 +4501,7 @@ criarObra = async () => {
   const titulo = limpo(document.getElementById("nova-obra-titulo").value);
   if(!titulo){ toast("Dá um título para a obra primeiro"); return; }
   const genero = document.getElementById("nova-obra-genero").value;
+  if(genero==="+18"&&!(await podeConteudo18Arcus("publicar conteúdo +18"))) return;
   if(typeof exigirContaConfirmada==="function" && !exigirContaConfirmada("criar obra")) return;
   /* id unico com aleatorio: obra nova nunca herda capitulos/
      privado/comentarios/stats de id antigo reaproveitado */
@@ -4381,6 +4586,7 @@ salvarCapitulo = async (id,n) => {
 };
 publicarRascunho = async (id, areaEscolhida, direitosEscolhidos) => {
   const o = OBRAS.find(x=>x.id===id);
+  if(o&&o.genero==="+18"&&!(await podeConteudo18Arcus("publicar conteúdo +18"))) return;
   if(!o || !o.capitulos){ toast("Salve pelo menos um capítulo antes"); return; }
   let capsPub=null;
   try{
@@ -4431,15 +4637,21 @@ async function apagarObra(id){
     return;
   }
   if(!(await confirmarArcus("Excluir esta obra? Não dá para desfazer.","Excluir obra"))) return;
-  try{ const o = OBRAS.find(x=>x.id===id);
+  try{
     /* autosave/fila nao recriam orfao depois de apagar */
     if(window.__cancelarRascunhoObraArcus) await window.__cancelarRascunhoObraArcus(id);
     else if(window.__cancelarRascunhoArcus) window.__cancelarRascunhoArcus();
     if(window.__removerFilaObraArcus) window.__removerFilaObraArcus(id);
-    /* caminho completo: capitulos+privado+social+visualizacoes+
-       estatisticas+emAlta, sem orfao (publicada sai do ar antes,
-       que e o que a regra exige pra dona apagar capitulo) */
-    if(o.real==="publicado"||o.real==="analise"||o.real==="negado") await obraRef(id).update({status:"rascunho",atualizadoEm:Math.max(Date.now(),(o.atualizadoEm||0)+1)});
+    /* documento fresco manda (lista local pode estar velha/fora
+       de sincronia depois de enviar pra analise): status e total
+       de capitulos vem do banco, nunca do objeto da tela */
+    const snapFresco=await obraRef(id).get();
+    if(!snapFresco.exists){ await carregarObras().catch(()=>{}); irPara("estudio"); return; }
+    const o=snapFresco.data()||{};
+    if(o.status==="bloqueado"){
+      toast("Obra bloqueada não pode ser apagada: ela fica guardada por 1 mês e 1 semana para a moderação. Fale com a moderação para se justificar.");
+      return;
+    }
     await apagarObraPermanente(id, o.capitulos||0);
     if(window.__removerFilaObraArcus) window.__removerFilaObraArcus(id);
   }catch(e){
@@ -4671,6 +4883,7 @@ async function importarTexto(texto,contexto){
     : ((document.getElementById("nova-obra-genero")||{}).value||"");
   const area = contexto ? contexto.area
     : (areaPublicar==="gratis" ? "gratis" : "paga");
+  if(genero==="+18"&&!(await podeConteudo18Arcus("publicar conteúdo +18"))) return;
   let id = String(Date.now()*1000+Math.floor(Math.random()*1000));
   importandoObra = true; window.__cancelarImportacaoArcus=false;
   let obraCriada = false;
@@ -5616,6 +5829,7 @@ async function salvarDadosObra(id){
   const titulo = limpo(campoTitulo ? campoTitulo.value : "");
   if(!titulo){ toast("O título não pode ficar vazio"); if(campoTitulo) campoTitulo.focus(); return; }
   const genero = document.getElementById("ob-genero").value;
+  if(genero==="+18"&&!(await podeConteudo18Arcus("publicar conteúdo +18"))) return;
   const area = document.getElementById("ob-area").value==="paga" ? "paga" : "gratis";
   /* area gratis respeita o limite 5 capitulos x 5 paginas em
      qualquer salvamento (nao so na troca de area), com paginas
@@ -6195,6 +6409,9 @@ function abrirJustificativaModeracao(chave){
     <p class="muted" style="margin:0 0 12px;font-size:14px;line-height:1.55">${esc(n.texto||"")}</p>
     ${n.motivo ? `<p style="margin:0 0 8px;font-size:14.5px"><b>Justificativa:</b> ${esc(n.motivo)}</p>` : ""}
     ${n.prova ? `<p class="muted" style="margin:0 0 12px;font-size:14px;line-height:1.55;overflow-wrap:anywhere"><b>Prova:</b> ${esc(n.prova)}</p>` : ""}
+    ${provaUrlSegura(n.anexo||"") ? (String(n.anexo).startsWith("data:image")
+      ? `<img src="${provaUrlSegura(n.anexo)}" alt="Anexo da moderação" style="width:100%;border-radius:10px;margin:0 0 12px">`
+      : `<p style="margin:0 0 12px"><a href="${provaUrlSegura(n.anexo)}" download="${esc(n.anexoNome||"anexo")}" style="font-weight:800">📎 Baixar anexo da moderação</a></p>`) : ""}
     ${(n.estado==="negada"||n.estado==="bloqueada")
       ? `<a class="btn" style="display:block;text-align:center;text-decoration:none;width:100%;box-sizing:border-box" target="_blank" rel="noopener noreferrer" href="${escTextoArcus(zap)}">Entrar em contato com a moderação</a>` : ""}
     <button class="btn sec" id="mod-fechar" style="width:100%;margin-top:10px">Fechar</button>
@@ -6448,6 +6665,7 @@ async function listarObras(forcar){
       capitulos:Number(x.capitulos)||0, autorUid:x.autorUid||"", catalogo:!!x.catalogo,
       sinopse:x.sinopse||"", genero:x.genero||"", completo:!!x.completo,
       criadoEm:tempoGestao(x.criadoEm), motivoProva:x.moderacaoProva||"",
+      moderacaoAnexo:x.moderacaoAnexo||"", moderacaoAnexoNome:x.moderacaoAnexoNome||"",
       bloqueadoEm:tempoGestao(x.bloqueadoEm), motivo:x.moderacaoMotivo||"",
       moderacaoEm:tempoGestao(x.moderacaoEm),
       atualizadoEm:Number(x.atualizadoEm)||0, area:x.area, paginasCaps:x.paginasCaps||[],
@@ -6478,56 +6696,120 @@ function diasRestantesBloqueio(bloqueadoEm){
   return Math.max(0, Math.ceil((bloqueadoEm + PRAZO_BLOQUEIO_MS - Date.now())/86400000));
 }
 async function apagarObraPermanente(id, capitulos){
-  /* apaga por LISTAGEM (capitulo orfao > total tambem sai) e
-     propaga falha: obra/tombstone so no fim, retry idempotente */
-  const obraSnap=await obraRef(id).get().catch(()=>null);
-  const ehCatalogo=!!(obraSnap&&obraSnap.exists&&(obraSnap.data()||{}).catalogo);
+  /* Parede refeita: exclusao nao morre no meio por uma subcolecao.
+     1) status->rascunho + capitulos no MESMO lote (a regra libera
+        apagar capitulo em analise/publicado quando o lote retira
+        a obra; sequencial dependia do update anterior passar);
+     2) cada limpeza tenta lote e cai pra doc a doc, coletando
+        falha sem parar as outras;
+     3) tombstone e obra por ultimo. Orfao eventual fica
+        inacessivel (regras leem a obra) e o id nunca renasce. */
+  const snap=await obraRef(id).get();
+  if(!snap.exists) return;
+  const dados=snap.data()||{};
+  const totalCaps=Math.max(0,Math.min(Number(dados.capitulos)||Number(capitulos)||0,500));
+  const ehCatalogo=!!dados.catalogo;
+  const falhas=[];
+  const tentar=async(rotulo,fn)=>{ try{ await fn(); }catch(e){ falhas.push(rotulo); } };
   const apagarDocs=async refs=>{
     for(let i=0;i<refs.length;i+=400){
-      const lote=db.batch();
-      refs.slice(i,i+400).forEach(ref=>lote.delete(ref));
-      await lote.commit();
+      const parte=refs.slice(i,i+400);
+      try{
+        const lote=db.batch();
+        parte.forEach(ref=>lote.delete(ref));
+        await lote.commit();
+      }catch(e){
+        for(const ref of parte){
+          try{ await ref.delete(); }catch(e2){ falhas.push(ref.path||"doc"); }
+        }
+      }
     }
   };
-  const apagarSub=async (colecao,sub)=>{
+  const apagarSub=async(colecao,sub)=>{
+    let listou=true;
     for(let volta=0;volta<50;volta++){
-      const snap=await db.collection(colecao).doc(String(id))
-        .collection(sub).limit(400).get();
-      if(!snap.docs.length) break;
-      await apagarDocs(snap.docs.map(d=>d.ref));
-      if(snap.docs.length<400) break;
+      let docs=[];
+      try{
+        const q=await db.collection(colecao).doc(String(id))
+          .collection(sub).limit(400).get();
+        docs=q.docs;
+      }catch(e){ listou=false; falhas.push(colecao+"/"+sub+"(listar)"); break; }
+      if(!docs.length) break;
+      await apagarDocs(docs.map(d=>d.ref));
+      if(docs.length<400) break;
     }
-    await db.collection(colecao).doc(String(id)).delete();
+    await tentar(colecao,()=>db.collection(colecao).doc(String(id)).delete());
+    return listou;
   };
   const apagarSubObra=async sub=>{
-    if(sub==="capitulos"){
-      /* doc a doc: regra de capitulos so libera get, list negado
-         travava excluir obra no meio */
-      const refs=[];
-      for(let n=1;n<=Math.min(capitulos||0,500);n++) refs.push(capRef(id,n));
-      await apagarDocs(refs);
+    if(sub==="privado"){
+      let listou=false;
+      for(let volta=0;volta<50;volta++){
+        let docs=[];
+        try{
+          const q=await obraRef(id).collection(sub).limit(400).get();
+          docs=q.docs; listou=true;
+        }catch(e){ falhas.push("privado(listar)"); break; }
+        if(!docs.length) break;
+        await apagarDocs(docs.map(d=>d.ref));
+        if(docs.length<400) break;
+      }
+      if(!listou){
+        /* sem listagem, apaga os nomes conhecidos doc a doc */
+        const refs=[obraRef(id).collection("privado").doc("notas"),
+          obraRef(id).collection("privado").doc("personagens")];
+        for(let n=1;n<=totalCaps;n++)
+          refs.push(obraRef(id).collection("privado").doc("cap_"+n));
+        await apagarDocs(refs);
+      }
       return;
     }
     for(let volta=0;volta<50;volta++){
-      const snap=await obraRef(id).collection(sub).limit(400).get();
-      if(!snap.docs.length) break;
-      await apagarDocs(snap.docs.map(d=>d.ref));
-      if(snap.docs.length<400) break;
+      let docs=[];
+      try{
+        const q=await obraRef(id).collection(sub).limit(400).get();
+        docs=q.docs;
+      }catch(e){ falhas.push(sub+"(listar)"); break; }
+      if(!docs.length) break;
+      await apagarDocs(docs.map(d=>d.ref));
+      if(docs.length<400) break;
     }
   };
-  await apagarSubObra("capitulos");
+  /* 1) retirar + capitulos juntos (primeiro lote com o update) */
+  const refsCaps=[];
+  for(let n=1;n<=totalCaps;n++) refsCaps.push(capRef(id,n));
+  if(dados.status!=="bloqueado"){
+    const primeiro=refsCaps.slice(0,399), resto=refsCaps.slice(399);
+    try{
+      const lote=db.batch();
+      lote.update(obraRef(id),{status:"rascunho",
+        atualizadoEm:Math.max(Date.now(),(Number(dados.atualizadoEm)||0)+1)});
+      primeiro.forEach(ref=>lote.delete(ref));
+      await lote.commit();
+    }catch(e){
+      /* lote negado nao trava: retira sozinho e apaga doc a doc */
+      await tentar("retirar",()=>obraRef(id).update({status:"rascunho",
+        atualizadoEm:Math.max(Date.now(),(Number(dados.atualizadoEm)||0)+1)}));
+      await apagarDocs(primeiro);
+    }
+    if(resto.length) await apagarDocs(resto);
+  }else{
+    await apagarDocs(refsCaps);
+  }
+  /* 2) limpezas independentes: uma negada nao para as outras */
   await apagarSubObra("privado");
   await apagarSub("social","comentarios");
   await apagarSub("social","votos");
   await apagarSub("visualizacoes","pessoas");
   await apagarSub("estatisticas","leitores");
-  await db.collection("emAlta").doc(String(id)).delete();
-  /* tombstone anti-heranca so pra obra de autora: catalogo
-     precisa poder voltar com o mesmo id (rollback/reimportar) */
+  await tentar("emAlta",()=>db.collection("emAlta").doc(String(id)).delete());
   if(!ehCatalogo)
-    await db.collection("obrasApagadas").doc(String(id))
-      .set({apagadaEm:firebase.firestore.FieldValue.serverTimestamp()});
+    await tentar("obrasApagadas",()=>db.collection("obrasApagadas").doc(String(id))
+      .set({apagadaEm:firebase.firestore.FieldValue.serverTimestamp()}));
+  /* 3) obra some pra autora mesmo se sobrou orfao inacessivel */
   await obraRef(id).delete();
+  if(falhas.length&&typeof console!=="undefined")
+    console.warn("Excluir obra: limpeza parcial",id,falhas);
 }
 async function expirarObrasBloqueadas(){
   const restantes = [];
@@ -6545,6 +6827,33 @@ async function expirarObrasBloqueadas(){
   }
   gestaoObrasDados.bloqueado = restantes;
 }
+function lerAnexoModeracao(arq){
+  if(!arq) return Promise.resolve({url:"",nome:""});
+  const nome=String(arq.name||"anexo").slice(0,120);
+  if(arq.type && arq.type.indexOf("image/")===0) return new Promise((resolve,reject)=>{
+    const img=new Image();
+    img.onload=()=>{ const escala=Math.min(1,1000/Math.max(img.width,img.height));
+      const cv=document.createElement("canvas");
+      cv.width=Math.max(1,Math.round(img.width*escala));
+      cv.height=Math.max(1,Math.round(img.height*escala));
+      cv.getContext("2d").drawImage(img,0,0,cv.width,cv.height);
+      let url=cv.toDataURL("image/jpeg",0.72);
+      if(url.length>580000) url=cv.toDataURL("image/jpeg",0.5);
+      URL.revokeObjectURL(img.src);
+      if(url.length>580000) reject(new Error("Imagem grande demais pra anexar"));
+      else resolve({url,nome}); };
+    img.onerror=()=>reject(new Error("Não consegui abrir essa imagem"));
+    img.src=URL.createObjectURL(arq); });
+  if(arq.type!=="application/pdf" && !/\.pdf$/i.test(nome))
+    return Promise.reject(new Error("Anexo só pode ser imagem ou PDF"));
+  if(arq.size>400000) return Promise.reject(new Error("PDF grande demais (máx. ~400KB)"));
+  return new Promise((resolve,reject)=>{ const leitor=new FileReader();
+    leitor.onload=()=>{ const url=String(leitor.result||"");
+      if(!provaUrlSegura(url)||url.length>580000) reject(new Error("Arquivo de anexo não aceito"));
+      else resolve({url,nome}); };
+    leitor.onerror=()=>reject(new Error("Não consegui ler o arquivo"));
+    leitor.readAsDataURL(arq); });
+}
 function escolherMotivoModeracao(acao){
   return new Promise(resolve=>{
     const fundo = document.createElement("div");
@@ -6554,8 +6863,10 @@ function escolherMotivoModeracao(acao){
       <p class="muted" style="margin:0 0 14px;font-size:14px;line-height:1.5">A justificativa é obrigatória e vai para a autora na notificação.</p>
       ${["Plágio","Cópia","Outros"].map((m,i)=>`<label style="display:flex;gap:10px;align-items:center;padding:11px 4px;font-weight:700;cursor:pointer">
         <input type="radio" name="mod-motivo" value="${m}" style="width:19px;height:19px"> ${m}</label>`).join("")}
-      <div class="campo" style="margin-top:10px"><label>Prova (opcional)</label>
+      <div class="campo" style="margin-top:10px"><label>Prova escrita/link (opcional)</label>
         <textarea id="mod-prova" rows="3" placeholder="Ex.: link ou explicação da prova"></textarea></div>
+      <div class="campo"><label>Anexo (opcional — foto/print ou PDF)</label>
+        <input type="file" id="mod-anexo" accept="image/*,.pdf"></div>
       <button class="btn" id="mod-confirmar" style="width:100%">${acao}</button>
       <button class="btn sec" id="mod-cancelar" style="width:100%;margin-top:10px">Cancelar</button>
     </div>`;
@@ -6567,11 +6878,15 @@ function escolherMotivoModeracao(acao){
     window.addEventListener("popstate",aoVoltarMod);
     document.addEventListener("keydown",aoTeclaMod);
     fundo.querySelector("#mod-cancelar").onclick = ()=>fecharMod(null);
-    fundo.querySelector("#mod-confirmar").onclick = ()=>{
+    fundo.querySelector("#mod-confirmar").onclick = async ev=>{
       const motivo = fundo.querySelector('input[name="mod-motivo"]:checked')?.value || "";
       if(!motivo){ toast("Escolhe o motivo — a prova que você escreveu continua aí"); return; }
       const prova = fundo.querySelector("#mod-prova").value.trim();
-      fecharMod({motivo, prova});
+      ev.currentTarget.disabled = true;
+      try{
+        const anexo = await lerAnexoModeracao(fundo.querySelector("#mod-anexo").files[0]);
+        fecharMod({motivo, prova, anexo:anexo.url, anexoNome:anexo.nome});
+      }catch(e){ ev.currentTarget.disabled = false; toast(e.message||"Não consegui ler o anexo"); }
     };
   });
 }
@@ -6593,6 +6908,7 @@ async function notificarModeracao(obra, estado, extra){
   const item = {eventoId:novoEventoIdArcus(), tipo:"moderacao", estado, obraId:String(obra.id),
     titulo:obra.titulo||"Sem título", capa:obra.capa||"",
     motivo:(extra&&extra.motivo)||"", prova:(extra&&extra.prova)||"",
+    anexo:(extra&&extra.anexo)||"", anexoNome:(extra&&extra.anexoNome)||"",
     texto:TEXTOS_MODERACAO[estado](obra.titulo||"Sem título"),
     de:meuUsuario, uid:usuarioAtual?usuarioAtual.uid:"",
     deUid:usuarioAtual?usuarioAtual.uid:"", quando:Date.now()};
@@ -6624,12 +6940,15 @@ async function moderar(id,status){
     if(!extra) return;
     dados.moderacaoMotivo = extra.motivo;
     dados.moderacaoProva = extra.prova;
+    dados.moderacaoAnexo = extra.anexo||"";
+    dados.moderacaoAnexoNome = extra.anexoNome||"";
     dados.moderacaoEm = Date.now();
     if(status==="bloqueado") dados.bloqueadoEm = Date.now();
     estado = status==="negado" ? "negada" : "bloqueada";
   }
   if(status==="publicado"){
     dados.bloqueadoEm = 0; dados.moderacaoMotivo = ""; dados.moderacaoProva = "";
+    dados.moderacaoAnexo = ""; dados.moderacaoAnexoNome = "";
     estado = "aprovada";
   }
   try{
@@ -8916,6 +9235,20 @@ telaPerfilAutora = async nick => {
       }, Math.max(0,restante));
     }
   };
+  function registrarPosicaoAtual(livro){
+    /* posicao (Continuar/Estante) e onde ela ESTA, mesmo folheando
+       rapido ou pulando pro capitulo 2; pagina LIDA/pagamento
+       continua so com 20s. Sem isto, ler o cap.2 e sair voltava
+       pro marcador velho. Obra propria nao grava progresso. */
+    try{
+      const uidPos=(typeof usuarioAtual!=="undefined"&&usuarioAtual)?usuarioAtual.uid:"";
+      if(!uidPos||!livro||livro.autorUid===uidPos) return;
+      progresso[livro.id]=[capituloAtual,paginaAtual,Date.now()];
+      progresso._ultimo=livro.id;
+      sincronizar();
+      try{ salvarLocal(); }catch(e){}
+    }catch(e){}
+  }
   const virarPaginaPag = virarPagina;
   virarPagina = async dir => {
     if(dir > 0 && livroAtual){
@@ -8937,6 +9270,9 @@ telaPerfilAutora = async nick => {
         conjuntos.forEach(c=>c.add(chave));
         try{ await virarPaginaPag(dir); }
         finally{ conjuntos.forEach(c=>c.delete(chave)); }
+        if(livroAtual===livroOrigem
+           &&(capituloAtual!==capOrigem||paginaAtual!==pagOrigem))
+          registrarPosicaoAtual(livroAtual);
         return;
       }
       await virarPaginaPag(dir);
@@ -8944,20 +9280,17 @@ telaPerfilAutora = async nick => {
          e so se a virada aconteceu de verdade (download falhou =
          pagina nao avancou = posicao nao avanca);
          obra propria nao grava progresso nem "continuar lendo" */
-      try{
-        const uidPag=(typeof usuarioAtual!=="undefined"&&usuarioAtual)?usuarioAtual.uid:"";
-        const virou = livroAtual===livroOrigem
-          &&(capituloAtual!==capOrigem||paginaAtual!==pagOrigem);
-        if(virou && !(uidPag&&livroAtual.autorUid===uidPag)){
-          progresso[livroAtual.id]=[capituloAtual,paginaAtual,Date.now()];
-          progresso._ultimo=livroAtual.id;
-        }
-      }catch(e){}
-      sincronizar(); /* pagina contada entra no mapa/cache/nuvem na hora */
-      try{ salvarLocal(); }catch(e){}
+      const virou = livroAtual===livroOrigem
+        &&(capituloAtual!==capOrigem||paginaAtual!==pagOrigem);
+      if(virou) registrarPosicaoAtual(livroAtual);
+      else { sincronizar(); try{ salvarLocal(); }catch(e){} }
       return;
     }
+    const livroAntes=livroAtual, capAntes=capituloAtual, pagAntes=paginaAtual;
     await virarPaginaPag(dir);
+    if(livroAtual===livroAntes
+       &&(capituloAtual!==capAntes||paginaAtual!==pagAntes))
+      registrarPosicaoAtual(livroAtual);
   };
 })();
 </script>
@@ -16532,6 +16865,10 @@ telaPerfilAutora = async nick => {
       minhaFoto=perfil.foto||minhaFoto;
       if(perfil.banner) meuBanner=perfil.banner;
       premiumAte=perfil.premiumAte||0;
+      try{ premiumJaAssinou=!!perfil.premiumJaAssinou||premiumAte>0
+        ||perfil.premiumOrigem==="assinatura"||perfil.premiumOrigem==="gestao";
+        premiumRevogado=!!perfil.premiumRevogado;
+        premiumOrigem=perfil.premiumOrigem||""; }catch(e){}
       /* Premium offline so com confirmacao recente (24h, igual ao cache online):
          revogado nao le pago pra sempre do cache */
       plano=(perfil.plano==="premium"&&(!premiumAte||premiumAte>Date.now())
@@ -16722,7 +17059,7 @@ telaPerfilAutora = async nick => {
     try{ meuNome="Leitor(a)"; meuUsuario="leitor"; minhaFoto="";
       meuBanner=""; minhaBio=""; plano="gratis"; ehAdmin=false; }catch(e){}
     try{ notifContaLista=[]; notifContaPerfis={}; }catch(e){}
-    try{ OBRAS.length=0; premiumAte=0; premiumOrigem=""; bloqueioConta=""; }catch(e){}
+    try{ OBRAS.length=0; premiumAte=0; premiumOrigem=""; premiumJaAssinou=false; premiumRevogado=false; bloqueioConta=""; }catch(e){}
     try{ Object.keys(fotosPerfis).forEach(function(k){ delete fotosPerfis[k]; }); }catch(e){}
     window.__notifModeracao=[]; window.__ultimoAcessoGravado="";
     try{ motivoDenuncia=""; provaDenuncia=null; textoDenunciaTemp="";
