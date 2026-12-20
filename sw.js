@@ -1,8 +1,47 @@
-/* Arcus service worker v4 (2026-12-17): versao nova sempre chega,
-   erro de rede/HTTP nunca entra no cache */
-const CACHE = "arcus-v78";
+/* Arcus service worker: versao nova sempre chega pela rede,
+   erro de rede/HTTP nunca entra no cache e a primeira abertura
+   online ja guarda app + Gestao para reabrir offline. */
+const CACHE = "arcus-v79";
+const PRECACHE = [
+  "index.html",
+  "gestao.html",
+  "manifest.json",
+  "gestao.webmanifest",
+  "icon-192.png",
+  "icon-512.png",
+  "gestao-180.png",
+  "gestao-192.png",
+  "gestao-512.png",
+  "gestao-maskable-512.png"
+];
 
-self.addEventListener("install", e => { self.skipWaiting(); });
+function respostaPrecacheOk(chave, r) {
+  if (!r || !r.ok) return false;
+  const tipo = (r.headers.get("content-type") || "").toLowerCase();
+  if (/\.html$/.test(chave)) return tipo.indexOf("text/html") >= 0;
+  if (/\.png$/.test(chave)) return tipo.indexOf("image/png") >= 0;
+  if (/manifest\.json$|\.webmanifest$/.test(chave)) {
+    return tipo.indexOf("json") >= 0 || tipo.indexOf("manifest") >= 0;
+  }
+  return true;
+}
+
+async function precacheArcus() {
+  const cache = await caches.open(CACHE);
+  /* Um asset secundario falhando nao impede o SW novo de assumir;
+     os shells sao buscados um a um e so resposta boa entra. */
+  await Promise.all(PRECACHE.map(async chave => {
+    try {
+      const url = new URL(chave, self.registration.scope).href;
+      const r = await fetch(url, { cache: "no-cache", credentials: "same-origin" });
+      if (respostaPrecacheOk(chave, r)) await cache.put(chave, r.clone());
+    } catch (err) {}
+  }));
+}
+
+self.addEventListener("install", e => {
+  e.waitUntil(precacheArcus().then(() => self.skipWaiting()));
+});
 
 self.addEventListener("activate", e => {
   e.waitUntil(
@@ -30,9 +69,40 @@ self.addEventListener("message", e => {
   if (origemOk && e.data && e.data.tipo === "SKIP_WAITING") self.skipWaiting();
 });
 
+function chavePrecacheUrl(u) {
+  if (u.origin !== escopoUrl.origin) return "";
+  const prefixo = escopoUrl.pathname;
+  if (u.pathname.indexOf(prefixo) !== 0) return "";
+  const chave = u.pathname.slice(prefixo.length);
+  return PRECACHE.indexOf(chave) >= 0 ? chave : "";
+}
+
 self.addEventListener("fetch", e => {
-  if (e.request.mode !== "navigate") return;
-  const urlNav = new URL(e.request.url);
+  if (e.request.method !== "GET") return;
+  const urlReq = new URL(e.request.url);
+
+  /* Manifests/icones guardados no precache: offline eles abrem do
+     cache da versao atual; online, se faltarem, busca e so guarda
+     resposta boa. HTML nao entra aqui: navegacao e network-first. */
+  if (e.request.mode !== "navigate") {
+    const chaveAsset = chavePrecacheUrl(urlReq);
+    if (!chaveAsset || /\.html$/.test(chaveAsset)) return;
+    e.respondWith(
+      caches.open(CACHE).then(async cache => {
+        const guardado = await cache.match(chaveAsset);
+        if (guardado) return guardado;
+        const r = await fetch(e.request.url,
+          { cache: "no-cache", credentials: "same-origin" });
+        if (respostaPrecacheOk(chaveAsset, r)) {
+          e.waitUntil(cache.put(chaveAsset, r.clone()).catch(() => {}));
+        }
+        return r;
+      })
+    );
+    return;
+  }
+
+  const urlNav = urlReq;
   /* shell e so a raiz do escopo ou index.html dela: subpasta
      qualquer terminada em / nao sobrescreve o offline */
   const ehShell = ehShellUrl(urlNav);
@@ -55,7 +125,8 @@ self.addEventListener("fetch", e => {
         }
         return r;
       })
-      .catch(() => caches.match(ehGestao ? "gestao.html" : "index.html")
+      .catch(() => caches.open(CACHE)
+        .then(c => c.match(ehGestao ? "gestao.html" : "index.html"))
         .then(m => m || new Response(
         "<!doctype html><meta charset=utf-8><title>Arcus</title>"
         + "<p style='font-family:sans-serif;padding:24px'>Você está offline e esta página ainda não foi guardada neste aparelho. Conecte-se e abra de novo.</p>",
