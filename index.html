@@ -14,7 +14,7 @@
 <meta name="theme-color" content="#17102b">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.googleusercontent.com; connect-src 'self' https://*.workers.dev https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://www.gstatic.com https://arcus-a8967.firebaseapp.com https://apis.google.com; frame-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; child-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; object-src 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com">
-<script>window.ARCUS_VERSAO = "2026-12-21 10:53";</script>
+<script>window.ARCUS_VERSAO = "2026-12-21 12:15";</script>
 <script>
 /* ===== lote1 XSS: validacao/escape de tudo que vem do Firestore/usuario ===== */
 function escTextoArcus(v){ return String(v==null?"":v).replace(/[&<>"']/g,function(c){
@@ -4539,41 +4539,134 @@ salvarCapitulo = async (id,n) => {
   await carregarObras(); await telaObra(id); toast("Capítulo salvo");
 };
 publicarRascunho = async (id, areaEscolhida, direitosEscolhidos) => {
-  const o = OBRAS.find(x=>x.id===id);
-  if(o&&o.genero==="+18"&&!(await podeConteudo18Arcus("publicar conteúdo +18"))) return;
-  try{ const snapObraPub=await obraRef(id).get(); if(o&&snapObraPub.exists){ const obraFrescaPub=snapObraPub.data()||{}; if(obraFrescaPub.capitulos!=null) o.capitulos=Number(obraFrescaPub.capitulos)||0; if(Array.isArray(obraFrescaPub.paginasCaps)) o.paginasCaps=obraFrescaPub.paginasCaps; if(obraFrescaPub.paginasTotal!=null) o.paginasTotal=Number(obraFrescaPub.paginasTotal)||0; if(["original","sem-autoria"].includes(obraFrescaPub.direitosObra)) o.direitosObra=obraFrescaPub.direitosObra; } }catch(e){} if(!o || !o.capitulos){ toast("Salve pelo menos um capítulo antes"); return; }
-  let capsPub=null;
+  const o = OBRAS.find(x=>String(x.id)===String(id));
+  if(!o){ toast("Não achei essa obra agora — volta ao Estúdio e abre ela de novo"); return; }
+  if(o.genero==="+18"&&!(await podeConteudo18Arcus("publicar conteúdo +18"))) return;
+  /* A obra fresca manda. A lista em memoria pode estar atrasada
+     depois de salvar capitulos: em especial, atualizadoEm velho
+     fazia a regra recusar a entrada em analise sem explicar. */
+  let obraFresca=null;
+  try{
+    const snapObra=await obraRef(id).get();
+    if(!snapObra.exists){ toast("Essa obra não está mais no banco — volta ao Estúdio e confere"); return; }
+    obraFresca=snapObra.data()||{};
+  }catch(e){ toast("Não consegui conferir a obra agora — tenta de novo"); return; }
+  if(!ehAdmin&&obraFresca.autorUid&&usuarioAtual&&obraFresca.autorUid!==usuarioAtual.uid){
+    toast("Essa obra está em outra conta — entra na conta da autora para publicar"); return;
+  }
+  if(obraFresca.status==="bloqueado"){ toast("Obra bloqueada não pode ser publicada — fala com a moderação"); return; }
+  if(obraFresca.status==="analise"&&!ehAdmin){ toast("Essa obra já está em análise"); return; }
+  const generosValidos=["","Romance","CEO / Bilionário","Fake dating","Fantasia","Drama","Aventura","Fanfic","+18"];
+  if(!generosValidos.includes(obraFresca.genero||"")){
+    toast("O gênero salvo nesta obra é antigo e não vale mais — escolhe um gênero válido antes de publicar"); return;
+  }
+  if(typeof obraFresca.titulo!=="string"||!obraFresca.titulo.trim()||obraFresca.titulo.length>160){
+    toast("Confere o título da obra antes de publicar: ele precisa existir e ter até 160 letras"); return;
+  }
+  if(obraFresca.sinopse!=null&&(typeof obraFresca.sinopse!=="string"||obraFresca.sinopse.length>3000)){
+    toast("A sinopse salva está grande demais — deixa ela com até 3000 letras antes de publicar"); return;
+  }
+  if(Object.keys(obraFresca).length>40){
+    toast("Esta obra antiga tem dados demais guardados e o banco não aceita publicar assim — fala com a moderação"); return;
+  }
+  if(obraFresca.genero==="+18"&&o.genero!=="+18"&&!(await podeConteudo18Arcus("publicar conteúdo +18"))) return;
+  const agoraPub=Date.now();
+  if(obraFresca.criadoEm!=null&&(typeof obraFresca.criadoEm!=="number"||obraFresca.criadoEm>agoraPub+300000)){
+    toast("A data de criação salva nesta obra está errada e o banco não aceita publicar assim — fala com a moderação"); return;
+  }
+  const atualizadoFresco=obraFresca.atualizadoEm==null?0:Number(obraFresca.atualizadoEm);
+  if(!Number.isFinite(atualizadoFresco)||atualizadoFresco>agoraPub+300000){
+    toast("A data da última edição desta obra está no futuro — confere a hora do aparelho e tenta de novo"); return;
+  }
+  if(obraFresca.moderacaoAnexo!=null&&(typeof obraFresca.moderacaoAnexo!=="string"
+      ||obraFresca.moderacaoAnexo.length>700000
+      ||(obraFresca.moderacaoAnexo!==""
+        &&!/^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(obraFresca.moderacaoAnexo)
+        &&!/^data:application\/pdf;base64,[A-Za-z0-9+/=]+$/.test(obraFresca.moderacaoAnexo)))){
+    toast("O anexo antigo da moderação nesta obra está inválido — fala com a moderação antes de publicar"); return;
+  }
+  const totalCaps=Number(obraFresca.capitulos);
+  if(!Number.isInteger(totalCaps)||totalCaps<1){
+    toast("Salve pelo menos um capítulo antes"); return;
+  }
+  if(totalCaps>500){ toast("Esta obra passou de 500 capítulos e não pode ser publicada assim"); return; }
+  let snapsCaps=null;
   try{
     /* doc a doc: a regra de capitulos so libera get, list e
        negado e publicar morria em "conferir os capitulos" */
-    const snapsCaps=await Promise.all(Array.from(
-      {length:Math.min(o.capitulos||0,500)},(_,i)=>capRef(id,i+1).get()));
-    capsPub={size:snapsCaps.filter(d=>d.exists).length,
-      docs:snapsCaps.filter(d=>d.exists)};
-    const temConteudo=capsPub.size===(o.capitulos||0)&&capsPub.size>0&&capsPub.docs.every(d=>{
-      const t=String((d.data()||{}).texto||"");
-      return t.replace(/\[quebras-v2\]|\[nome-capitulo:[^\]]*\]|\[titulo-capitulo:[^\]]*\]|[\uE000-\uE0FF]/g,"").trim().length>0
-        || t.indexOf("[imagem:data:")>=0; });
-    if(!temConteudo){ toast("Tem capítulo vazio (só nome ou espaços) — preenche ou apaga ele antes de publicar"); return; }
+    snapsCaps=await Promise.all(Array.from(
+      {length:totalCaps},(_,i)=>capRef(id,i+1).get()));
   }catch(e){ toast("Não consegui conferir os capítulos agora — tenta de novo"); return; }
-  const area = areaEscolhida==="gratis" ? "gratis" : "paga";
-  /* paginasCaps fresco dos capitulos lidos: caps velho/vazio na
-     obra negava obra gratis na limiteGratisOk mesmo valida */
-  const capsFrescos=[];
-  if(capsPub) capsPub.docs.forEach(d=>{ const n=Number((d.data()||{}).numero)||Number(d.id);
-    if(n>=1&&n<=o.capitulos) capsFrescos[n-1]=Number((d.data()||{}).paginas)||0; });
-  const direitosObra=["original","sem-autoria"].includes(direitosEscolhidos)?direitosEscolhidos:(["original","sem-autoria"].includes(o.direitosObra)?o.direitosObra:"");
-  if(!direitosObra){ toast("Escolhe os direitos da obra antes de publicar"); return; }
-  const dadosPub={status:ehAdmin?"publicado":"analise", area, direitosObra, autora:meuUsuario,
-    atualizadoEm:Math.max(Date.now(),(o.atualizadoEm||0)+1)};
-  if(capsFrescos.length===o.capitulos&&capsFrescos.every(v=>typeof v==="number")){
-    dadosPub.paginasCaps=capsFrescos; dadosPub.capitulos=capsFrescos.length;
-    dadosPub.paginasTotal=capsFrescos.reduce((a,b)=>a+b,0);
+  const faltando=snapsCaps.findIndex(d=>!d.exists);
+  if(faltando>=0){
+    toast("O capítulo "+(faltando+1)+" não está salvo no banco — abre ele, salva e publica depois"); return;
   }
+  const vazio=snapsCaps.findIndex(d=>{
+    const t=String((d.data()||{}).texto||"");
+    return !(t.replace(/\[quebras-v2\]|\[nome-capitulo:[^\]]*\]|\[titulo-capitulo:[^\]]*\]|[\uE000-\uE0FF]/g,"").trim().length>0
+      || t.indexOf("[imagem:data:")>=0);
+  });
+  if(vazio>=0){
+    toast("O capítulo "+(vazio+1)+" está vazio (só nome ou espaços) — preenche ou apaga ele antes de publicar"); return;
+  }
+  const area = areaEscolhida==="gratis" ? "gratis" : "paga";
+  if(obraFresca.genero==="Fanfic"&&area!=="gratis"){
+    toast("Fanfic só pode ir na área grátis, sem monetizar"); return;
+  }
+  /* Paginas recalculadas pelo texto, na ordem real dos documentos
+     1..N. Nao confiar em paginas/numero velhos do capitulo: era
+     isso que podia mandar paginasCaps invalido pra regra. */
+  let capsFrescos=null;
+  try{
+    capsFrescos=snapsCaps.map(d=>estimarPaginasCapitulo((d.data()||{}).texto||""));
+  }catch(e){ toast("Não consegui contar as páginas dos capítulos agora — tenta de novo"); return; }
+  if(capsFrescos.some(v=>!Number.isInteger(v)||v<1||v>1000)){
+    toast("Um capítulo ficou com contagem de páginas inválida — abre ele, salva de novo e publica depois"); return;
+  }
+  const paginasTotal=capsFrescos.reduce((a,b)=>a+b,0);
+  if(area==="gratis"){
+    if(totalCaps>5){
+      toast("Não dá pra publicar grátis: são "+totalCaps+" capítulos. Obra grátis: no máximo 5 capítulos, 5 páginas cada."); return;
+    }
+    const passou=capsFrescos.findIndex(v=>v>5);
+    if(passou>=0){
+      toast("Não dá pra publicar grátis: o capítulo "+(passou+1)+" tem "+capsFrescos[passou]+" páginas. Obra grátis: no máximo 5 capítulos, 5 páginas cada."); return;
+    }
+    if(paginasTotal>25){
+      toast("Não dá pra publicar grátis: são "+paginasTotal+" páginas no total. Obra grátis: no máximo 5 capítulos, 5 páginas cada."); return;
+    }
+  }
+  const direitosObra=["original","sem-autoria"].includes(direitosEscolhidos)?direitosEscolhidos:(["original","sem-autoria"].includes(obraFresca.direitosObra)?obraFresca.direitosObra:"");
+  if(!direitosObra){ toast("Escolhe os direitos da obra antes de publicar"); return; }
+  const dadosPub={status:ehAdmin?"publicado":"analise", area, direitosObra,
+    capitulos:totalCaps, paginasCaps:capsFrescos, paginasTotal,
+    atualizadoEm:Math.max(agoraPub,atualizadoFresco+1)};
+  /* Nao reescrever autora a toa: se o @ em memoria estiver velho,
+     a regra recusa mesmo com a obra certa. So repara vazio/invalido. */
+  if(typeof obraFresca.autora!=="string"||!obraFresca.autora||obraFresca.autora.length>30){
+    if(typeof meuUsuario!=="string"||!meuUsuario||meuUsuario.length>30){
+      toast("Não consegui confirmar teu @ agora — sai e entra na conta antes de publicar"); return;
+    }
+    dadosPub.autora=meuUsuario;
+  }
+  /* Reparos seguros de campo legado, sem apagar conteudo da obra. */
+  if(obraFresca.completo!=null&&typeof obraFresca.completo!=="boolean")
+    dadosPub.completo=!!obraFresca.completo;
+  if(obraFresca.cor!=null&&(typeof obraFresca.cor!=="string"||obraFresca.cor.length>200
+      ||/(url|javascript|expression)/i.test(obraFresca.cor)))
+    dadosPub.cor="";
+  if(obraFresca.comentarioFixadoId!=null&&(typeof obraFresca.comentarioFixadoId!=="string"
+      ||obraFresca.comentarioFixadoId.length>80))
+    dadosPub.comentarioFixadoId="";
+  if(obraFresca.moderacaoAnexoNome!=null&&(typeof obraFresca.moderacaoAnexoNome!=="string"
+      ||obraFresca.moderacaoAnexoNome.length>120))
+    dadosPub.moderacaoAnexoNome=String(obraFresca.moderacaoAnexoNome||"").slice(0,120);
   try{ await obraRef(id).update(dadosPub); }catch(e){ falhou(e); return; }
   if(!ehAdmin && typeof notificarModeracao==="function")
-    notificarModeracao({id, titulo:o.titulo, capa:o.capa||"", autora:meuUsuario}, "analise");
-  o.area = area; o.direitosObra = direitosObra;
+    notificarModeracao({id, titulo:obraFresca.titulo, capa:obraFresca.capa||o.capa||"", autora:dadosPub.autora||obraFresca.autora||meuUsuario}, "analise");
+  o.area = area; o.direitosObra = direitosObra; o.capitulos=totalCaps;
+  o.paginasCaps=capsFrescos; o.paginasTotal=paginasTotal;
+  o.atualizadoEm=dadosPub.atualizadoEm;
   await carregarObras(); areaObras=area; statusObras=ehAdmin?"publicado":"rascunho"; irPara("estudio"); toast(ehAdmin?"Publicado!":"Enviado para aprovação");
 };
 async function voltarParaRascunho(id){
@@ -14908,6 +15001,7 @@ telaPerfilAutora = async nick => {
         notificarModeracao({id, titulo:o.titulo, capa:o.capa||"", autora:meuUsuario}, "analise");
       if(o){ o.paginasCaps=capsAtuais; o.capitulos=total;
         o.paginasTotal=capsAtuais.reduce((a,b)=>a+(Number(b)||0),0);
+        o.atualizadoEm=dadosObra.atualizadoEm;
         if(volta){ o.real="analise"; o.status="rascunho"; } }
       editouDurante = (geracaoRascPorChave[chaveRasc(id,n)]||0)!==geracaoAntes
         || !!rascPendentes[chaveRasc(id,n)];
