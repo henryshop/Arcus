@@ -14,7 +14,7 @@
 <meta name="theme-color" content="#17102b">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.googleusercontent.com; connect-src 'self' https://*.workers.dev https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://www.gstatic.com https://arcus-a8967.firebaseapp.com https://apis.google.com; frame-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; child-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; object-src 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com">
-<script>window.ARCUS_VERSAO = "2026-12-21 12:15";</script>
+<script>window.ARCUS_VERSAO = "2026-12-21 12:40";</script>
 <script>
 /* ===== lote1 XSS: validacao/escape de tudo que vem do Firestore/usuario ===== */
 function escTextoArcus(v){ return String(v==null?"":v).replace(/[&<>"']/g,function(c){
@@ -4551,6 +4551,9 @@ publicarRascunho = async (id, areaEscolhida, direitosEscolhidos) => {
     if(!snapObra.exists){ toast("Essa obra não está mais no banco — volta ao Estúdio e confere"); return; }
     obraFresca=snapObra.data()||{};
   }catch(e){ toast("Não consegui conferir a obra agora — tenta de novo"); return; }
+  if(!ehAdmin&&!obraFresca.autorUid){
+    toast("Esta obra antiga está sem dona gravada no banco e não publica assim — fala com a moderação"); return;
+  }
   if(!ehAdmin&&obraFresca.autorUid&&usuarioAtual&&obraFresca.autorUid!==usuarioAtual.uid){
     toast("Essa obra está em outra conta — entra na conta da autora para publicar"); return;
   }
@@ -4571,7 +4574,7 @@ publicarRascunho = async (id, areaEscolhida, direitosEscolhidos) => {
   }
   if(obraFresca.genero==="+18"&&o.genero!=="+18"&&!(await podeConteudo18Arcus("publicar conteúdo +18"))) return;
   const agoraPub=Date.now();
-  if(obraFresca.criadoEm!=null&&(typeof obraFresca.criadoEm!=="number"||obraFresca.criadoEm>agoraPub+300000)){
+  if(typeof obraFresca.criadoEm==="number"&&obraFresca.criadoEm>agoraPub+300000){
     toast("A data de criação salva nesta obra está errada e o banco não aceita publicar assim — fala com a moderação"); return;
   }
   const atualizadoFresco=obraFresca.atualizadoEm==null?0:Number(obraFresca.atualizadoEm);
@@ -4650,18 +4653,74 @@ publicarRascunho = async (id, areaEscolhida, direitosEscolhidos) => {
     dadosPub.autora=meuUsuario;
   }
   /* Reparos seguros de campo legado, sem apagar conteudo da obra. */
-  if(obraFresca.completo!=null&&typeof obraFresca.completo!=="boolean")
+  if("completo" in obraFresca&&typeof obraFresca.completo!=="boolean")
     dadosPub.completo=!!obraFresca.completo;
-  if(obraFresca.cor!=null&&(typeof obraFresca.cor!=="string"||obraFresca.cor.length>200
+  if("cor" in obraFresca&&(typeof obraFresca.cor!=="string"||obraFresca.cor.length>200
       ||/(url|javascript|expression)/i.test(obraFresca.cor)))
     dadosPub.cor="";
-  if(obraFresca.comentarioFixadoId!=null&&(typeof obraFresca.comentarioFixadoId!=="string"
+  if("comentarioFixadoId" in obraFresca&&(typeof obraFresca.comentarioFixadoId!=="string"
       ||obraFresca.comentarioFixadoId.length>80))
     dadosPub.comentarioFixadoId="";
-  if(obraFresca.moderacaoAnexoNome!=null&&(typeof obraFresca.moderacaoAnexoNome!=="string"
+  if("moderacaoAnexoNome" in obraFresca&&(typeof obraFresca.moderacaoAnexoNome!=="string"
       ||obraFresca.moderacaoAnexoNome.length>120))
     dadosPub.moderacaoAnexoNome=String(obraFresca.moderacaoAnexoNome||"").slice(0,120);
-  try{ await obraRef(id).update(dadosPub); }catch(e){ falhou(e); return; }
+  /* Conferencia campo a campo da regra (21/12 v2): campo legado
+     nulo/invalido que a 12:15 nao reparava fazia o banco recusar
+     com a mensagem generica, mesmo com a obra 5x1 certa. */
+  if(obraFresca.genero==null&&"genero" in obraFresca) dadosPub.genero="";
+  if(obraFresca.moderacaoAnexo==null&&"moderacaoAnexo" in obraFresca)
+    dadosPub.moderacaoAnexo="";
+  for(const campoData of ["bloqueadoEm","moderacaoEm"]){
+    if(campoData in obraFresca&&(typeof obraFresca[campoData]!=="number"
+        ||obraFresca[campoData]>agoraPub+300000))
+      dadosPub[campoData]=0;
+  }
+  if("loteEm" in obraFresca&&(typeof obraFresca.loteEm!=="number"
+      ||obraFresca.loteEm>agoraPub+300000))
+    dadosPub.loteEm=0;
+  if("criadoEm" in obraFresca&&typeof obraFresca.criadoEm!=="number")
+    dadosPub.criadoEm=atualizadoFresco>0?atualizadoFresco:agoraPub;
+  /* comentario fixado apontando pra comentario que nao existe
+     mais (ou resposta) nega a gravacao inteira na regra */
+  if(typeof obraFresca.comentarioFixadoId==="string"&&obraFresca.comentarioFixadoId
+      &&obraFresca.comentarioFixadoId.length<=80){
+    try{
+      const snapFix=await db.collection("social").doc(String(id))
+        .collection("comentarios").doc(obraFresca.comentarioFixadoId).get();
+      if(!snapFix.exists||((snapFix.data()||{}).respostaA||"")!=="")
+        dadosPub.comentarioFixadoId="";
+    }catch(e){ /* leitura falhou: nao trava, a regra decide */ }
+  }
+  /* conta bloqueada: a regra nega qualquer escrita; avisar o
+     motivo certo em vez de culpar a regra nova */
+  if(!ehAdmin&&usuarioAtual){
+    try{
+      const snapConta=await db.collection("usuarios").doc(usuarioAtual.uid).get();
+      const conta=snapConta.exists?(snapConta.data()||{}):{};
+      const bloq=conta.bloqueio;
+      const expirado=bloq==="temporario"&&typeof conta.bloqueioAte==="number"
+        &&conta.bloqueioAte>0&&Date.now()>conta.bloqueioAte;
+      if(bloq!=null&&bloq!==false&&bloq!==""&&!expirado){
+        toast("Sua conta está bloqueada e não pode publicar agora — abre o Suporte para apelar"); return;
+      }
+    }catch(e){ /* leitura falhou: nao trava, a regra decide */ }
+  }
+  /* autora reparada so vale se o @ aponta pra esta conta */
+  if(dadosPub.autora){
+    try{
+      const snapPerfil=await db.collection("perfis").doc(dadosPub.autora).get();
+      if(!snapPerfil.exists||(snapPerfil.data()||{}).uid!==usuarioAtual.uid){
+        toast("Não consegui confirmar teu @ nesta conta — sai e entra de novo antes de publicar"); return;
+      }
+    }catch(e){ /* leitura falhou: nao trava, a regra decide */ }
+  }
+  try{ await obraRef(id).update(dadosPub); }catch(e){
+    if(e&&String(e.code||"").indexOf("permission-denied")>=0){
+      toast("Conferi esta obra campo a campo e ela está certa, mas o banco recusou — a regra publicada no Firebase está diferente da regra completa atual. Republicar a regra completa e tentar de novo.");
+      return;
+    }
+    falhou(e); return;
+  }
   if(!ehAdmin && typeof notificarModeracao==="function")
     notificarModeracao({id, titulo:obraFresca.titulo, capa:obraFresca.capa||o.capa||"", autora:dadosPub.autora||obraFresca.autora||meuUsuario}, "analise");
   o.area = area; o.direitosObra = direitosObra; o.capitulos=totalCaps;
