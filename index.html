@@ -14,7 +14,7 @@
 <meta name="theme-color" content="#17102b">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.googleusercontent.com; connect-src 'self' https://*.workers.dev https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://www.gstatic.com https://arcus-a8967.firebaseapp.com https://apis.google.com; frame-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; child-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; object-src 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com">
-<script>window.ARCUS_VERSAO = "2026-12-21 13:50";</script>
+<script>window.ARCUS_VERSAO = "2026-12-21 16:16";</script>
 <script>
 /* ===== lote1 XSS: validacao/escape de tudo que vem do Firestore/usuario ===== */
 function escTextoArcus(v){ return String(v==null?"":v).replace(/[&<>"']/g,function(c){
@@ -4627,7 +4627,7 @@ publicarRascunho = async (id, areaEscolhida, direitosEscolhidos) => {
     toast("Um capítulo ficou com contagem de páginas inválida — abre ele, salva de novo e publica depois"); return;
   }
   const paginasTotal=capsFrescos.reduce((a,b)=>a+b,0);
-  if(area==="gratis"){
+  if(area==="gratis"&&!ehAdmin){
     if(totalCaps>5){
       toast("Não dá pra publicar grátis: são "+totalCaps+" capítulos. Obra grátis: no máximo 5 capítulos, 5 páginas cada."); return;
     }
@@ -5940,9 +5940,9 @@ async function salvarDadosObra(id){
   /* area gratis respeita o limite 5 capitulos x 5 paginas em
      qualquer salvamento (nao so na troca de area), com paginas
      reais da paginacao (imagem/titulo/importado entram) */
-  if(area==="gratis"&&window.__arcusRascPendenteObra&&window.__arcusRascPendenteObra(id)){
+  if(area==="gratis"&&!ehAdmin&&window.__arcusRascPendenteObra&&window.__arcusRascPendenteObra(id)){
     toast("Tem edição em rascunho ainda não salva neste aparelho. Salva o capítulo antes de trocar pra grátis."); return; }
-  if(area==="gratis"&&(o.area!=="gratis"||o.real==="publicado"||o.real==="analise")){
+  if(area==="gratis"&&!ehAdmin&&(o.area!=="gratis"||o.real==="publicado"||o.real==="analise")){
     const caps = Number(o.capitulos)||0, aviso = "Obra grátis: no máximo 5 capítulos, 5 páginas cada. Obra paga/Premium: sem limite.";
     if(caps>5){ toast("Não dá pra deixar grátis: são "+caps+" capítulos. "+aviso); return; }
     if(!db){ toast("Não consegui conferir o limite da obra grátis. Confira a internet e tenta de novo."); return; }
@@ -7074,10 +7074,12 @@ async function moderar(id,status){
          &&Number(atual.atualizadoEm)!==Number(obra.atualizadoEm)){ mudou=true; return; }
       if(status==="publicado"&&atual.genero==="Fanfic"&&atual.area==="paga"){ mudou="fanfic"; return; }
       if(status==="publicado"&&atual.area==="gratis"){
+        const autorSnap=atual.autorUid?await tx.get(db.collection("usuarios").doc(atual.autorUid)):null;
+        const autorAdmin=!!(autorSnap&&autorSnap.exists&&ADMINS.includes((autorSnap.data()||{}).email||""));
         const caps=Number(atual.capitulos)||0;
         const pags=Array.isArray(atual.paginasCaps)?atual.paginasCaps:[];
-        if(caps>5||pags.length>5||pags.some(v=>(Number(v)||0)>5)
-           ||pags.reduce((a,b)=>a+(Number(b)||0),0)>25){ mudou="limite"; return; }
+        if(!autorAdmin&&(caps>5||pags.length>5||pags.some(v=>(Number(v)||0)>5)
+           ||pags.reduce((a,b)=>a+(Number(b)||0),0)>25)){ mudou="limite"; return; }
       }
       tx.update(ref,dados);
     });
@@ -17974,7 +17976,7 @@ telaPerfilAutora = async nick => {
         +'<h2 style="margin-top:0">Publicar obra</h2>'
         +'<p class="muted" style="line-height:1.55">\u201c'+esc(o.titulo||"")+'\u201d vai ser gr\u00e1tis ou Premium?</p>'
         +'<div class="opcoes">'
-        +'<button class="opcao" id="pub-gratis"><b>Gr\u00e1tis</b><small>Todo mundo l\u00ea. M\u00e1ximo 5 cap\u00edtulos, 5 p\u00e1ginas cada.</small></button>'
+        +'<button class="opcao" id="pub-gratis"><b>Gr\u00e1tis</b><small>Todo mundo l\u00ea. '+(typeof ehAdmin!=="undefined"&&ehAdmin?"Sem limite de cap\u00edtulos e p\u00e1ginas pra admin.":"M\u00e1ximo 5 cap\u00edtulos, 5 p\u00e1ginas cada.")+'</small></button>'
         +'<button class="opcao" id="pub-paga"><b>Premium</b><small>S\u00f3 assinantes leem tudo (cap\u00edtulo 1 gr\u00e1tis). Sem limite de cap\u00edtulos e p\u00e1ginas.</small></button>'
         +'</div>'
         +'<h3 style="margin:22px 0 6px">Direitos da obra</h3>'
@@ -18035,7 +18037,7 @@ telaPerfilAutora = async nick => {
               liberar(); return;
             }
           }
-          if(area==="gratis"){
+          if(area==="gratis"&&!(typeof ehAdmin!=="undefined"&&ehAdmin)){
             var caps=Number(o.capitulos)||0;
             if(caps>5){
               toast("N\u00e3o d\u00e1 pra publicar gr\u00e1tis: s\u00e3o "+caps+" cap\u00edtulos. "+AVISO_LIMITE);

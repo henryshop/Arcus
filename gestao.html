@@ -442,9 +442,11 @@ const api={
       &&Number(atual.atualizadoEm)!==Number(obra.atualizadoEm)){mudou="versao";return}
    if(dados.status==="publicado"&&atual.genero==="Fanfic"&&atual.area==="paga"){mudou="fanfic";return}
    if(dados.status==="publicado"&&atual.area==="gratis"){
+    const autorSnap=atual.autorUid?await tx.get(col("usuarios").doc(atual.autorUid)):null;
+    const autorAdmin=!!(autorSnap&&autorSnap.exists&&ADMINS.includes((autorSnap.data()||{}).email||""));
     const caps=Number(atual.capitulos)||0,pags=Array.isArray(atual.paginasCaps)?atual.paginasCaps:[];
-    if(caps>5||pags.length>5||pags.some(v=>(Number(v)||0)>5)
-       ||pags.reduce((a,b)=>a+(Number(b)||0),0)>25){mudou="limite";return}}
+    if(!autorAdmin&&(caps>5||pags.length>5||pags.some(v=>(Number(v)||0)>5)
+       ||pags.reduce((a,b)=>a+(Number(b)||0),0)>25)){mudou="limite";return}}
    tx.update(ref,gravar)});
   if(mudou)throw new Error({catalogo:"Obra do catálogo se gerencia pelo catálogo",
    fanfic:"Fanfic só pode ir na área grátis — não aprovei como Premium",
