@@ -14,7 +14,7 @@
 <meta name="theme-color" content="#17102b">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.googleusercontent.com; connect-src 'self' https://*.workers.dev https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://www.gstatic.com https://arcus-a8967.firebaseapp.com https://apis.google.com; frame-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; child-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; object-src 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com">
-<script>window.ARCUS_VERSAO = "2026-12-21 12:40";</script>
+<script>window.ARCUS_VERSAO = "2026-12-21 13:50";</script>
 <script>
 /* ===== lote1 XSS: validacao/escape de tudo que vem do Firestore/usuario ===== */
 function escTextoArcus(v){ return String(v==null?"":v).replace(/[&<>"']/g,function(c){
@@ -4716,7 +4716,7 @@ publicarRascunho = async (id, areaEscolhida, direitosEscolhidos) => {
   }
   try{ await obraRef(id).update(dadosPub); }catch(e){
     if(e&&String(e.code||"").indexOf("permission-denied")>=0){
-      toast("Conferi esta obra campo a campo e ela está certa, mas o banco recusou — a regra publicada no Firebase está diferente da regra completa atual. Republicar a regra completa e tentar de novo.");
+      toast("O banco recusou publicar esta obra agora — tenta de novo em instantes; se repetir, fala com a moderação pelo Suporte.");
       return;
     }
     falhou(e); return;
@@ -14976,7 +14976,7 @@ telaPerfilAutora = async nick => {
         uid:usuarioAtual?usuarioAtual.uid:"",criadoEm:Date.now()},texto); };
     const geracaoAntes=geracaoRascPorChave[chaveRasc(id,n)]||0;
     const fecharBalao=balaoCarregando("Salvando capítulo...");
-    let pags=0, editouDurante=false;
+    let pags=0, editouDurante=false, totalSalvarCap=0;
     try{
       if(rascEnvioAtual) await rascEnvioAtual.catch(()=>{});
       /* outro aparelho salvou depois que este abriu: avisa antes
@@ -15016,6 +15016,7 @@ telaPerfilAutora = async nick => {
       if(o&&obraFresca){ o.capitulos=totalFresco;
         if(Array.isArray(obraFresca.paginasCaps)) o.paginasCaps=obraFresca.paginasCaps; }
       const total=Math.max(totalFresco,n);
+      totalSalvarCap=total;
       const capsAtuais=await capsCompletos(o,id,n,pags);
       /* limite gratis revalidado ao salvar (publicado ou nao):
          5 capitulos x 5 paginas, paginas reais com imagem/titulo */
@@ -15065,9 +15066,16 @@ telaPerfilAutora = async nick => {
       editouDurante = (geracaoRascPorChave[chaveRasc(id,n)]||0)!==geracaoAntes
         || !!rascPendentes[chaveRasc(id,n)];
     }catch(e){ fecharBalao(); preservarRasc();
+      /* 21/12 v3: capitulos 1-4 salvavam e o 5o recusava sem
+         permissao, igual publicar 5x1: a trava era a regra
+         publicada no limite exato de 5, nao o texto. Dizer isso
+         em vez do generico, sem culpar a autora. */
       toast(e&&(e.message==="conflito-salvar"||e.message==="obra-apagada-salvar")
         ? "A obra mudou em outro aparelho — sua edição ficou como rascunho, reabre o capítulo antes de salvar"
-        : erroSalvar(e)); return; }
+        : (e&&String(e.code||"").indexOf("permission-denied")>=0
+            &&o&&o.area==="gratis"&&totalSalvarCap>=5)
+          ? "O banco recusou salvar este capítulo agora — tua edição ficou guardada como rascunho neste aparelho. Tenta salvar de novo em instantes."
+          : erroSalvar(e)); return; }
     finally{
       salvandoCapituloEditor=false;
       if(btnSalvar&&document.contains(btnSalvar)){
