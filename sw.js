@@ -1,7 +1,7 @@
 /* Arcus service worker: versao nova sempre chega pela rede,
    erro de rede/HTTP nunca entra no cache e a primeira abertura
    online ja guarda app + Gestao para reabrir offline. */
-const CACHE = "arcus-v86";
+const CACHE = "arcus-v87";
 const PRECACHE = [
   "index.html",
   "gestao.html",

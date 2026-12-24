@@ -14,7 +14,7 @@
 <meta name="theme-color" content="#17102b">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.googleusercontent.com; connect-src 'self' https://*.workers.dev https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://www.gstatic.com https://arcus-a8967.firebaseapp.com https://apis.google.com; frame-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; child-src https://arcus-a8967.firebaseapp.com https://accounts.google.com https://www.google.com; object-src 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com">
-<script>window.ARCUS_VERSAO = "2026-12-21 16:16";</script>
+<script>window.ARCUS_VERSAO = "2026-12-24 16:06";</script>
 <script>
 /* ===== lote1 XSS: validacao/escape de tudo que vem do Firestore/usuario ===== */
 function escTextoArcus(v){ return String(v==null?"":v).replace(/[&<>"']/g,function(c){
@@ -12780,7 +12780,7 @@ telaPerfilAutora = async nick => {
       &&selecaoTudoEditor.pagina===paginaEditorAtual
       &&selecaoTudoEditor.ini===sel.ini&&selecaoTudoEditor.fim===sel.fim);
   }
-  function substituirTudoEditor(inserido){
+  function substituirTudoEditor(inserido,adiarRefluxo){
     capturarDesfazerEditor(); grupoDesfazerEditor=null;
     sincronizar();
     const imgs=[];
@@ -12789,7 +12789,23 @@ telaPerfilAutora = async nick => {
     paginaEditorAtual=0; selecaoTudoEditor=null;
     carregarPaginaAtual();
     selIniEditor=selFimEditor=String(inserido||"").length;
-    sincronizar(); refluirPaginas(); carregarPaginaAtual();
+    sincronizar();
+    if(adiarRefluxo){
+      salvarRascunho(true);
+      toast("Organizando o texto colado...");
+      const obraColar=obraEditorAtual, capColar=capituloEditorAtual;
+      const fimColar=String(inserido||"").length;
+      setTimeout(()=>{
+        if(obraEditorAtual!==obraColar||capituloEditorAtual!==capColar
+          ||!campoEditor()) return;
+        refluirPaginas(); carregarPaginaAtual();
+        selIniEditor=selFimEditor=Math.min(fimColar,limpoAtual.length);
+        sincronizarOculto(true); desenharFolhaEditor(); salvarRascunho();
+        toast("Texto organizado em "+paginasEditor.length+" página(s)");
+      },60);
+      return;
+    }
+    refluirPaginas(); carregarPaginaAtual();
     selIniEditor=selFimEditor=Math.min(String(inserido||"").length,limpoAtual.length);
     sincronizarOculto(true); desenharFolhaEditor(); salvarRascunho();
   }
@@ -13252,7 +13268,7 @@ telaPerfilAutora = async nick => {
       fimNovo:fimNovo,removido:removido,inserido:inserido};
   }
   /* edicao programatica no modelo (Enter, colar, formatar) */
-  function aplicarEdicaoModelo(ini,fim,inserido,selApos,semCapturarDesfazer){
+  function aplicarEdicaoModelo(ini,fim,inserido,selApos,semCapturarDesfazer,adiarRefluxo){
     /* Enter/colar durante a composicao: commita sem refluxo (o
        refluxo da edicao logo abaixo repagina uma vez so) */
     encerrarComposicaoEditor(true);
@@ -13284,6 +13300,22 @@ telaPerfilAutora = async nick => {
       selApos?selApos[0]:norm.cursor);
     const fimGlobal=offsetGlobalEditor(paginaEditorAtual,
       selApos?selApos[1]:norm.cursor);
+    if(adiarRefluxo){
+      /* colar grande: guarda no aparelho ANTES de repaginar e
+         devolve a tela por um instante (aviso aparece, botoes
+         respondem); so depois organiza as paginas */
+      salvarRascunho(true);
+      toast("Organizando o texto colado...");
+      const obraColar=obraEditorAtual, capColar=capituloEditorAtual;
+      setTimeout(()=>{
+        if(obraEditorAtual!==obraColar||capituloEditorAtual!==capColar
+          ||!campoEditor()) return;
+        aplicarRefluxoTotal(iniGlobal,fimGlobal,true);
+        salvarRascunho();
+        toast("Texto organizado em "+paginasEditor.length+" página(s)");
+      },60);
+      return;
+    }
     aplicarRefluxoTotal(iniGlobal,fimGlobal,true);
     salvarRascunho();
   }
@@ -13382,6 +13414,19 @@ telaPerfilAutora = async nick => {
   function textoCapitulo(){
     sincronizar();
     return textoCapituloDe(paginasEditor,nomeCapituloAtual,tituloCapituloAtual);
+  }
+  /* copia de emergencia do colar grande: mesmo formato gravado,
+     mas SEM repaginar (a abertura divide em paginas de novo).
+     E o que garante o texto no aparelho antes do trabalho pesado. */
+  function textoCapituloSemRepaginar(paginas,nome,titulo){
+    const limpos=[],imgs=[];
+    (paginas||[]).forEach((p,i)=>{
+      const r=parseImgs(p); limpos.push(r.limpo);
+      r.imagens.forEach(img=>{ img.pagina=i; imgs.push(img); });
+    });
+    const limpo=semDobro(juntarPaginasEditor(limpos))
+      .replace(/\[(quebras-v2\]|nome-capitulo:|titulo-capitulo:|imagem:data:)/g,"\uE017[$1");
+    return marcaMetaCapitulo(nome,titulo)+limpo+imgs.map(marcaImg).join("");
   }
   const LIMITE_CAPITULO_BYTES=900*1024;
   let avisoTamanhoRasc={};
@@ -13632,7 +13677,7 @@ telaPerfilAutora = async nick => {
     if(Object.keys(rascPendentes).length)
       timerRasc=setTimeout(()=>enviarRascPendente(),2000);
   }
-  function salvarRascunho(){
+  function salvarRascunho(imediatoLocal){
     if(!obraEditorAtual||!capituloEditorAtual) return;
     sincronizar();
     const chaveSalvarRasc=chaveRasc(obraEditorAtual,capituloEditorAtual);
@@ -13647,7 +13692,10 @@ telaPerfilAutora = async nick => {
        digitacao (Gboard/cursor). Flush ao sair continua imediato. */
     const snapLocal=rascPendentes[chaveSalvarRasc];
     clearTimeout(timerFilaLocal);
-    timerFilaLocal=setTimeout(()=>{
+    if(imediatoLocal){
+      try{ persistirFilaLocal(snapLocal,
+        textoCapituloSemRepaginar(snapLocal.paginas,snapLocal.nome,snapLocal.titulo)); }catch(e){}
+    }else timerFilaLocal=setTimeout(()=>{
       if(rascPendentes[chaveSalvarRasc]!==snapLocal) return;
       try{ persistirFilaLocal(snapLocal,
         textoCapituloDe(snapLocal.paginas,snapLocal.nome,snapLocal.titulo)); }catch(e){}
@@ -14218,6 +14266,18 @@ telaPerfilAutora = async nick => {
     });
     ta.addEventListener("beforeinput",e=>{
       if(modoEditarImagem){ e.preventDefault(); return; }
+      /* area de transferencia do teclado (Gboard): muitas vezes
+         nao dispara paste, so beforeinput insertFromPaste com o
+         texto em e.data -- mesmo caminho do colar normal */
+      if(e.inputType==="insertFromPaste"){
+        const textoColar=e.data||(e.dataTransfer
+          ? e.dataTransfer.getData("text") : "");
+        if(textoColar){
+          e.preventDefault();
+          colarTextoEditor(textoColar);
+          return;
+        }
+      }
       if(e.inputType==="insertParagraph"||e.inputType==="insertLineBreak"){
         e.preventDefault();
         const sel=selecaoEditor();
@@ -14360,6 +14420,20 @@ telaPerfilAutora = async nick => {
     if(!campoEditor()) return;
     desenharFolhaEditor();
   };
+  function colarTextoEditor(textoBruto){
+    const texto=normalizarTexto(textoBruto||"");
+    if(!texto) return;
+    if(texto.length>200000){
+      toast("Texto colado grande demais — usa Importar obra (.docx/.txt)"); return; }
+    const grande=texto.length>1000;
+    if(tudoSelecionadoEditor()) substituirTudoEditor(texto,grande);
+    else{
+      const sel=selecaoEditor();
+      aplicarEdicaoModelo(sel.ini,sel.fim,texto,null,false,grande);
+    }
+    sincronizarOculto(true);
+    if(!grande) toast("Texto organizado em "+paginasEditor.length+" página(s)");
+  }
   function aoColar(e){
     if(modoEditarImagem) return;
     const itens=(e.clipboardData&&e.clipboardData.items)||[];
@@ -14374,16 +14448,8 @@ telaPerfilAutora = async nick => {
       ? (e.clipboardData||window.clipboardData).getData("text") : "";
     if(!texto&&!arqImagem) return;
     e.preventDefault();
-    if(texto&&texto.length>200000){
-      toast("Texto colado grande demais — usa Importar obra (.docx/.txt)"); return; }
     /* texto E imagem juntos: os dois entram, nenhum se perde */
-    if(texto){
-      const sel=selecaoEditor();
-      if(tudoSelecionadoEditor()) substituirTudoEditor(normalizarTexto(texto));
-      else aplicarEdicaoModelo(sel.ini,sel.fim,normalizarTexto(texto));
-      sincronizarOculto(true);
-      toast("Texto organizado em "+paginasEditor.length+" página(s)");
-    }
+    if(texto) colarTextoEditor(texto);
     arqsImagem.forEach(f=>inserirImagemPagina({files:[f],value:""}));
   }
   /* ===== refluxo total do editor (igual Word) =====
@@ -14601,10 +14667,15 @@ telaPerfilAutora = async nick => {
     limpoAtual=norm.texto; versaoModeloEditor++;
     selIniEditor=selFimEditor=norm.cursor;
     sincronizar();
-    desenharFolhaEditor();
+    /* colar que escapou do beforeinput/paste: nao desenha a
+       pagina gigante antes de repaginar; guarda e agenda */
+    const colarGrande=evento&&evento.inputType==="insertFromPaste"
+      &&diff.inserido&&diff.inserido.length>1000;
+    if(!colarGrande) desenharFolhaEditor();
+    else toast("Organizando o texto colado...");
     agendarRefluxoTotal(offsetGlobalEditor(paginaEditorAtual,norm.cursor),
       offsetGlobalEditor(paginaEditorAtual,norm.cursor));
-    salvarRascunho();
+    salvarRascunho(!!colarGrande);
   };
   mudarPaginaNova=function(d){
     selecaoTudoEditor=null; fmtPendenteEditor=null;
@@ -15940,9 +16011,11 @@ telaPerfilAutora = async nick => {
     return e;
   }
   function palavrasUnidade(texto,largura,fonte,estadoIni){
-    var tokens=String(texto||"").split(/\s+/).filter(Boolean).reduce(function(acc,pal){
-      return acc.concat(partirPalavraGigante(pal,largura||304,fonte||15));
-    },[]);
+    var tokens=[];
+    String(texto||"").split(/\s+/).filter(Boolean).forEach(function(pal){
+      partirPalavraGigante(pal,largura||304,fonte||15)
+        .forEach(function(pedaco){ tokens.push(pedaco); });
+    });
     /* token autodescritivo: intervalo que comecou numa palavra/
        linha/pagina anterior reabre neste token e fecha no fim
        dele (so no token do layout, o modelo nao muda). Sem isto a
@@ -16061,7 +16134,7 @@ telaPerfilAutora = async nick => {
   window.addEventListener("resize",function(){
     requestAnimationFrame(ajustarFolhasFixas);
   });
-  var medidor=null, cacheMedidas={};
+  var medidor=null, cacheMedidas={}, tamCacheMedidas=0;
   function medir(paragrafos){
     var chaveMedida=hashTextoInteiro(paragrafos.filter(Boolean).join("\n\n"));
     if(cacheMedidas[chaveMedida]!=null) return cacheMedidas[chaveMedida];
@@ -16081,8 +16154,8 @@ telaPerfilAutora = async nick => {
     medidor.style.height="1px";
     medidor.value=paragrafos.filter(Boolean).join("\n\n");
     var alturaMedida=medidor.scrollHeight;
-    if(Object.keys(cacheMedidas).length>200) cacheMedidas={};
-    cacheMedidas[chaveMedida]=alturaMedida;
+    if(tamCacheMedidas>200){ cacheMedidas={}; tamCacheMedidas=0; }
+    cacheMedidas[chaveMedida]=alturaMedida; tamCacheMedidas++;
     return alturaMedida;
   }
   /* pagina pelo limite real: palavra que passaria da margem abre a proxima;
@@ -16116,26 +16189,32 @@ telaPerfilAutora = async nick => {
         return;
       }
       atual.push(" ".repeat(un.recuo||0));
-      var linhaAtual=[];
+      var linhaAtual=[], larguraAtual=0;
+      var espacoLinha=larguraPalavra(" ",geoP.fonte);
       var primeiraLinha=true;
       palavras.forEach(function(palavra){
         var wp=larguraPalavra(palavra,geoP.fonte);
         var larguraColuna=geoP.dir-geoP.esq;
         var linhasPalavra=wp>larguraColuna?Math.ceil(wp/larguraColuna):1;
-        var precisa=larguraLinhaMontada(linhaAtual.concat([palavra]),geoP.fonte);
+        var separador=linhaAtual.length
+          &&!/\uE016$/.test(linhaAtual[linhaAtual.length-1])?espacoLinha:0;
+        var precisa=larguraAtual+separador+wp;
         var limiteLinha=larguraColuna-(primeiraLinha?(un.recuo||0)*4:0);
         if(linhaAtual.length&&precisa>limiteLinha){
-          y+=geoP.linha; linhaAtual=[]; precisa=wp; primeiraLinha=false;
+          y+=geoP.linha; linhaAtual=[]; larguraAtual=0;
+          separador=0; precisa=wp; primeiraLinha=false;
         }
         if(y+geoP.linha*linhasPalavra>geoP.fundo+0.01&&atual.length>1||y+geoP.linha*linhasPalavra>geoP.fundo+0.01&&atual[0]){
           fecharPagina();
-          atual=[""]; y=geoP.topo; linhaAtual=[]; precisa=wp;
+          atual=[""]; y=geoP.topo; linhaAtual=[]; larguraAtual=0;
+          separador=0; precisa=wp;
         }
         var antes=atual[atual.length-1];
         atual[atual.length-1]=antes
           ?(/\uE016$/.test(antes)?antes+palavra:antes+" "+palavra):palavra;
-        linhaAtual.push(palavra);
-        if(linhasPalavra>1){ y+=geoP.linha*(linhasPalavra-1); linhaAtual=[palavra]; }
+        linhaAtual.push(palavra); larguraAtual=precisa;
+        if(linhasPalavra>1){ y+=geoP.linha*(linhasPalavra-1);
+          linhaAtual=[palavra]; larguraAtual=wp; }
       });
       atual[atual.length-1]+="\n".repeat(un.quebras||0);
       y+=geoP.linha+Math.max(0,(un.quebras||0)-1)*geoP.linha;
@@ -16165,7 +16244,7 @@ telaPerfilAutora = async nick => {
     if(comTitulo==="custom") return alturaPagina()-14-(primeira?76:0);
     return alturaPagina()-14-(primeira?54:0);
   }
-  var cachePags={};
+  var cachePags={}, tamCachePags=0;
   function hashTextoInteiro(t){
     var h1=0x811c9dc5,h2=5381;
     for(var i=0;i<t.length;i++){
@@ -16183,8 +16262,8 @@ telaPerfilAutora = async nick => {
        caracteres descarta a folha nem empilha/corta versos */
     var pags=paginarMedido(texto,medir,function(primeira){
       return limiteReal(primeira,comTitulo); });
-    if(Object.keys(cachePags).length>40) cachePags={};
-    cachePags[chave]=pags;
+    if(tamCachePags>40){ cachePags={}; tamCachePags=0; }
+    cachePags[chave]=pags; tamCachePags++;
     return pags.map(function(pg){ return pg.slice(); });
   }
 
@@ -16197,7 +16276,7 @@ telaPerfilAutora = async nick => {
      repagina com esse espaco reservado. Leitura minimizada e tela
      cheia usam a mesma paginacao; a tela cheia so remonta as
      linhas da mesma pagina na geometria da tela. */
-  var ctxMedidaPalavra=null, cachePalavras={};
+  var ctxMedidaPalavra=null, cachePalavras={}, tamCachePalavras=0;
   /* largura de um trecho/linha MONTADA medido por trechos
      formatados: cada trecho com seu negrito/italico (marcadores
      invisiveis e markdown antigo), na mesma fonte/peso do desenho.
@@ -16236,8 +16315,8 @@ telaPerfilAutora = async nick => {
       else trecho+=c;
     }
     despejar();
-    if(chave){ if(Object.keys(cachePalavras).length>4000) cachePalavras={};
-      cachePalavras[chave]=largura; }
+    if(chave){ if(tamCachePalavras>4000){ cachePalavras={}; tamCachePalavras=0; }
+      cachePalavras[chave]=largura; tamCachePalavras++; }
     return largura;
   }
   function larguraPalavra(palavra,fonte){
@@ -16421,12 +16500,14 @@ telaPerfilAutora = async nick => {
     var saida=[], i=inicio;
     for(var s=0;s<segs.length&&i<palavras.length;s++){
       var seg={esq:segs[s].esq,dir:segs[s].dir,palavras:[]};
+      var larguraSegAtual=0, espacoSeg=larguraPalavra(" ",geo.fonte);
       while(i<palavras.length){
         var wp=larguraPalavra(palavras[i],geo.fonte);
-        /* fronteira decidida pela linha montada inteira, nao pela
-           soma palavra+espaco: palavra que cabe no desenho nao desce */
-        var precisa=larguraLinhaMontada(seg.palavras.concat([palavras[i]]),geo.fonte);
-        if(precisa<=seg.dir-seg.esq){ seg.palavras.push(palavras[i]); i++; }
+        var separadorSeg=seg.palavras.length
+          &&!/\uE016$/.test(seg.palavras[seg.palavras.length-1])?espacoSeg:0;
+        var precisa=larguraSegAtual+separadorSeg+wp;
+        if(precisa<=seg.dir-seg.esq){
+          seg.palavras.push(palavras[i]); larguraSegAtual=precisa; i++; }
         else{
           /* palavra gigante (URL, letra segurada): se cabe num
              segmento seguinte ou descendo a linha (imagem ao lado),
